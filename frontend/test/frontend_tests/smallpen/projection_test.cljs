@@ -14,6 +14,11 @@
    [app.common.types.tokens-lib :as ctob]
    [app.common.uuid :as uuid]
    [app.main.smallpen.projection :as projection]
+   [app.main.smallpen.projection.components :as sp-components]
+   [app.main.smallpen.projection.components-page :as sp-components-page]
+   [app.main.smallpen.projection.geometry :as sp-geometry]
+   [app.main.smallpen.projection.styles :as sp-styles]
+   [app.main.smallpen.projection.tokens :as sp-tokens]
    [app.main.smallpen.session :as session]
    [app.main.smallpen.token-state :as spts]
    [cljs.test :as t]
@@ -584,12 +589,12 @@
   (let [nodes   {:frame {:children ["group"] :id "frame" :x 100 :y 50}
                  :group {:children ["leaf"] :id "group" :x 10 :y 20}
                  :leaf  {:children [] :id "leaf" :x 5 :y 7}}
-        origins (#'projection/absolute-origins nodes ["frame"])]
+        origins (#'sp-geometry/absolute-origins nodes ["frame"])]
     (t/is (= (gmt/matrix 1 0 0 1 100 50) (get-in origins ["frame" :matrix])))
     (t/is (= (gmt/matrix 1 0 0 1 110 70) (get-in origins ["group" :matrix])))
     (t/is (= (gmt/matrix 1 0 0 1 115 77) (get-in origins ["leaf" :matrix])))
     (t/is (= (gmt/matrix 1 0 0 1 125 87)
-             (get-in (#'projection/absolute-origins nodes ["frame"] 10 10)
+             (get-in (#'sp-geometry/absolute-origins nodes ["frame"] 10 10)
                      ["leaf" :matrix])))))
 
 (t/deftest component-grid-tracks-fit-their-largest-variant
@@ -599,7 +604,7 @@
                       :nodes {:root {:height height :id "root" :width width}}})
         ;; Seven variants: six fill the first row, the seventh opens row two.
         sizes      [[400 50] [100 300] [10 10] [10 10] [10 10] [10 10] [30 20]]
-        placements (#'projection/variant-placements
+        placements (#'sp-components/variant-placements
                     {"cmp_a" {:variants (map-indexed (fn [index [width height]]
                                                        (variant (str "v" index) width height))
                                                      sizes)}})]
@@ -621,7 +626,7 @@
         set-id   (uuid/next)
         runtime  (-> {:tokenSets {"set_core" (str set-id)}}
                      (assoc :tokens (zipmap ids (repeatedly #(str (uuid/next))))))
-        lib      (#'projection/project-token-library {:runtime runtime} library)]
+        lib      (#'sp-tokens/project-token-library {:runtime runtime} library)]
     (t/is (= (vec (rseq names))
              (vec (keys (ctob/get-tokens lib set-id)))))))
 
@@ -2602,7 +2607,7 @@
 
 (t/deftest variant-properties-follow-penpot-naming-for-repeated-axes
   (t/is (= [{:name "Size" :value "sm"} {:name "Size (1)" :value "lg"}]
-           (#'projection/variant-properties
+           (#'sp-components/variant-properties
             {:axes [{:id "axis_a" :name "Size"} {:id "axis_b" :name "Size"}]}
             {:selection {:axis_a "sm" :axis_b "lg"}}))))
 
@@ -2635,7 +2640,7 @@
    ["axis_priority" "Priority" ["low" "medium" "high"]]])
 
 (t/deftest variant-matrix-puts-the-last-axis-in-columns
-  (let [matrix #'projection/variant-matrix
+  (let [matrix #'sp-components-page/variant-matrix
         one    (matrix (cartesian-set "Tag" [["axis_tone" "Tone" ["neutral" "brand"]]]))
         two    (matrix (cartesian-set "Header" [["axis_width" "Width" ["compact" "wide"]]
                                                 ["axis_status" "Status" ["todo" "done" "blocked"]]]))
@@ -2672,7 +2677,7 @@
 (t/deftest variant-matrix-orders-values-by-domain-then-new-values
   (let [base    (cartesian-set "Badge" [["axis_tone" "Tone" ["info" "success" "danger"]]])
         added   (assoc-in (first (:variants base)) [:selection :axis_tone] "Value 5")
-        matrix  (#'projection/variant-matrix
+        matrix  (#'sp-components-page/variant-matrix
                  (assoc base :variants (vec (reverse (conj (:variants base)
                                                            (assoc added :id "v_new"))))))]
     (t/is (= [["info"] ["success"] ["danger"] ["Value 5"]] (:columns matrix)))))
@@ -2688,7 +2693,7 @@
                                    ["axis_state" "State" ["default" "hover" "disabled"]]]
                                   :size (fn [{:keys [axis_size]}]
                                           (case axis_size "sm" [80 28] "md" [96 36] [120 44])))
-        block      (#'projection/component-set-block "cmp_button" button 100 200)
+        block      (#'sp-components-page/component-set-block "cmp_button" button 100 200)
         texts      (frequencies (map :text (:labels block)))
         {:keys [container placements]} block
         at         (into {} (map (juxt (comp :selection :variant)
@@ -2699,10 +2704,10 @@
                              [offset-x offset-y (:width root) (:height root)]))
                          placements)
         labels     (mapv (fn [{:keys [text x y size]}]
-                           (let [{:keys [width height]} (#'projection/board-text-metrics text size)]
+                           (let [{:keys [width height]} (#'sp-styles/board-text-metrics text size)]
                              [x y width height]))
                          (:labels block))]
-    (t/is (= block (#'projection/component-set-block "cmp_button" button 100 200))
+    (t/is (= block (#'sp-components-page/component-set-block "cmp_button" button 100 200))
           "the layout is a function of the set alone")
     (doseq [style ["primary" "secondary" "ghost"]]
       (t/is (= 1 (texts (str "Style: " style))) "one header per column group"))
@@ -2733,7 +2738,7 @@
 (t/deftest component-set-block-keeps-variant-order-and-stacks-duplicates
   (let [base   (cartesian-set "Tag" [["axis_tone" "Tone" ["neutral" "brand"]]])
         twin   (assoc (first (:variants base)) :id "v_twin")
-        block  (#'projection/component-set-block "cmp_tag" (update base :variants conj twin) 0 0)
+        block  (#'sp-components-page/component-set-block "cmp_tag" (update base :variants conj twin) 0 0)
         [a _ c] (:placements block)]
     (t/is (= ["v0" "v1" "v_twin"] (mapv (comp :id :variant) (:placements block)))
           "Penpot's primary variant stays first")
@@ -2790,12 +2795,12 @@
                        (assoc-in [:manifest :entries :components] ["components/sets.json"])
                        (assoc-in [:entries "components/sets.json"]
                                  {:componentSets [large duplicate plain]}))
-        blocks     (:blocks (#'projection/components-page-layout candidate))]
+        blocks     (:blocks (#'sp-components-page/components-page-layout candidate))]
     (t/is (= ["cmp_Large" "cmp_Compact" "cmp_Plain"] (mapv :component-id blocks)))
     (t/is (< (get-in (first blocks) [:container :y])
              (get-in (second blocks) [:container :y])) "the next block wraps below the wide matrix")
     (doseq [{:keys [component-id component-set placements container] :as block} blocks]
       (let [x (if container (:x container) (:offset-x (first placements)))
             y (if container (:y container) (:offset-y (first placements)))]
-        (t/is (= (#'projection/component-set-block component-id component-set x y)
+        (t/is (= (#'sp-components-page/component-set-block component-id component-set x y)
                  block))))))

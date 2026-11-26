@@ -9,9 +9,9 @@
    [app.common.uuid :as uuid]
    [app.main.data.workspace.shapes :as-alias dwsh]
    [app.main.router :as rt]
-   [app.main.smallpen :as smallpen]
    [app.main.smallpen.edit-policy :as policy]
    [app.main.smallpen.routing :as sprt]
+   [app.main.smallpen.runtime :as sp-runtime]
    [app.main.ui.routes :as routes]
    [app.rasterizer :as rasterizer]
    [app.util.globals :as globals]
@@ -73,7 +73,7 @@
       (t/is (= ::rt/assign-exception
                (ptk/type (sprt/redirect (match :smallpen-home) {:screen "smallpen-home"})))))
     (t/testing "inside SmallPen"
-      (with-redefs [smallpen/enabled? (constantly true)]
+      (with-redefs [sp-runtime/enabled? (constantly true)]
         (t/is (= ::rt/navigate
                  (ptk/type (sprt/redirect nil {}))))
         (t/is (= :smallpen-home

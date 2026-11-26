@@ -18,9 +18,14 @@
    [app.main.refs :as refs]
    [app.main.repo :as rp]
    [app.main.smallpen :as smallpen]
+   [app.main.smallpen.backend :as sp-backend]
+   [app.main.smallpen.media :as sp-media]
    [app.main.smallpen.projection :as projection]
+   [app.main.smallpen.runtime :as sp-runtime]
    [app.main.smallpen.session :as session]
+   [app.main.smallpen.sync :as sp-sync]
    [app.main.smallpen.token-import :as token-import]
+   [app.main.smallpen.workspace :as sp-workspace]
    [app.main.store :as st]
    [app.util.i18n :refer [tr]]
    [beicon.v2.core :as rx]
@@ -70,9 +75,9 @@
 
 (t/deftest automatic-text-measurement-keeps-user-edit-options
   (let [options {:undo-group :typing :ignore-snap-pixel false}]
-    (with-redefs [smallpen/enabled? (constantly false)]
+    (with-redefs [sp-runtime/enabled? (constantly false)]
       (t/is (= options (smallpen/derived-layout-options options))))
-    (with-redefs [smallpen/enabled? (constantly true)]
+    (with-redefs [sp-runtime/enabled? (constantly true)]
       (let [measured (smallpen/derived-layout-options options)]
         (t/is (= :typing (:undo-group measured)))
         (t/is (false? (:save-undo? measured)))
@@ -83,7 +88,7 @@
 
 (t/deftest finishing-svg-measurement-does-not-sync-components
   (let [options (atom nil)]
-    (with-redefs [smallpen/enabled? (constantly true)
+    (with-redefs [sp-runtime/enabled? (constantly true)
                   dwm/apply-modifiers (mock/stub #(reset! options %))]
       (ptk/watch (texts/remove-text-modifier (uuid/next)) {} nil))
     (t/is (false? (:save-undo? @options)))
@@ -103,7 +108,7 @@
   (doseq [wasm? [false true]]
     (let [id (uuid/next)
           options (atom nil)]
-      (with-redefs [smallpen/enabled? (constantly true)
+      (with-redefs [sp-runtime/enabled? (constantly true)
                     features/active-feature? (mock/stub (constantly wasm?))
                     dsh/lookup-page-objects (mock/stub (constantly {id {:id id}}))
                     dwm/create-modif-tree (mock/stub (constantly {}))
@@ -152,7 +157,7 @@
                 :workspace-global {:read-only? false}}
         result (->> state
                     (ptk/update
-                     (#'smallpen/freeze-for-external-reconciliation))
+                     (#'sp-sync/freeze-for-external-reconciliation))
                     (ptk/update (dwc/set-workspace-read-only true)))]
     (t/is (false? (get-in result [:permissions :can-edit])))
     (t/is (true? (get-in result [:workspace-global :read-only?])))
@@ -286,7 +291,7 @@
 
 (t/deftest selecting-a-file-starts-with-an-isolated-package-state
   (t/is (= {:file-id "aaaaaaaa-aaaa-aaaa-8aaa-aaaaaaaaaaaa"}
-           (#'smallpen/selected-file-state fixture/file-id))))
+           (#'sp-workspace/selected-file-state fixture/file-id))))
 
 (t/deftest browser-file-service-is-distinct-from-the-desktop-shell
   (t/is (true? (smallpen/local-files-runtime? #js {:localFiles true :desktop false})))
@@ -295,20 +300,20 @@
 
 (t/deftest direct-assets-prefer-the-stable-file-selector
   (t/is (= ["file-id" "file-2"]
-           (#'smallpen/package-selector
+           (#'sp-backend/package-selector
             {:file-id "file-2" :package-session-id "stale-session"})))
   (t/is (= ["package" "package-2"]
-           (#'smallpen/package-selector {:package-session-id "package-2"}))))
+           (#'sp-backend/package-selector {:package-session-id "package-2"}))))
 
 ;; --- SmallPen runtime state fixtures --------------------------------------
 
 (defn- runtime-atoms
   []
-  {:backend     @#'smallpen/backend-url
-   :workspace   @#'smallpen/workspace-state
-   :reconciling @#'smallpen/external-reconciliation?
-   :local-media @#'smallpen/local-media
-   :own-revs    @#'smallpen/own-revisions})
+  {:backend     @#'sp-runtime/backend-url
+   :workspace   @#'sp-runtime/workspace-state
+   :reconciling @#'sp-sync/external-reconciliation?
+   :local-media @#'sp-sync/local-media
+   :own-revs    @#'sp-backend/own-revisions})
 
 (defn- enter-smallpen!
   "Point the SmallPen adapter at a fake Background with the given workspace
@@ -342,14 +347,14 @@
           finish (fn [] (http/restore-fetch! prev-fetch) (restore) (done))
           params {:changes [{:type :mod-page :id fixture/page-id :name "Edited"}]
                   :commit-id (uuid/next) :revn 2}]
-      (->> (#'smallpen/commit-workspace
+      (->> (#'sp-sync/commit-workspace
             (update params :changes #(mapv (fn [change] (vary-meta change assoc ::dps/derived-layout true)) %)))
            (rx/subs!
             (fn [ack]
               (t/is (= {:revision "rev-local" :revn 2} ack))
               (t/is (empty? @bodies))
               ;; Persistence merges a computed commit followed by a user edit.
-              (->> (#'smallpen/commit-workspace
+              (->> (#'sp-sync/commit-workspace
                     (update params :changes #(into [(with-meta (first %) {::dps/derived-layout true})] %)))
                    (rx/subs!
                     (fn [saved]
@@ -377,11 +382,11 @@
                        (http/restore-fetch! prev-fetch)
                        (restore)
                        (done))]
-      (t/is (true? (#'smallpen/begin-external-reconciliation!)))
-      (t/is (not (#'smallpen/begin-external-reconciliation!))
+      (t/is (true? (#'sp-sync/begin-external-reconciliation!)))
+      (t/is (not (#'sp-sync/begin-external-reconciliation!))
             "a second notice joins the running reconciliation")
-      (t/is (= "rev-local" (:revision @@#'smallpen/workspace-state)))
-      (->> (#'smallpen/commit-workspace
+      (t/is (= "rev-local" (:revision @@#'sp-runtime/workspace-state)))
+      (->> (#'sp-sync/commit-workspace
             {:changes [{:type :mod-obj :id (uuid/next) :operations []}]
              :commit-id (uuid/next)
              :revn 3})
@@ -394,7 +399,7 @@
               (t/is (= :stale_revision (:code (ex-data cause))))
               (t/is (= ["rev-local"]
                        (mapv #(unchecked-get % "baseRevision") @bodies)))
-              (t/is (= "rev-local" (:revision @@#'smallpen/workspace-state)))
+              (t/is (= "rev-local" (:revision @@#'sp-runtime/workspace-state)))
               (finish)))))))
 
 ;; Scenario: a drag that ends inside the shape's own parent makes Penpot add
@@ -416,13 +421,13 @@
                        (restore)
                        (done))
           empty-move {:type :mov-objects :parent-id (uuid/next) :shapes []}]
-      (->> (#'smallpen/commit-workspace
+      (->> (#'sp-sync/commit-workspace
             {:changes [empty-move] :commit-id (uuid/next) :revn 2})
            (rx/subs!
             (fn [ack]
               (t/is (= {:revision "rev-local" :revn 2} ack))
               (t/is (empty? @bodies) "a no-op save sends nothing"))))
-      (->> (#'smallpen/commit-workspace
+      (->> (#'sp-sync/commit-workspace
             {:changes [{:type :mod-obj :id (uuid/next) :operations []}
                        empty-move]
              :commit-id (uuid/next)
@@ -460,13 +465,13 @@
                       :ignore-geometry true :ignore-touched true}
           layout     {:type :mod-obj :id (uuid/next) :page-id (uuid/next)
                       :operations [measured]}]
-      (->> (#'smallpen/commit-workspace
+      (->> (#'sp-sync/commit-workspace
             {:changes [layout layout] :commit-id (uuid/next) :revn 2})
            (rx/subs!
             (fn [ack]
               (t/is (= {:revision "rev-local" :revn 2} ack))
               (t/is (empty? @bodies) "a measurement-only save sends nothing"))))
-      (->> (#'smallpen/commit-workspace
+      (->> (#'sp-sync/commit-workspace
             {:changes [layout
                        (assoc layout :operations
                               [{:type :set :attr :content :val {}} measured])]
@@ -504,7 +509,7 @@
                        (restore)
                        (done))]
       (set! st/async-emit! (fn [& events] (swap! emitted into events)))
-      (->> (#'smallpen/commit-workspace
+      (->> (#'sp-sync/commit-workspace
             {:changes [{:type :set-tokens-status
                         :theme-ids [(uuid/next)]
                         :set-ids []}]
@@ -512,7 +517,7 @@
              :revn 1})
            (rx/subs!
             (fn [_]
-              (t/is (some #(= ::smallpen/reproject-generated-page (ptk/type %))
+              (t/is (some #(= ::sp-sync/reproject-generated-page (ptk/type %))
                           @emitted))
               (finish))
             (fn [cause]
@@ -528,7 +533,7 @@
            [true true nil {}]
            [true false ["update-node"] nil]
            [false false ["set-active-token-themes"] {:recenter? false}]]]
-    (t/is (= expected (#'smallpen/reprojection-options structural? generated? operations)))))
+    (t/is (= expected (#'sp-sync/reprojection-options structural? generated? operations)))))
 
 (t/deftest ^:async saved-batches-refresh-the-generated-file-only-once
   (doseq [{:keys [label operations changes expected-count]}
@@ -563,11 +568,11 @@
                         (json-response 200 {:revision "rev-saved"
                                             :operationTypes operations})))}
            (await (async/observe
-                   (#'smallpen/commit-workspace
+                   (#'sp-sync/commit-workspace
                     {:changes (mapv #(assoc % :page-id fixture/page-id) changes)
                      :commit-id (uuid/next) :revn 1})))
            (t/is (= expected-count
-                    (count (filter #(= ::smallpen/reproject-generated-page (ptk/type %))
+                    (count (filter #(= ::sp-sync/reproject-generated-page (ptk/type %))
                                    @emitted)))
                  label)))
         (finally (restore))))))
@@ -592,10 +597,10 @@
                           (js/Promise. (fn [_ _])))))
           dropped    (atom [])
           sub        (->> st/stream
-                          (rx/filter (ptk/type? :app.main.smallpen/drop-rejected-commit))
+                          (rx/filter (ptk/type? ::sp-sync/drop-rejected-commit))
                           (rx/subs! #(swap! dropped conj %)))
           commit     (fn [revn]
-                       (#'smallpen/commit-workspace
+                       (#'sp-sync/commit-workspace
                         {:changes [{:type :mod-obj :id (uuid/next) :operations []}]
                          :commit-id (uuid/next)
                          :revn revn}))
@@ -608,12 +613,12 @@
            (rx/mapcat (fn [ack]
                         (t/is (= {:revision "rev-local" :revn 3} ack)
                               "the rejection settles the save instead of failing it")
-                        (t/is (= "rev-local" (:revision @@#'smallpen/workspace-state)))
+                        (t/is (= "rev-local" (:revision @@#'sp-runtime/workspace-state)))
                         (commit 4)))
            (rx/subs!
             (fn [ack]
               (t/is (= "rev-next" (:revision ack)))
-              (t/is (= "rev-next" (:revision @@#'smallpen/workspace-state)))
+              (t/is (= "rev-next" (:revision @@#'sp-runtime/workspace-state)))
               ;; The drop is emitted asynchronously.
               (js/setTimeout
                (fn []
@@ -658,12 +663,12 @@
                        (restore)
                        (done))
           commit     (fn [revn]
-                       (#'smallpen/commit-workspace
+                       (#'sp-sync/commit-workspace
                         {:changes [{:type :mod-obj :id (uuid/next) :operations []}]
                          :commit-id (uuid/next)
                          :revn revn}))]
       (rx/subs! (fn [_]) (fn [_]) (commit 3))
-      (->> (#'smallpen/upload-media
+      (->> (#'sp-media/upload-media
             {:content (js/Blob. #js ["x"] #js {:type "image/png"})
              :name "pasted"
              :is-local true})
@@ -720,12 +725,12 @@
                           :else
                           (js/Promise. (fn [_ _])))))
           upload     (fn [is-local]
-                       (#'smallpen/upload-media
+                       (#'sp-media/upload-media
                         {:content (js/Blob. #js ["x"] #js {:type "image/png"})
                          :name "pasted"
                          :is-local is-local}))
           place      (fn [ids]
-                       (#'smallpen/commit-workspace
+                       (#'sp-sync/commit-workspace
                         {:changes (mapv (fn [id]
                                           {:type :add-obj
                                            :id (uuid/next)
@@ -754,7 +759,7 @@
                        (select-keys (second @bodies) [:baseRevision :changes]))
                     "only the refused paste's own upload is removed")
               (t/is (= "rev-2" (:revision ack)))
-              (t/is (= #{} @@#'smallpen/local-media))
+              (t/is (= #{} @@#'sp-sync/local-media))
               (finish))
             (fn [cause]
               (t/is false (str "a refused paste must not fail the save: " cause))
@@ -781,13 +786,13 @@
                                              (reset! release #(resolve (json-response 200 {:revision revision})))))
                               (js/Promise.resolve (json-response 200 {:revision revision})))))))
           answers    (atom [])
-          foreign?   @#'smallpen/foreign-write?
+          foreign?   @#'sp-sync/foreign-write?
           finish     (fn []
                        (http/restore-fetch! prev-fetch)
                        (restore)
                        (done))
           commit     (fn []
-                       (#'smallpen/commit-workspace
+                       (#'sp-sync/commit-workspace
                         {:changes [{:type :mod-obj :id (uuid/next) :operations []}]
                          :commit-id (uuid/next)
                          :revn 1}))]
@@ -821,11 +826,11 @@
 (t/deftest only-a-refused-change-is-dropped
   (let [refusal (fn [status type]
                   (ex-info "x" {:type type :status status}))]
-    (t/is (true? (#'smallpen/rejected-commit? (refusal 422 :smallpen-backend))))
-    (t/is (false? (#'smallpen/rejected-commit? (refusal 409 :smallpen-backend)))
+    (t/is (true? (#'sp-sync/rejected-commit? (refusal 422 :smallpen-backend))))
+    (t/is (false? (#'sp-sync/rejected-commit? (refusal 409 :smallpen-backend)))
           "a stale revision keeps the reconciliation path")
-    (t/is (false? (#'smallpen/rejected-commit? (refusal nil :network))))
-    (t/is (false? (#'smallpen/rejected-commit? (js/Error. "boom"))))))
+    (t/is (false? (#'sp-sync/rejected-commit? (refusal nil :network))))
+    (t/is (false? (#'sp-sync/rejected-commit? (js/Error. "boom"))))))
 
 (defn- reload-events
   "Run the reconciliation flush against the given persistence state and
@@ -835,7 +840,7 @@
    (fn [resolve reject]
      ;; The waiter reads the persistence status synchronously on subscribe.
      (with-redefs [refs/persistence (atom persistence)]
-       (->> (ptk/watch (#'smallpen/persist-before-external-reload) nil nil)
+       (->> (ptk/watch (#'sp-sync/persist-before-external-reload) nil nil)
             (rx/map #(if (keyword? %) % (ptk/type %)))
             (rx/reduce conj [])
             (rx/subs! resolve reject))))))
@@ -848,27 +853,27 @@
     (-> (reload-events {:status :saved :queue #queue []})
         (.then (fn [events]
                  (t/is (= [::dps/force-persist
-                           :app.main.smallpen/finish-external-reconciliation]
+                           ::sp-sync/finish-external-reconciliation]
                           events))
                  (reload-events {:status :error
                                  :queue #queue [(uuid/next)]
                                  :error {:code :save-failed}})))
         (.then (fn [events]
                  (t/is (= [::dps/force-persist
-                           :app.main.smallpen/external-reconciliation-timeout]
+                           ::sp-sync/external-reconciliation-timeout]
                           events))))
         (.catch (fn [cause] (t/is false (str cause))))
         (.finally done))))
 
 (t/deftest media-upload-name-is-sent-as-a-valid-header-value
   (let [blob    (js/Blob. #js ["x"] #js {:type "image/png"})
-        headers (js/Headers. (#'smallpen/media-upload-headers blob "截图.png"))]
+        headers (js/Headers. (#'sp-media/media-upload-headers blob "截图.png"))]
     (t/is (= "image/png" (.get headers "content-type")))
     (t/is (= "%E6%88%AA%E5%9B%BE.png" (.get headers "x-smallpen-media-name")))
     (t/is (= "截图.png"
              (js/decodeURIComponent (.get headers "x-smallpen-media-name")))))
   (t/is (= ""
-           (unchecked-get (#'smallpen/media-upload-headers
+           (unchecked-get (#'sp-media/media-upload-headers
                            (js/Blob. #js []) nil)
                           "x-smallpen-media-name"))))
 
@@ -907,7 +912,7 @@
               (t/is (= {:width 64 :height 48 :mtype "image/png" :name "截图"}
                        (select-keys media [:width :height :mtype :name])))
               (t/is (not (contains? media :revision)))
-              (t/is (= "rev-next" (:revision @@#'smallpen/workspace-state)))
+              (t/is (= "rev-next" (:revision @@#'sp-runtime/workspace-state)))
               (finish))
             (fn [cause]
               (t/is false (str cause))
@@ -953,7 +958,7 @@
   (let [file    {:id fixture/file-id :vern 0 :data {:new-projection true}}
         state   {:files {fixture/file-id {:id fixture/file-id :vern 7}}
                  :workspace-local {:selected #{uuid/zero}}}
-        swapped (ptk/update (#'smallpen/replace-projected-file file) state)]
+        swapped (ptk/update (#'sp-sync/replace-projected-file file) state)]
     (t/is (= 8 (get-in swapped [:files fixture/file-id :vern])))
     (t/is (= (:data file) (get-in swapped [:files fixture/file-id :data])))
     (t/is (= (:workspace-local state) (:workspace-local swapped)))))
@@ -962,13 +967,13 @@
   (let [restore (enter-smallpen! {:file-id (str fixture/file-id)
                                   :revision "rev-2"})]
     (try
-      (t/is (true? (#'smallpen/current-projection? fixture/file-id
+      (t/is (true? (#'sp-sync/current-projection? fixture/file-id
+                                                  {:revision "rev-2"})))
+      (t/is (false? (#'sp-sync/current-projection? fixture/file-id
+                                                   {:revision "rev-1"})))
+      (t/is (false? (#'sp-sync/current-projection? (uuid/next)
                                                    {:revision "rev-2"})))
-      (t/is (false? (#'smallpen/current-projection? fixture/file-id
-                                                    {:revision "rev-1"})))
-      (t/is (false? (#'smallpen/current-projection? (uuid/next)
-                                                    {:revision "rev-2"})))
-      (t/is (false? (#'smallpen/current-projection? fixture/file-id {})))
+      (t/is (false? (#'sp-sync/current-projection? fixture/file-id {})))
       (finally
         (restore)))))
 
@@ -988,24 +993,24 @@
         captured {:items [a b c] :index 0}]
     (t/testing "a ride-along commit truncated the redo tail: restore it"
       (t/is (= captured
-               (#'smallpen/settled-undo-stack captured
-                                              {:items [a ride] :index 1}))))
+               (#'sp-sync/settled-undo-stack captured
+                                             {:items [a ride] :index 1}))))
     (t/testing "nothing happened: keep the current stack"
       (t/is (= captured
-               (#'smallpen/settled-undo-stack captured captured))))
+               (#'sp-sync/settled-undo-stack captured captured))))
     (t/testing "the user redid: keep the redo pointer"
       (let [current {:items [a b c] :index 2}]
-        (t/is (= current (#'smallpen/settled-undo-stack captured current)))))
+        (t/is (= current (#'sp-sync/settled-undo-stack captured current)))))
     (t/testing "the user undid into the newer entries: keep them"
       (let [current {:items [a ride] :index 0}]
-        (t/is (= current (#'smallpen/settled-undo-stack captured current)))))
+        (t/is (= current (#'sp-sync/settled-undo-stack captured current)))))
     (t/testing "an entry below the captured index changed: keep current"
       (let [current {:items [ride] :index 0}]
-        (t/is (= current (#'smallpen/settled-undo-stack captured current)))))
+        (t/is (= current (#'sp-sync/settled-undo-stack captured current)))))
     (t/testing "no redo tail was captured: keep current"
       (let [top     {:items [a] :index 0}
             current {:items [a ride] :index 1}]
-        (t/is (= current (#'smallpen/settled-undo-stack top current)))))))
+        (t/is (= current (#'sp-sync/settled-undo-stack top current)))))))
 
 (defn- commit-event
   [& {:as options}]
@@ -1027,8 +1032,8 @@
         events  (atom [])]
     (with-redefs [rx/timer (constantly timer)]
       (rx/subs! #(swap! events conj %)
-                (#'smallpen/restore-undo-stack file-id {:items [] :index -1}
-                                               swapped stream))
+                (#'sp-sync/restore-undo-stack file-id {:items [] :index -1}
+                                              swapped stream))
       (steps {:swapped swapped :stream stream :timer timer}))
     @events))
 
@@ -1043,7 +1048,7 @@
 ;; and must stay in history, so the captured stack is not restored.
 (t/deftest undo-restore-tells-follow-up-commits-from-user-edits
   (t/testing "renderer follow-ups alone: the captured stack comes back"
-    (t/is (= [:app.main.smallpen/restore-undo-stack!]
+    (t/is (= [::sp-sync/restore-undo-stack!]
              (map ptk/type
                   (restore-events
                    (fn [{:keys [swapped stream timer]}]
@@ -1099,33 +1104,33 @@
     (unchecked-set js/globalThis "sessionStorage" (fake-session-storage))
     ;; A reconciliation is already running, so the event only adds the
     ;; history handling under test.
-    (reset! @#'smallpen/external-reconciliation? true)
+    (reset! @#'sp-sync/external-reconciliation? true)
     (try
       (swap! st/state assoc :workspace-undo {:items [{:undo-changes []}] :index 0})
-      (#'smallpen/handle-event! #js {:type "external-revision"
-                                     :sessionId "session-2"
-                                     :historyCleared true})
+      (#'sp-sync/handle-event! #js {:type "external-revision"
+                                    :sessionId "session-2"
+                                    :historyCleared true})
       (t/is (= 0 (get-in @st/state [:workspace-undo :index]))
             "another Package session's event is ignored")
-      (#'smallpen/handle-event! #js {:type "external-revision"
-                                     :sessionId "session-1"
-                                     :historyCleared false})
+      (#'sp-sync/handle-event! #js {:type "external-revision"
+                                    :sessionId "session-1"
+                                    :historyCleared false})
       (t/is (= 0 (get-in @st/state [:workspace-undo :index])))
-      (t/is (not (#'smallpen/take-history-cleared-notice! "session-1")))
-      (#'smallpen/handle-event! #js {:type "external-revision"
-                                     :sessionId "session-1"
-                                     :historyCleared true})
+      (t/is (not (#'sp-workspace/take-history-cleared-notice! "session-1")))
+      (#'sp-sync/handle-event! #js {:type "external-revision"
+                                    :sessionId "session-1"
+                                    :historyCleared true})
       (t/is (= {} (:workspace-undo @st/state)))
-      (t/is (not (#'smallpen/take-history-cleared-notice! "session-2")))
-      (t/is (true? (#'smallpen/take-history-cleared-notice! "session-1")))
-      (t/is (not (#'smallpen/take-history-cleared-notice! "session-1"))
+      (t/is (not (#'sp-workspace/take-history-cleared-notice! "session-2")))
+      (t/is (true? (#'sp-workspace/take-history-cleared-notice! "session-1")))
+      (t/is (not (#'sp-workspace/take-history-cleared-notice! "session-1"))
             "the notice shows once")
       ;; The Background history can come from another window: with nothing
       ;; to undo here, there is nothing to tell the user.
-      (#'smallpen/handle-event! #js {:type "external-revision"
-                                     :sessionId "session-1"
-                                     :historyCleared true})
-      (t/is (not (#'smallpen/take-history-cleared-notice! "session-1")))
+      (#'sp-sync/handle-event! #js {:type "external-revision"
+                                    :sessionId "session-1"
+                                    :historyCleared true})
+      (t/is (not (#'sp-workspace/take-history-cleared-notice! "session-1")))
       (finally
         (swap! st/state dissoc :workspace-undo)
         (unchecked-set js/globalThis "sessionStorage" previous)
@@ -1157,7 +1162,7 @@
     (t/is (= {:x 500 :y -12.5} (:smallpen-layout-offset (first result))))
     (t/is (= (rest changes) (rest result)))
     (t/is (= {"x" 500 "y" -12.5}
-             (get (#'smallpen/json-value (first result)) "smallpen-layout-offset")))))
+             (get (#'sp-backend/json-value (first result)) "smallpen-layout-offset")))))
 
 ;; Scenario: a layer added inside a variant main on the Components page. It
 ;; has no offset of its own yet; it is drawn with its main's tree, so its
@@ -1194,7 +1199,7 @@
 ;; explains it in the user's language, other refusals keep their message.
 (t/deftest variant-refusals-get-a-translated-reason
   (let [refusal (fn [code message]
-                  (#'smallpen/rejection-reason
+                  (#'sp-sync/rejection-reason
                    (ex-info message {:type :smallpen-backend :status 422 :code code})))]
     (t/is (= (tr "smallpen.variants.duplicate-selection")
              (refusal :variant_duplicate_selection "Two variants of Button ...")))

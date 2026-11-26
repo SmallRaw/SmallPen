@@ -4,17 +4,17 @@
 
 (ns frontend-tests.smallpen.history-test
   (:require
-   [app.main.smallpen :as smallpen]
+   [app.main.smallpen.runtime :as sp-runtime]
    [app.main.smallpen.ui.history :as sp-history]
    [app.main.ui.workspace.sidebar.history :as history]
    [cljs.test :as t :include-macros true]))
 
-(def ^:private enabled? smallpen/enabled?)
+(def ^:private enabled? sp-runtime/enabled?)
 
 ;; Token history rows exist only in SmallPen.
 (t/use-fixtures :each
-  {:before #(set! smallpen/enabled? (constantly true))
-   :after  #(set! smallpen/enabled? enabled?)})
+  {:before #(set! sp-runtime/enabled? (constantly true))
+   :after  #(set! sp-runtime/enabled? enabled?)})
 
 (t/deftest parse-entry-pairs-undo-changes-by-type-and-id
   (t/testing "a change-parent entry: one redo move undone by several changes"

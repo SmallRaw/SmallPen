@@ -12,10 +12,11 @@
    [app.main.smallpen :as smallpen]
    [app.main.smallpen.edit-policy :as dsep]
    [app.main.smallpen.routing :as sprt]
+   [app.main.smallpen.runtime :as sp-runtime]
+   [app.main.smallpen.ui.assets.media :as wsam]
    [app.main.smallpen.ui.history :as sp-history]
    [app.main.smallpen.ui.layers :as sp-layers]
    [app.main.smallpen.ui.token-modal :as sp-token-modal]
-   [app.main.smallpen.ui.assets.media :as wsam]
    [app.main.ui.workspace.sidebar.history :as history]
    [app.main.ui.workspace.tokens.management.forms.controls.utils :as controls-utils]
    [beicon.v2.core :as rx]
@@ -87,7 +88,7 @@
       (t/is (= "0" (str (get-in @nav [:params :index])))))))
 
 (t/deftest viewer-go-to-frame-crosses-pages-in-smallpen
-  (with-redefs [smallpen/enabled? (constantly true)]
+  (with-redefs [sp-runtime/enabled? (constantly true)]
     (let [[event] (watch-events (dv/go-to-frame frame-b) viewer-state)]
       (t/is (= ::rt/navigate (ptk/type event)))
       (t/is (= {:page-id page-b :index 1}
@@ -144,7 +145,7 @@
   (t/is (false? (wsam/media-drop? nil))))
 
 (t/deftest sitemap-skips-unedited-renames-in-smallpen
-  (with-redefs [smallpen/enabled? (constantly true)]
+  (with-redefs [sp-runtime/enabled? (constantly true)]
     (t/is (true? (sp-layers/skip-page-rename? "Page 1" "Page 1")))
     (t/is (false? (sp-layers/skip-page-rename? "Page 1" "Page 2")))))
 

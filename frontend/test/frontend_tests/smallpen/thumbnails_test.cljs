@@ -10,6 +10,7 @@
    [app.main.rasterizer :as thr]
    [app.main.render :as render]
    [app.main.smallpen :as smallpen]
+   [app.main.smallpen.runtime :as sp-runtime]
    [beicon.v2.core :as rx]
    [cljs.test :as t :include-macros true]))
 
@@ -46,7 +47,7 @@
 (t/deftest unmeasured-text-is-a-smallpen-condition
   (t/is (false? (smallpen/unmeasured-text? (objects {}) frame-id))
         "upstream files always carry position-data")
-  (with-redefs [smallpen/enabled? (constantly true)]
+  (with-redefs [sp-runtime/enabled? (constantly true)]
     (t/is (true? (smallpen/unmeasured-text? (objects {}) frame-id)))
     (t/is (false? (smallpen/unmeasured-text? (objects measured) frame-id)))))
 
@@ -54,7 +55,7 @@
 ;; viewport measures them, so they render as a foreignObject, which taints
 ;; the rasterizer canvas ("Tainted canvases may not be exported").
 (t/deftest board-thumbnail-waits-for-measured-texts
-  (with-redefs [smallpen/enabled? (constantly true)]
+  (with-redefs [sp-runtime/enabled? (constantly true)]
     (t/is (false? (rasterized? (objects {}))))
     (t/is (true? (rasterized? (objects measured)))))
   (t/is (true? (rasterized? (objects {})))
