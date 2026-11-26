@@ -188,27 +188,21 @@ export function printHelp(command, { full = false, route, input } = {}) {
     return;
   }
   if (!full) {
-    if (!command) {
-      printBriefHelp();
-      say(
-        "\nOptions: -h, --help; --version\nUse smallpen COMMAND --help for options. Common rules: smallpen help rules\n",
-      );
-    } else
-      say(
-        `SmallPen ${command}\n\n${commandContract(command).purpose}\n\nUsage: smallpen ${command} ${commandContract(
-          command,
-        )
-          .arguments.map((a) => (a.required ? `<${a.name}>` : `[${a.name}]`))
-          .join(
-            " ",
-          )} [options]\n\n${commandHelp(command)}\n\nInput shapes: smallpen schema command ${command} --json\n`,
-      );
-    if (command && commandOverview(command).notes)
+    say(
+      `SmallPen ${command}\n\n${commandContract(command).purpose}\n\nUsage: smallpen ${command} ${commandContract(
+        command,
+      )
+        .arguments.map((a) => (a.required ? `<${a.name}>` : `[${a.name}]`))
+        .join(
+          " ",
+        )} [options]\n\n${commandHelp(command)}\n\nInput shapes: smallpen schema command ${command} --json\n`,
+    );
+    if (commandOverview(command).notes)
       say(commandOverview(command).notes.join("\n") + "\n");
     return;
   }
-  const guidance = commandGuidance(command, route);
-  if (command && guidance) {
+  const guidance = commandGuidance(command);
+  if (guidance) {
     say(`SmallPen ${name}\n\n${guidance}
 
 ${commandHelp(name)}
@@ -311,11 +305,7 @@ errors, and relevant next commands.
 }
 
 export const COMMAND_NAMES = Object.freeze(COMMANDS.map(([name]) => name));
-export function commandGuidance(command, route) {
-  if (route && (route.fixed || !HELP[command])) {
-    const contract = commandContract(route.name);
-    const args = contract.arguments.map(({ name, required }) => required ? `<${name}>` : `[${name}]`).join(" ");
-    return `Usage:\n  smallpen ${route.name} ${args} [options]\n\n${route.purpose}`;
-  }
+// Every grouped action's engine has its own help text.
+export function commandGuidance(command) {
   return HELP[command] ? publicText(HELP[command]) : undefined;
 }

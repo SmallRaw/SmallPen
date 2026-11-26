@@ -36,13 +36,32 @@ async function write(path, files) {
   return checked.revision;
 }
 
-// A person's edit in the App: the App replaces the page through a batch.
+// A person's edit in the App: the App sends one batch of node writes.
 async function appEdit(path, pageName, batchId, edit) {
   const snapshot = await openPackage(path);
   const entry = snapshot.manifest.entries.screens.find((name) => snapshot.entries[name].name === pageName);
-  const screen = structuredClone(snapshot.entries[entry]);
-  edit(Object.values(screen.presentations[0].nodes), screen);
-  await applyOperationBatch(path, { baseRevision: snapshot.revision, batchId, operations: [{ type: "put-screen", entry, screen }] });
+  const screen = snapshot.entries[entry];
+  const presentation = screen.presentations[0];
+  const nodes = structuredClone(presentation.nodes);
+  edit(Object.values(nodes));
+  const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+  const operations = [];
+  for (const [nodeId, { instance, ...fields }] of Object.entries(nodes)) {
+    const before = presentation.nodes[nodeId];
+    const at = { nodeId, presentationId: presentation.id, screenId: screen.id };
+    const changes = Object.fromEntries(Object.entries(fields).filter(([field, value]) => !same(value, before[field])));
+    if (Object.keys(changes).length > 0) operations.push({ type: "update-presentation-node", ...at, changes });
+    if (!instance) continue;
+    if (!same(instance.variant, before.instance.variant))
+      operations.push({ type: "select-instance-variant", ...at, selection: instance.variant });
+    const overrides = instance.overrides ?? {};
+    for (const overridePath of Object.keys(before.instance.overrides ?? {}))
+      if (!(overridePath in overrides)) operations.push({ type: "clear-instance-override", ...at, overridePath });
+    for (const [overridePath, value] of Object.entries(overrides))
+      if (!same(value, before.instance.overrides?.[overridePath]))
+        operations.push({ type: "set-instance-override", ...at, overridePath, value });
+  }
+  await applyOperationBatch(path, { baseRevision: snapshot.revision, batchId, operations });
 }
 
 test("changes tells an agent, by name, what a person changed in the App since the revision it saw", async () => {

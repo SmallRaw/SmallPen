@@ -1,7 +1,6 @@
-// `smallpen schema [topic]`: the JSON shapes a write needs. Field lists,
-// types, enums, and examples come from the validators in @smallpen/core
-// so this output and validation stay the same; a test applies every
-// example to a workspace made by `smallpen init`.
+// `smallpen schema [topic]`: each read command's parameters and the value
+// each Token type takes, from the same contracts and vocabulary the CLI
+// validates with.
 import {
   SmallPenError,
   suggestField,
@@ -10,7 +9,7 @@ import {
 import { COMMAND_CONTRACTS, commandContract } from "./command-contract.mjs";
 import { CLI_RULES } from "./workflow.mjs";
 import { helpTopic, nextQuery } from "./help-topics.mjs";
-import { pageItems } from "./read-output.mjs";
+import { pageItems } from "./lib/output.mjs";
 import {
   COMMAND_GROUPS,
   PUBLIC_COMMANDS,
@@ -210,19 +209,14 @@ export function schemaTopic(
       { argument },
     );
   }
-  if (["commands", "operations"].includes(name)) {
-    const items = value[name].map((item) => {
-      if (full || name === "commands") return item;
-      const { required: _required, requiresOneOf: _oneOf, ...summary } = item;
-      return summary;
-    });
-    const page = pageItems(items, {
-      limit: limit ?? (full ? items.length : 20),
+  if (name === "commands") {
+    const page = pageItems(value.commands, {
+      limit: limit ?? (full ? value.commands.length : 20),
       offset,
     });
     return {
       topic: name,
-      [name]: page.items,
+      commands: page.items,
       page: page.page,
       nextOperations: [
         ...(page.page.hasMore
@@ -239,12 +233,7 @@ export function schemaTopic(
               ]),
             ]
           : []),
-        nextQuery([
-          "schema",
-          name === "commands" ? "command" : "operation",
-          name === "commands" ? "<name>" : "<type>",
-          "--json",
-        ]),
+        nextQuery(["schema", "command", "<name>", "--json"]),
       ],
     };
   }

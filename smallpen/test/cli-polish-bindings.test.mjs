@@ -7,15 +7,15 @@ import test from "node:test";
 import {
   listPackageEntries,
   loadPackageFromValues,
+  projectComponentVariant,
 } from "@smallpen/core";
 
-import { createCanvasWorkspace } from "../apps/background/src/workspace-view.mjs";
 import { componentEntry, readModelEntry } from "./helpers/named.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, "fixtures", "model", "design-system");
 
-test("canvas variant render applies fill, stroke, and typography bindings like projections", async () => {
+test("variant projection applies fill, stroke, and typography bindings like screen projections", async () => {
   const manifest = await readModelEntry(fixture, "manifest.json");
   const values = new Map([["manifest.json", manifest]]);
   for (const entry of listPackageEntries(manifest).entries) {
@@ -29,9 +29,10 @@ test("canvas variant render applies fill, stroke, and typography bindings like p
   root.tokenBindings = { ...root.tokenBindings, fill: primary, stroke: primary };
   const product = await loadPackageFromValues("memory://design-system.smallpen", values);
 
-  const workspace = await createCanvasWorkspace({ snapshot: product });
-  const key = Object.keys(workspace.render).find((id) => id.includes("/var_card_idle/"));
-  const node = workspace.render[key].nodes.node_card_idle_root;
+  const variant = [...product.domain.componentSets.values()]
+    .flatMap((set) => set.variants)
+    .find(({ id }) => id === "var_card_idle");
+  const node = projectComponentVariant(product, variant).node_card_idle_root;
   assert.deepEqual(node.fills, [{ color: "#6750a4", type: "solid" }]);
   assert.deepEqual(node.strokes, [{ color: "#6750a4", type: "solid", width: 3 }]);
   assert.equal(node.cornerRadius, 8);

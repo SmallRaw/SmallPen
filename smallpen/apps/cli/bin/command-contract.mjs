@@ -33,12 +33,10 @@ const PARAMETERS = {
     "--stdout",
     "Print large results to stdout instead of saving a temporary result file",
   ),
-  allThemes: flag("--all-themes", "Search inactive token themes too"),
   base64: flag(
     "--base64",
     "Include inline image bytes; disables the small reply budget",
   ),
-  color: parameter("--color", "string", "Search tokens near this color"),
   evidence: flag(
     "--evidence",
     "Export PNG, specification, wireframe and JSON evidence from one native layout; requires --format png",
@@ -87,13 +85,7 @@ const PARAMETERS = {
     "Expand selected data; large results still use files. --stdout opts into large stdout. View nodes honor explicit pagination",
   ),
   help: flag("--help", "Print this command's help"),
-  interval: integer(
-    "--interval",
-    "Watch poll interval in milliseconds; values below 100 use 100",
-    { default: 500, maximum: 3_600_000 },
-  ),
   json: flag("--json", "Machine-readable output with stable keys"),
-  kind: parameter("--kind", "string", "Object kind"),
   limit: integer("--limit", "Maximum items in this page", {
     default: 20,
     maximum: 100,
@@ -104,23 +96,12 @@ const PARAMETERS = {
     "Label locale; stable JSON keys stay English",
     { defaultFrom: "LC_ALL, LC_MESSAGES, LANG, then English" },
   ),
-  maxEvents: integer("--max-events", "Maximum watch events before exit", {
-    minimum: 1,
-    maximum: 10_000,
-    defaultFrom: "unlimited",
-  }),
   name: parameter("--name", "string", "Display name"),
   offset: integer("--offset", "First item index in this page", { default: 0 }),
   output: path(
     "--output",
     "Output artifact path; image commands otherwise return temporary file paths",
   ),
-  path: parameter(
-    "--path",
-    "string",
-    "Token name, for example color.brand",
-  ),
-  query: parameter("--query", "string", "Search text"),
   revert: flag(
     "--revert",
     "Put the files check rejects back to the last accepted version (new files are removed)",
@@ -156,11 +137,6 @@ const PARAMETERS = {
     values: SMALLPEN_FORMAT_CAPABILITIES.canonicalPackage.tokenTypes,
     errorCode: "invalid_token_type",
   }),
-  value: parameter(
-    "--value",
-    "string",
-    "Token value filter; JSON when valid, otherwise text",
-  ),
   artifactFormat: parameter("--format", "string", "spec implements and traces sources; wireframe shows structure; png reviews appearance; html exports an offline page review; text is a navigation outline", {
     default: "wireframe",
     values: ["text", "spec", "wireframe", "png", "html"],
@@ -177,7 +153,6 @@ const command = (purpose, fields = [], extra = {}) => ({
   fields,
   ...extra,
 });
-const required = (field, code) => ({ field, code });
 
 export const COMMAND_CONTRACTS = {
   help: command("Print command usage and options", [], {
@@ -337,31 +312,12 @@ export function commandContract(name) {
       },
     );
   const parameters = Object.fromEntries(
-    [...spec.fields, ...(spec.common ?? COMMON)].map((field) => {
+    [...spec.fields, ...COMMON].map((field) => {
       const { errorCode: _code, ...definition } = {
         ...PARAMETERS[field],
         ...spec.overrides?.[field],
       };
-      const required = (spec.required ?? []).some(
-        (item) => item.field === field,
-      );
-      return [
-        field,
-        {
-          ...definition,
-          required,
-          ...(required && ["path", "string"].includes(definition.type)
-            ? { minLength: 1 }
-            : {}),
-          ...(definition.valuesWhen
-            ? {
-                valuesWhen: definition.valuesWhen.map(
-                  ({ errorCode: _code, ...rule }) => rule,
-                ),
-              }
-            : {}),
-        },
-      ];
+      return [field, definition];
     }),
   );
   return {
@@ -379,19 +335,10 @@ export function commandContract(name) {
             },
           ]),
     parameters,
-    ...(spec.output ? { output: spec.output } : {}),
     ...(spec.requires ? { requires: spec.requires } : {}),
     ...(spec.conflicts ? { conflicts: spec.conflicts } : {}),
-    ...(spec.exactlyOne ? { exactlyOne: spec.exactlyOne } : {}),
-    ...(spec.atLeastOne
-      ? { atLeastOne: spec.atLeastOne.map(({ fields }) => fields) }
-      : {}),
-    conflictsWith: [
-      ...[["full", "compact"]].filter((group) =>
-        group.every((field) => parameters[field]),
-      ),
-      ...(spec.conflictsWith ?? []).map(({ fields }) => fields),
-    ],
+    // Kept in the published schema shape; no command declares one.
+    conflictsWith: [],
     next: ["schema", "command", name, "--json"],
   };
 }
@@ -427,26 +374,11 @@ export function commandHelp(name) {
       ([field, others]) =>
         `${spec.parameters[field].option} conflicts with ${options(others)}`,
     ),
-    ...(spec.exactlyOne ?? []).map(
-      (fields) => `Choose exactly one of ${options(fields)}`,
-    ),
-    ...(spec.atLeastOne ?? []).map(
-      (fields) => `Supply at least one of ${options(fields)}`,
-    ),
-    ...spec.conflictsWith.map(
-      (fields) => `Choose at most one of ${options(fields)}`,
-    ),
-    ...Object.entries(spec.parameters).flatMap(([_field, parameter]) =>
-      (parameter.valuesWhen ?? []).map(
-        ({ when, values }) =>
-          `${parameter.option} accepts ${values.join("|")} with ${conditionText(when, spec.parameters)}`,
-      ),
-    ),
   ];
   return (
     `Options:\n` +
-    Object.entries(spec.parameters)
-      .map(([_field, parameter]) => {
+    Object.values(spec.parameters)
+      .map((parameter) => {
         const {
           option,
           type,
@@ -457,10 +389,6 @@ export function commandHelp(name) {
           minimum,
           maximum,
           exclusiveMinimum,
-          minLength,
-          nonBlank,
-          minItems,
-          maxItems,
           default: fallback,
           defaultFrom,
         } = parameter;
@@ -472,10 +400,6 @@ export function commandHelp(name) {
           ...(minimum !== undefined ? [`min=${minimum}`] : []),
           ...(maximum !== undefined ? [`max=${maximum}`] : []),
           ...(exclusiveMinimum !== undefined ? [`>${exclusiveMinimum}`] : []),
-          ...(minLength !== undefined ? [`minLength=${minLength}`] : []),
-          ...(nonBlank ? ["non-blank"] : []),
-          ...(minItems !== undefined ? [`minItems=${minItems}`] : []),
-          ...(maxItems !== undefined ? [`maxItems=${maxItems}`] : []),
           ...(fallback !== undefined ? [`default=${fallback}`] : []),
           ...(defaultFrom ? [`default: ${defaultFrom}`] : []),
         ];
@@ -495,9 +419,6 @@ export function parameterExpectation(spec) {
   if (spec.maximum !== undefined) parts.push(`maximum ${spec.maximum}`);
   if (spec.exclusiveMinimum !== undefined)
     parts.push(`greater than ${spec.exclusiveMinimum}`);
-  if (spec.minLength !== undefined)
-    parts.push(`at least ${spec.minLength} character(s)`);
-  if (spec.nonBlank) parts.push("non-blank text");
   return parts.join("; ");
 }
 
@@ -595,24 +516,10 @@ export function validateCommandArguments(command, args) {
         `${parameter.option} requires a value`,
         facts(command, field),
       );
-    const definition = {
+    const { errorCode } = {
       ...PARAMETERS[field],
       ...COMMAND_CONTRACTS[command].overrides?.[field],
     };
-    if (
-      (parameter.minLength !== undefined &&
-        value.length < parameter.minLength) ||
-      (parameter.nonBlank && value.trim() === "")
-    )
-      throw new SmallPenError(
-        definition.errorCode ??
-          COMMAND_CONTRACTS[command].required?.find(
-            (item) => item.field === field,
-          )?.code ??
-          "invalid_option_value",
-        `${parameter.option} requires a non-empty value`,
-        facts(command, field, value),
-      );
     if (parameter.type === "integer" || parameter.type === "number") {
       const parsed = Number(value);
       if (
@@ -625,7 +532,7 @@ export function validateCommandArguments(command, args) {
           parsed <= parameter.exclusiveMinimum)
       ) {
         throw new SmallPenError(
-          definition.errorCode ??
+          errorCode ??
             (parameter.type === "integer"
               ? "invalid_integer_option"
               : "invalid_number_option"),
@@ -640,49 +547,8 @@ export function validateCommandArguments(command, args) {
         : value;
     if (parameter.values && !parameter.values.includes(enumValue))
       throw new SmallPenError(
-        definition.errorCode ?? "invalid_option_value",
+        errorCode ?? "invalid_option_value",
         `${parameter.option} must be one of: ${parameter.values.join(", ")}`,
-        facts(command, field, value),
-      );
-    if (parameter.type === "assignment" && !/^[^=]+=[\s\S]+$/.test(value))
-      throw new SmallPenError(
-        field === "context"
-          ? "invalid_context_argument"
-          : "invalid_initialization_answer_argument",
-        `${parameter.option} requires ${field === "context" ? "CONTEXT=VALUE" : "QUESTION_ID=JSON"}`,
-        facts(command, field, value),
-      );
-    if (parameter.type === "json" || field === "answer") {
-      const source =
-        field === "answer" ? value.slice(value.indexOf("=") + 1) : value;
-      try {
-        JSON.parse(source);
-      } catch {
-        throw new SmallPenError(
-          field === "answer"
-            ? "invalid_initialization_answer_json"
-            : definition.errorCode,
-          `${parameter.option} requires valid JSON`,
-          {
-            ...facts(command, field, value),
-            ...(field === "answer"
-              ? { questionId: value.slice(0, value.indexOf("=")) }
-              : {}),
-          },
-        );
-      }
-    }
-    if (
-      parameter.uniqueBy === "assignment-key" &&
-      (seen.get(field) ?? []).some(
-        (previous) =>
-          previous.slice(0, previous.indexOf("=")) ===
-          value.slice(0, value.indexOf("=")),
-      )
-    )
-      throw new SmallPenError(
-        "duplicate_option",
-        `${parameter.option} cannot set the same key twice`,
         facts(command, field, value),
       );
     seen.set(field, [
@@ -690,42 +556,6 @@ export function validateCommandArguments(command, args) {
       value,
     ]);
   }
-  for (const [field, parameter] of Object.entries(spec.parameters)) {
-    const count = seen.get(field)?.length ?? 0;
-    if (
-      (parameter.minItems !== undefined && count < parameter.minItems) ||
-      (parameter.maxItems !== undefined && count > parameter.maxItems)
-    )
-      throw new SmallPenError(
-        "invalid_compare_count",
-        `${parameter.option} requires ${parameter.minItems} to ${parameter.maxItems} items`,
-        facts(command, field, count),
-      );
-  }
-  for (const group of spec.conflictsWith)
-    if (group.every((field) => seen.has(field)))
-      throw new SmallPenError(
-        COMMAND_CONTRACTS[command].conflictsWith?.find(
-          ({ fields }) => fields.join() === group.join(),
-        )?.code ?? "conflicting_output_options",
-        `Choose at most one of ${group.map((field) => spec.parameters[field].option).join(" or ")}`,
-        {
-          ...facts(
-            command,
-            group[0],
-            seen.get(group[0]) === true ? true : seen.get(group[0])[0],
-          ),
-          fields: group,
-          expected: "at most one of the listed options",
-        },
-      );
-  for (const item of COMMAND_CONTRACTS[command].required ?? [])
-    if (!seen.has(item.field))
-      throw new SmallPenError(
-        item.code,
-        `${command} requires ${spec.parameters[item.field].option}`,
-        facts(command, item.field),
-      );
   for (const item of spec.requires ?? [])
     if (conditionMatches(item.when, seen) && !hasValue(item.field))
       throw new SmallPenError(
@@ -734,36 +564,6 @@ export function validateCommandArguments(command, args) {
         {
           ...facts(command, item.field, seen.get(item.field)?.[0] ?? null),
           expected: `${parameterExpectation(spec.parameters[item.field])}; required with ${conditionText(item.when, spec.parameters)}`,
-        },
-      );
-  for (const [field, parameter] of Object.entries(spec.parameters))
-    for (const rule of {
-      ...PARAMETERS[field],
-      ...COMMAND_CONTRACTS[command].overrides?.[field],
-    }.valuesWhen ?? [])
-      if (
-        seen.has(field) &&
-        conditionMatches(rule.when, seen) &&
-        !rule.values.includes(seen.get(field)[0])
-      )
-        throw new SmallPenError(
-          rule.errorCode,
-          `${parameter.option} accepts ${rule.values.join(" or ")} with ${conditionText(rule.when, spec.parameters)}`,
-          {
-            ...facts(command, field, seen.get(field)[0]),
-            expected: `${rule.values.join(" or ")} with ${conditionText(rule.when, spec.parameters)}`,
-            validValues: rule.values,
-          },
-        );
-  for (const { fields, code } of COMMAND_CONTRACTS[command].atLeastOne ?? [])
-    if (!fields.some((field) => seen.has(field)))
-      throw new SmallPenError(
-        code,
-        `Supply at least one of ${fields.map((field) => spec.parameters[field].option).join(" or ")}`,
-        {
-          ...facts(command, fields[0]),
-          fields,
-          expected: "at least one of the listed options",
         },
       );
   for (const [field, others] of Object.entries(spec.conflicts ?? {}))
@@ -776,32 +576,12 @@ export function validateCommandArguments(command, args) {
           fields: [field, ...others.filter((other) => seen.has(other))],
         },
       );
-  for (const group of spec.exactlyOne ?? [])
-    if (group.filter(hasValue).length !== 1)
-      throw new SmallPenError(
-        group.includes("theme")
-          ? "missing_theme_target"
-          : group.includes("colorName")
-            ? "missing_asset_target"
-            : "missing_token_reference",
-        `Choose exactly one of ${group.map((field) => spec.parameters[field].option).join(" or ")}`,
-        {
-          ...facts(command, group[0], seen.get(group[0])?.[0] ?? null),
-          fields: group,
-          expected: "exactly one target",
-          nextOperations: [{ argv: spec.next, operation: "smallpen.schema" }],
-        },
-      );
   return args;
 }
 
-export function numericDefault(command, option, full) {
+export function numericDefault(command, option) {
   const spec = Object.values(commandContract(command).parameters).find(
     (parameter) => parameter.option === option,
   );
-  return (
-    (full ? spec.defaultWhenFull : undefined) ??
-    spec.default ??
-    Number.POSITIVE_INFINITY
-  );
+  return spec.default ?? Number.POSITIVE_INFINITY;
 }

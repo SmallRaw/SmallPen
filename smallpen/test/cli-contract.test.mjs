@@ -189,9 +189,7 @@ test("every option in a command's usage is accepted and help matches replay", as
     contract: command,
   }));
   // Every other engine name fails and names its grouped path.
-  for (const command of COMMAND_NAMES.filter(
-    (name) => !shared.includes(name) && name !== "resource-write",
-  )) {
+  for (const command of COMMAND_NAMES.filter((name) => !shared.includes(name))) {
     const result = await runCli([command, "/nonexistent/x.smallpen", "--json"]);
     assert.equal(result.code, 1, `${command}: ${result.stdout}`);
     const { error } = JSON.parse(result.stdout);

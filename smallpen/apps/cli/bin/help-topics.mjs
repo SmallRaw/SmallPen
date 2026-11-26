@@ -9,7 +9,6 @@ import {
   COMMAND_GROUPS,
   PUBLIC_COMMANDS,
   actionContract,
-  inputQueries,
   groupRoute,
   groupDefinition,
   groupActions,
@@ -139,7 +138,7 @@ export function commandOverview(name) {
     usage: ["smallpen", name, ...positional, ...required, "[options]"].join(
       " ",
     ),
-    options: Object.values(contract.parameters).filter(({ hidden }) => !hidden).map(({ option }) => option),
+    options: Object.values(contract.parameters).map(({ option }) => option),
     ...(notes[name] ? { notes: notes[name] } : {}),
     nextOperations: [
       query("schema", "command", name),
@@ -187,7 +186,7 @@ export function helpTopic(topic, section, { full = false } = {}) {
         purpose: definition.purpose,
         usage: `smallpen ${[topic, section].filter(Boolean).join(" ")} ACTION [arguments] [options]`,
         options: ["--help", "--json"],
-        actions: groupActions(topic, section),
+        actions: groupActions(topic),
         nextOperations: [
           query("schema", "command", topic, ...(section?.split(" ") ?? [])),
         ],
@@ -210,18 +209,10 @@ export function helpTopic(topic, section, { full = false } = {}) {
         ...required,
         "[options]",
       ].join(" "),
-      options: Object.values(contract.parameters).filter((p) => !p.hidden).map((p) => p.option),
+      options: Object.values(contract.parameters).map((p) => p.option),
       ...(engineNotes ? { notes: engineNotes } : {}),
-      nextOperations: [
-        query("schema", "command", ...route.name.split(" ")),
-        ...inputQueries(route),
-      ],
-      ...(full
-        ? {
-            parameters: contract.parameters,
-            intentActions: contract.intentActions,
-          }
-        : {}),
+      nextOperations: [query("schema", "command", ...route.name.split(" "))],
+      ...(full ? { parameters: contract.parameters } : {}),
     };
   }
   if (topic === "skills") {
@@ -278,7 +269,7 @@ export function printBriefHelp(topic, section, options) {
   if (value.options) lines.push(`Options: ${value.options.join(" ")}`);
   lines.push(...(value.notes ?? []));
   if (value.guidance) lines.push(value.guidance);
-  for (const entry of value.stages ?? value.rules ?? [])
+  for (const entry of value.rules ?? [])
     lines.push(
       `${entry.id}: ${entry.title}`,
       `  smallpen ${entry.nextOperations[0].argv.join(" ")}`,

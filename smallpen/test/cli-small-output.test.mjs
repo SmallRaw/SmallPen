@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { applyOperationBatch, openPackage } from "@smallpen/local-package";
 import { INIT_ANSWERS_EXAMPLE } from "../apps/cli/bin/schema.mjs";
-import { discoverySummary } from "../apps/cli/bin/read-output.mjs";
 import { renameInPage, seedLegacyIds } from "./helpers/named.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
