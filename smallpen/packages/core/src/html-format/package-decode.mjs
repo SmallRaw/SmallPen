@@ -1125,9 +1125,6 @@ export async function decodePackageFiles(files, options = {}) {
     entries: {
       assets: hasAssets ? [ASSETS_ENTRY] : [],
       components: componentEntryKeys,
-      contexts: [],
-      requirements: [],
-      scenarios: [],
       screens: screenEntries,
       tokens: [TOKENS_ENTRY],
     },

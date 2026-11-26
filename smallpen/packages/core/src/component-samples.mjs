@@ -1,6 +1,6 @@
 import { sha256Hex, stableRuntimeUuid } from "./canonical.mjs";
 import { projectComponentVariant } from "./design-projection.mjs";
-import { resolveEffectiveToken } from "./effective-tokens.mjs";
+import { resolveEffectiveToken } from "./tokens/resolver.mjs";
 
 // A view changes resolution, never the canonical active themes or node tree.
 export function componentCombinationSnapshot(snapshot, combination) {
@@ -32,7 +32,7 @@ async function sampleInputKey(snapshot, families, combinations) {
   const { entries, manifest } = snapshot;
   return sha256Hex(JSON.stringify([
     manifest.packageId,
-    ...["components", "contexts", "tokens"].flatMap((kind) =>
+    ...["components", "tokens"].flatMap((kind) =>
       (manifest.entries[kind] ?? []).map((path) => [path, entries[path]])),
     families,
     combinations,

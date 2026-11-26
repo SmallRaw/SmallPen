@@ -3,7 +3,6 @@ import {
   cp,
   mkdir,
   mkdtemp,
-  readFile,
   rm,
   symlink,
   writeFile,

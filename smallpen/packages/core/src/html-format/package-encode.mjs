@@ -322,9 +322,6 @@ function assertManifest(manifest) {
   if (manifest.dependencies?.length) throw unsupported("Package dependencies are not supported");
   if (manifest.libraries?.length) throw unsupported("Remote libraries are not supported");
   if (manifest.draft) throw unsupported("Draft packages are not supported");
-  for (const kind of ["contexts", "requirements", "scenarios"]) {
-    if (manifest.entries[kind]?.length) throw unsupported(`${kind} are not supported`);
-  }
   if (manifest.entries.assets.length > 1) throw unsupported("One asset library is supported");
 }
 

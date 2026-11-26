@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { inflateSync } from "node:zlib";
 
 import { stableRuntimeUuid, loadPackageFromValues } from "@smallpen/core";
 import { createEvidence } from "@smallpen/local-package";

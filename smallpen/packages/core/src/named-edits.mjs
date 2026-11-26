@@ -13,7 +13,7 @@ import {
   instanceSourceTree,
   variantLabel,
 } from "./named-targets.mjs";
-import { listTokenThemes } from "./token-themes.mjs";
+import { listTokenThemes } from "./tokens/themes.mjs";
 
 const key = (name) => String(name).trim().toLowerCase();
 function screens(snapshot) {
@@ -75,15 +75,6 @@ export function flowLinks(snapshot, { foundation, libraries = [] } = {}) {
       }
     }
   return { starts, links };
-}
-
-export function flowLinksText({ starts, links }) {
-  const lines = [];
-  if (starts.length) lines.push("Starts", ...starts.map((start) => `  ${start.page} (${start.platform})${![start.page, `${start.page} (${start.platform})`].includes(start.name) ? ` "${start.name}"` : ""}`));
-  if (links.length)
-    lines.push("Links", ...links.map((link) =>
-      `  ${link.page} (${link.platform}) / ${link.element} —${link.on}→ ${link.to ?? link.action}${link.to && link.action !== "navigate" ? ` (${link.action})` : ""}`));
-  return lines.join("\n") || "No starts or links.";
 }
 
 // --- colors, typographies, media, fonts -------------------------------------

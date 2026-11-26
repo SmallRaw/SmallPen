@@ -11,13 +11,15 @@ import {
   prepareOperationBatch,
 } from "@smallpen/core";
 import {
-  applyTokenSelection,
   buildTokenLibrary,
-  diffTokenLibraries,
   normalizeTokenType,
   parseTokenDocument,
   pruneUnresolvableTokens,
-} from "../packages/core/src/token-import.mjs";
+} from "../packages/core/src/tokens/codec.mjs";
+import {
+  applyTokenSelection,
+  diffTokenLibraries,
+} from "../packages/core/src/tokens/import.mjs";
 import { readModelEntry, tokenEntry } from "./helpers/named.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));

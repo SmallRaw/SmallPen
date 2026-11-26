@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { listPackageEntries } from "@smallpen/core";
 import { openPackage } from "@smallpen/local-package";
 import { serveLocalPackage } from "@smallpen/background";
 import { servePenpotFrontend } from "@smallpen/web";
@@ -106,8 +105,9 @@ test("Web directory upload opens an independent persistent Package and saves edi
       baseRevision: snapshot.revision,
       operations: [
         {
-          type: "update-node",
+          type: "update-presentation-node",
           screenId: page.id,
+          presentationId: page.basePresentationId,
           nodeId: rectangle.id,
           changes: { name: "Edited uploaded copy" },
         },

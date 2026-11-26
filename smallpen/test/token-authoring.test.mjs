@@ -4,7 +4,6 @@ import {
   createTokenRow,
   writeTokenCell,
   tokenGroupSets,
-  tokenIntentOperations,
 } from "@smallpen/core";
 
 test("shared row creation and cell writes preserve independent identities and metadata", () => {
@@ -98,63 +97,3 @@ test("independent row copies preserve composite value fields without sharing mut
   assert.equal(edits[1].token.value[0].blur, 4);
   assert.equal(template.value[0].blur, 4);
 });
-
-test("theme labels from init select native App Set groups and options without writing dependencies", () => {
-  const library = {
-    sets: [
-      { id: "tset_base", name: "base", tokens: [] },
-      { id: "tset_day", name: "appearance/day", tokens: [] },
-      { id: "tset_night", name: "appearance/night", tokens: [] },
-    ],
-    themes: [
-      {
-        id: "theme_day",
-        group: "Appearance",
-        name: "Day",
-        setIds: ["tset_base", "tset_day"],
-      },
-      {
-        id: "theme_night",
-        group: "Appearance",
-        name: "Night",
-        setIds: ["tset_base", "tset_night"],
-      },
-    ],
-  };
-  const snapshot = {
-    manifest: { packageId: "pkg_test", entries: { tokens: ["tokens.json"] } },
-    entries: { "tokens.json": library },
-  };
-  let id = 0;
-  const create = tokenIntentOperations(
-    snapshot,
-    {
-      action: "create-row",
-      group: "Appearance",
-      name: "color.accent",
-      type: "color",
-      value: "#112233",
-      description: "",
-    },
-    () => `tok_${++id}`,
-  );
-  assert.deepEqual(
-    create.map((op) => op.setId),
-    ["tset_day", "tset_night"],
-  );
-  for (const op of create)
-    library.sets.find((set) => set.id === op.setId).tokens.push(op.token);
-  const change = tokenIntentOperations(snapshot, {
-    action: "set-value",
-    group: "Appearance",
-    option: "Night",
-    name: "color.accent",
-    value: "#334455",
-  });
-  assert.equal(change[0].setId, "tset_night");
-  assert.equal(change[0].token.id, "tok_2");
-  assert.throws(() => tokenIntentOperations(snapshot, { action: "toString" }), {
-    code: "invalid_token_intent",
-  });
-});
-

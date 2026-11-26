@@ -42,15 +42,6 @@ export function nodeOf(presentation, name) {
   return node;
 }
 
-export function nodeIdOf(presentation, name) {
-  return nodeOf(presentation, name).id;
-}
-
-export function tokenIdOf(snapshot, path) {
-  for (const [id, token] of snapshot.domain.tokens) if (token.path === path) return id;
-  throw new Error(`No Token ${path}`);
-}
-
 export function componentOf(snapshot, name) {
   for (const set of snapshot.domain.componentSets.values()) if (set.name === name) return set;
   throw new Error(`No component ${name}`);

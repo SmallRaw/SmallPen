@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { access, cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
-  createCatalog,
   listPackageEntries,
   loadPackageFromValues,
   prepareOperationBatch,
@@ -228,17 +227,7 @@ test("Library Component Sets are discoverable and project with owned asset refer
     values,
   );
   const library = await externalComponentSetSnapshot({ assetReferences: true });
-
-  const catalog = createCatalog(product, { libraries: [library] });
-  assert.equal(
-    catalog.components.some(
-      (component) =>
-        component.id === componentId &&
-        component.packageId === "pkg_shared_component_sets" &&
-        component.source === "library",
-    ),
-    true,
-  );
+  assert.equal(library.domain.componentSets.has(componentId), true);
 
   const projection = projectScreen(product, "scr_roundtrip", {
     libraries: [library],

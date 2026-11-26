@@ -29,7 +29,7 @@ import {
   readBatchHistory,
   updateFontFamily,
 } from "@smallpen/local-package";
-import { assetEntry, readModelEntry, seedLegacyIds, tokenEntry } from "./helpers/named.mjs";
+import { assetEntry, seedLegacyIds, tokenEntry } from "./helpers/named.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, "fixtures", "roundtrip.smallpen");

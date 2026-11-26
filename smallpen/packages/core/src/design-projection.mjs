@@ -2,7 +2,6 @@ import { canonicalJSON } from "./canonical.mjs";
 import {
   closestComponentVariant,
   findComponentVariant,
-  variantMismatchText,
 } from "./components-domain.mjs";
 import { resolveContext } from "./contexts.mjs";
 import { fail } from "./errors.mjs";
@@ -16,8 +15,8 @@ import {
   applyEffectiveTokenBindings,
   resolveOverrideBindings,
   normalizedLayoutGap,
-} from "./projection-values.mjs";
-import { appliedTokenFields } from "./token-attributes.mjs";
+} from "./tokens/bindings.mjs";
+import { appliedTokenFields } from "./tokens/schema.mjs";
 import { mergeInstanceOverrides } from "./named-targets.mjs";
 
 function screenById(snapshot, screenId) {
@@ -969,157 +968,5 @@ export function projectScreen(product, screenId, options = {}) {
     rootId: presentation.rootId,
     screen: structuredClone(screen),
     screenId,
-  };
-}
-
-function projectComponentScenario(product, scenario, options) {
-  const target = componentTarget(
-    product,
-    options.foundation,
-    options.libraries ?? [],
-    scenario.target.component,
-  );
-  if (!target) {
-    fail(
-      "missing_component",
-      `Component not found: ${scenario.target.component.assetId}`,
-    );
-  }
-  const selection = structuredClone(scenario.target.variant);
-  for (const action of scenario.actions) {
-    if (action.type === "set-state") selection[action.axisId] = action.value;
-  }
-  const match = findComponentVariant(target.componentSet, selection, {
-    allowPreviewFallback: options.allowPreviewFallback,
-  });
-  if (!match.variant) {
-    fail(
-      "missing_variant",
-      `No exact variant exists for ${target.componentSet.id} ` +
-        `${JSON.stringify(selection)}: ${variantMismatchText(target.componentSet, selection)}`,
-      { componentId: target.componentSet.id, selection },
-    );
-  }
-  const projected = projectNodes(match.variant.nodes, product, {
-    allowPreviewFallback: options.allowPreviewFallback === true,
-    context: options.context,
-    foundation: options.foundation,
-    libraries: options.libraries,
-  });
-  reflowProjection(projected.nodes, match.variant.rootId);
-  const nodes = projected.nodes;
-  for (const action of scenario.actions) {
-    if (action.type !== "set-override") continue;
-    const separator = action.overridePath.indexOf(":");
-    const nodeId = action.overridePath.slice(0, separator);
-    const field = action.overridePath.slice(separator + 1);
-    const node = ownValue(nodes, nodeId);
-    if (separator <= 0 || !node) {
-      fail(
-        "missing_component_override_target",
-        `Scenario override target is missing: ${action.overridePath}`,
-      );
-    }
-    if (!OVERRIDE_FIELDS.has(field)) {
-      fail(
-        "unsupported_component_override",
-        `Component override field is unsupported: ${field}`,
-        { field, overridePath: action.overridePath },
-      );
-    }
-    node[field] = structuredClone(action.value);
-  }
-  return {
-    context: options.context,
-    diagnostics: [...projected.staleInstances, ...layoutProjectionDiagnostics(projected.nodes)],
-    fallbackUsed: match.fallbackUsed || projected.fallbackUsed,
-    nodes,
-    presentationId: null,
-    rootId: match.variant.rootId,
-    screenId: null,
-  };
-}
-
-function applyScenarioActions(projection, scenario) {
-  for (const action of scenario.actions) {
-    if (action.type === "set-state" || action.type === "set-override") continue;
-    const node = ownValue(projection.nodes, action.nodeId);
-    if (!node) {
-      fail("missing_scenario_node", `Scenario Node is missing: ${action.nodeId}`);
-    }
-    if (action.type === "set-text") {
-      if (node.type !== "TEXT") {
-        fail(
-          "scenario_node_type_mismatch",
-          `set-text target is not TEXT: ${action.nodeId}`,
-        );
-      }
-      node.text = action.value;
-    } else if (action.type === "set-visibility") {
-      node.visible = action.visible;
-    }
-  }
-}
-
-export function projectScenario(product, scenarioId, options = {}) {
-  const scenario = product.domain.scenarios.get(scenarioId);
-  if (!scenario) {
-    fail("missing_scenario", `Scenario not found: ${scenarioId}`, { scenarioId });
-  }
-  const context = resolveContext(product, options.foundation, {
-    ...scenario.context,
-    ...(options.context ?? {}),
-  });
-  const projection =
-    scenario.target.kind === "screen"
-      ? projectScreen(product, scenario.target.screen.assetId, {
-          ...options,
-          context,
-          presentationId: scenario.target.presentationId,
-        })
-      : projectComponentScenario(product, scenario, {
-          ...options,
-          context,
-        });
-  applyScenarioActions(projection, scenario);
-  // Expectations use the same canonical IDs accepted by put-scenario. Instance
-  // internals are generated projection IDs, not independently saved nodes.
-  let sourceNodes;
-  if (scenario.target.kind === "screen") {
-    const { screen } = screenById(product, scenario.target.screen.assetId);
-    sourceNodes = screen.presentations.find(({ id }) => id === projection.presentationId).nodes;
-  } else {
-    const target = componentTarget(product, options.foundation, options.libraries ?? [], scenario.target.component);
-    const selection = { ...scenario.target.variant };
-    for (const action of scenario.actions) if (action.type === "set-state") selection[action.axisId] = action.value;
-    sourceNodes = findComponentVariant(target.componentSet, selection, { allowPreviewFallback: options.allowPreviewFallback }).variant.nodes;
-  }
-  const visibleNodeIds = [];
-  const visit = (id) => {
-    const node = projection.nodes[id];
-    if (!node || node.visible === false) return;
-    if (Object.hasOwn(sourceNodes, id)) visibleNodeIds.push(id);
-    for (const childId of node.children ?? []) visit(childId);
-  };
-  visit(projection.rootId);
-  visibleNodeIds.sort();
-  const expectedVisibleNodeIds = [...scenario.expectedVisibleNodeIds].sort();
-  return {
-    ...projection,
-    diagnostics: [
-      ...(projection.diagnostics ?? []),
-      ...(JSON.stringify(visibleNodeIds) === JSON.stringify(expectedVisibleNodeIds)
-        ? []
-        : [
-            {
-              code: "scenario_visibility_mismatch",
-              expectedVisibleNodeIds,
-              message: "Projected visibility differs from Scenario expectation",
-              visibleNodeIds,
-            },
-          ]),
-    ],
-    scenario: structuredClone(scenario),
-    scenarioId,
   };
 }

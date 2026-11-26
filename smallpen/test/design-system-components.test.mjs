@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
-  createCatalog,
   listPackageEntries,
   loadPackageFromValues,
   projectScreen,
@@ -140,8 +139,6 @@ test("read-only shared library keeps a same-named token under a distinct owner",
       source: { path: "dsp-shared.smallpen", type: "local" },
     },
   ]);
-  const catalog = createCatalog(product, { libraries: [shared] });
-  assert.equal(catalog.libraries[0].packageId, "pkg_dsp_shared");
 });
 
 test("screen projection resolves the component instances", async () => {

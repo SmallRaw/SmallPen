@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { inflateSync } from "node:zlib";
 
 import { listPackageEntries, loadPackageFromValues } from "@smallpen/core";
 import { createEvidence } from "@smallpen/local-package";

@@ -80,11 +80,9 @@ const endpoint = (path) => {
   return base.href;
 };
 const workspace = () => fetch(endpoint("/v1/workspace")).then((r) => r.json());
-const designSystem = () => fetch(endpoint("/v1/ui/design-system")).then((r) => r.json());
+const designSystem = () => fetch(endpoint("/v1/ui/tokens")).then((r) => r.json());
 const tokenRow = (payload, setName, path) => {
-  const inv = payload.tokenInventory;
-  const rows = Array.isArray(inv) ? inv : inv?.rows ?? [];
-  return rows.find((row) => row.setName === setName && row.path === path);
+  return payload.tokens.find((token) => token.group === setName && token.path === path);
 };
 const waitForToken = async (setName, path, predicate, label, timeout = 40_000) => {
   const deadline = Date.now() + timeout;
@@ -92,7 +90,7 @@ const waitForToken = async (setName, path, predicate, label, timeout = 40_000) =
   while (Date.now() < deadline) {
     last = await designSystem();
     const row = tokenRow(last, setName, path);
-    if (row && predicate(row.effectiveValue ?? row.value)) return row;
+    if (row && predicate(row.resolvedValue ?? row.rawValue)) return row;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`source readback timeout: ${label}`);
@@ -200,7 +198,7 @@ const editMatrix = async (item) => {
       const baseline = await designSystem();
       const baselineRow = tokenRow(baseline, item.setName, item.path);
       assert.ok(baselineRow, `${item.key}: Cell missing from the token inventory`);
-      const initial = baselineRow.effectiveValue ?? baselineRow.value;
+      const initial = baselineRow.resolvedValue ?? baselineRow.rawValue;
       const differs = (value) => JSON.stringify(value) !== JSON.stringify(initial);
       const matches = (value) => JSON.stringify(value) === JSON.stringify(initial);
       await selectRow(item.select);
@@ -457,8 +455,8 @@ try {
     }
     const after = await designSystem();
     const afterRow = tokenRow(after, "alias/demo", "radius.alias");
-    const beforeValue = JSON.stringify(beforeRow?.effectiveValue ?? beforeRow?.value);
-    const afterValue = JSON.stringify(afterRow?.effectiveValue ?? afterRow?.value);
+    const beforeValue = JSON.stringify(beforeRow?.resolvedValue ?? beforeRow?.rawValue);
+    const afterValue = JSON.stringify(afterRow?.resolvedValue ?? afterRow?.rawValue);
     await writeFile(join(dir, "alias-negative.json"), JSON.stringify({
       beforeValue,
       afterValue,

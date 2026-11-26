@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import opentype from "opentype.js";
-import { projectScreen, sha256Hex } from "@smallpen/core";
+import { projectScreen } from "@smallpen/core";
 import { serveLocalPackage } from "@smallpen/background";
 import {
   importFontVariant,

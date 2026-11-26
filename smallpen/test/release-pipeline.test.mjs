@@ -99,14 +99,6 @@ test("release inputs reject shell syntax and mismatched channels", () => {
   }
 });
 
-test("catalog CI test does not import from a developer's absolute file URL", async () => {
-  const source = await readFile(
-    new URL("./design-system-catalog.test.mjs", import.meta.url),
-    "utf8",
-  );
-  assert.doesNotMatch(source, /from\s+["']file:\/\//);
-});
-
 test("publication retries require identical tarball integrity", () => {
   assert.equal(publicationAction(undefined, "sha512-good"), "publish");
   assert.equal(

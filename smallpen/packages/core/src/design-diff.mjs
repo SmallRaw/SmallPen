@@ -5,10 +5,10 @@
 // with the current one, so a person's edits in the App reach the agent as
 // a short list it can align code with.
 import { canvasLayout, resolveCanvases } from "./canvases.mjs";
-import { listEffectiveTokens } from "./effective-tokens.mjs";
+import { listEffectiveTokens } from "./tokens/resolver.mjs";
 import { bindingTargetField } from "./internal.mjs";
 import { flowLinks } from "./named-edits.mjs";
-import { defaultTokenWorkspace, listTokenThemes, selectTokenThemes } from "./token-themes.mjs";
+import { defaultTokenWorkspace, listTokenThemes, selectTokenThemes } from "./tokens/themes.mjs";
 
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const short = (value) => {

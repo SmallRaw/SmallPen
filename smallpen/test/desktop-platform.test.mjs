@@ -4,7 +4,6 @@ import {
   access,
   mkdir,
   mkdtemp,
-  readFile,
   rm,
   writeFile,
 } from "node:fs/promises";

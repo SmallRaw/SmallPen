@@ -7,7 +7,6 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inflateSync } from "node:zlib";
 import test from "node:test";
 
 import {
@@ -23,7 +22,7 @@ import { createEvidence, openPackage } from "@smallpen/local-package";
 import { compilePenpotChanges } from "@smallpen/penpot-adapter";
 
 import { createWebWorkspaceSnapshot } from "../apps/background/src/web-projection.mjs";
-import { onlyScreen, readModelEntry, seedLegacyIds, tokenEntry } from "./helpers/named.mjs";
+import { onlyScreen, seedLegacyIds, tokenEntry } from "./helpers/named.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, "..", "apps", "cli", "bin", "smallpen.mjs");
@@ -85,16 +84,22 @@ async function strokeValues() {
 }
 
 function bind(snapshot, field, assetId, nodeId = "node_rectangle") {
+  const presentation = onlyScreen(snapshot).presentations[0];
   return prepareOperationBatch(snapshot, {
     baseRevision: snapshot.revision,
     batchId: `bind-${field}`,
     operations: [
       {
-        binding: { assetId, packageId: snapshot.manifest.packageId },
-        field,
+        changes: {
+          tokenBindings: {
+            ...presentation.nodes[nodeId].tokenBindings,
+            [field]: { assetId, packageId: snapshot.manifest.packageId },
+          },
+        },
         nodeId,
+        presentationId: presentation.id,
         screenId: "scr_roundtrip",
-        type: "set-token-binding",
+        type: "update-presentation-node",
       },
     ],
   });
@@ -166,12 +171,16 @@ test("stroke bindings fail on a missing stroke or a non-color Token", async () =
     "memory://stroke.smallpen",
     await strokeValues(),
   );
+  const read = (field, assetId) =>
+    bind(snapshot, field, assetId).then((bound) =>
+      projectScreen(bound.snapshot, "scr_roundtrip", {}),
+    );
   await assert.rejects(
-    bind(snapshot, "strokes.2", "tok_border"),
+    read("strokes.2", "tok_border"),
     (error) => error.code === "missing_token_binding_target",
   );
   await assert.rejects(
-    bind(snapshot, "stroke", "tok_card"),
+    read("stroke", "tok_card"),
     (error) => error.code === "binding_type_mismatch",
   );
   await assert.rejects(

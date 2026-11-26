@@ -216,7 +216,7 @@ async function runPhase({
     const snapshot = await (await fetch(endpoint("/v1/workspace"))).json();
     const fileId = snapshot.runtime.file;
     const designSystem = () =>
-      fetch(endpoint("/v1/ui/design-system")).then((r) => r.json());
+      fetch(endpoint("/v1/ui/tokens")).then((r) => r.json());
     const workspace = () =>
       fetch(endpoint("/v1/workspace")).then((r) => r.json());
     const componentSets = (payload) => {
@@ -244,9 +244,7 @@ async function runPhase({
       return count;
     };
     const tokenRow = (payload, setName, path) => {
-      const inv = payload.tokenInventory;
-      const rows = Array.isArray(inv) ? inv : inv?.rows ?? [];
-      return rows.find((row) => row.setName === setName && row.path === path);
+      return payload.tokens.find((token) => token.group === setName && token.path === path);
     };
     const waitFor = async (predicate, label, timeout = 25_000) => {
       const deadline = Date.now() + timeout;
@@ -916,7 +914,7 @@ async function runPhase({
               await waitForToken(
                 item.setName,
                 item.path,
-                (row) => row && item.expect(row.effectiveValue ?? row.value),
+                (row) => row && item.expect(row.resolvedValue ?? row.rawValue),
                 `${item.name} token not written to the source`,
                 40_000,
               );
@@ -926,7 +924,7 @@ async function runPhase({
               await waitForToken(
                 item.setName,
                 item.path,
-                (row) => row && item.undoExpect(row.effectiveValue ?? row.value),
+                (row) => row && item.undoExpect(row.resolvedValue ?? row.rawValue),
                 `${item.name} token not restored by undo`,
                 40_000,
               );
@@ -1084,7 +1082,7 @@ async function runPhase({
       await waitForToken(
         "spacing/md",
         "space.small",
-        (row) => row && Number(row.effectiveValue ?? row.value) === 12,
+        (row) => row && Number(row.resolvedValue ?? row.rawValue) === 12,
         "spacing token not written from the Tokens panel",
         40_000,
       );
@@ -1097,7 +1095,7 @@ async function runPhase({
       await waitForToken(
         "spacing/md",
         "space.small",
-        (row) => row && Number(row.effectiveValue ?? row.value) === 4,
+        (row) => row && Number(row.resolvedValue ?? row.rawValue) === 4,
         "spacing token not restored by undo",
         40_000,
       );

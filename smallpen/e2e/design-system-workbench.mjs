@@ -202,7 +202,7 @@ try {
   // DSP-006-A: solid color + alpha editing writes the real Token Cell.
   // A source read-back helper straight from the backend.
   const readSource = async () => {
-    const response = await fetch(endpoint("/v1/ui/design-system"));
+    const response = await fetch(endpoint("/v1/ui/tokens"));
     const body = await response.json();
     return body.tokens.find(
       (token) =>
@@ -211,7 +211,7 @@ try {
         token.id === "tok_color_light_primary",
     );
   };
-  const revisionBefore = (await (await fetch(endpoint("/v1/ui/design-system"))).json()).revision;
+  const revisionBefore = (await (await fetch(endpoint("/v1/ui/tokens"))).json()).revision;
 
   await page.getByTestId("workbench-filter-group").selectOption("color/light");
   await page.locator('[data-testid="specimen-card"][aria-label="primary"]').click();
@@ -224,7 +224,7 @@ try {
   await page.getByTestId("workbench-edit-confirm").click();
   await page.getByTestId("workbench-edit-error").waitFor();
   assert.equal(
-    (await (await fetch(endpoint("/v1/ui/design-system"))).json()).revision,
+    (await (await fetch(endpoint("/v1/ui/tokens"))).json()).revision,
     revisionBefore,
     "invalid value must not commit",
   );
@@ -235,7 +235,7 @@ try {
   await page.waitForTimeout(200);
   assert.equal(await page.getByTestId("workbench-color-editor").count(), 0);
   assert.equal(
-    (await (await fetch(endpoint("/v1/ui/design-system"))).json()).revision,
+    (await (await fetch(endpoint("/v1/ui/tokens"))).json()).revision,
     revisionBefore,
     "cancel must not commit",
   );
@@ -294,7 +294,7 @@ try {
   // DSP-007-A: numeric editing with an explicit unit; alias tokens expose
   // their expression instead of a number input.
   const readToken = async (groupId, tokenId) => {
-    const response = await fetch(endpoint("/v1/ui/design-system"));
+    const response = await fetch(endpoint("/v1/ui/tokens"));
     const body = await response.json();
     return body.tokens.find(
       (token) => token.group === groupId && token.id === tokenId,
@@ -332,9 +332,9 @@ try {
   await aliasInput.fill("{bad expression}");
   await page.getByTestId("workbench-edit-confirm").click();
   await page.getByTestId("workbench-edit-error").waitFor();
-  const revisionAtAlias = (await (await fetch(endpoint("/v1/ui/design-system"))).json()).revision;
+  const revisionAtAlias = (await (await fetch(endpoint("/v1/ui/tokens"))).json()).revision;
   assert.equal(
-    (await (await fetch(endpoint("/v1/ui/design-system"))).json()).revision,
+    (await (await fetch(endpoint("/v1/ui/tokens"))).json()).revision,
     revisionAtAlias,
     "invalid alias must not commit",
   );
@@ -344,9 +344,9 @@ try {
   await aliasInput.fill("{space.medium}");
   await page.getByTestId("workbench-edit-confirm").click();
   await page.getByTestId("workbench-commit-error").waitFor();
-  const revisionBeforeAlias = (await (await fetch(endpoint("/v1/ui/design-system"))).json()).revision;
+  const revisionBeforeAlias = (await (await fetch(endpoint("/v1/ui/tokens"))).json()).revision;
   assert.equal(
-    (await (await fetch(endpoint("/v1/ui/design-system"))).json()).revision,
+    (await (await fetch(endpoint("/v1/ui/tokens"))).json()).revision,
     revisionBeforeAlias,
     "type-mismatched alias must not commit",
   );
@@ -355,7 +355,7 @@ try {
   await page.getByTestId("workbench-edit-confirm").click();
   await page.getByTestId("workbench-edit-error").waitFor();
   assert.equal(
-    (await (await fetch(endpoint("/v1/ui/design-system"))).json()).revision,
+    (await (await fetch(endpoint("/v1/ui/tokens"))).json()).revision,
     revisionAtAlias,
     "invalid alias must not commit",
   );

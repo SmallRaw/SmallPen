@@ -304,27 +304,6 @@ export function projectPrototypeInteraction(
   };
 }
 
-export const INTERACTION_INTENT_ACTIONS = Object.freeze({
-  "set-start": {
-    fields: ["screenId", "presentationId?", "flow"],
-    purpose:
-      "Add or replace {id:UUID,name,startingNodeId:FRAME} in the App's prototype starts",
-  },
-  "delete-start": {
-    fields: ["screenId", "presentationId?", "flowId"],
-    purpose: "Delete one named prototype start",
-  },
-  "set-interaction": {
-    fields: ["screenId", "presentationId?", "nodeId", "sourcePath?", "index?", "interaction"],
-    purpose:
-      "Append native interaction or replace index on one node; stable destination references become App UUIDs",
-  },
-  "delete-interaction": {
-    fields: ["screenId", "presentationId?", "nodeId", "sourcePath?", "index"],
-    purpose: "Remove one native interaction by node and index",
-  },
-});
-
 export function prototypeConnections(snapshot, selector = {}, options = {}) {
   const { screen, presentation } = presentationOf(snapshot, selector);
   const target = { screenId: screen.id, presentationId: presentation.id };

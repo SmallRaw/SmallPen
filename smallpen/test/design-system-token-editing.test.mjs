@@ -12,7 +12,6 @@ import {
   listPackageEntries,
   loadPackageFromValues,
   prepareOperationBatch,
-  resolveEffectiveToken,
 } from "@smallpen/core";
 import { readModelEntry, tokenEntry } from "./helpers/named.mjs";
 
@@ -31,12 +30,6 @@ async function fixtureValues() {
 
 async function snapshot() {
   return loadPackageFromValues("memory://dsp018.smallpen", await fixtureValues());
-}
-
-function tokenCell(snapshot, setName, tokenName) {
-  const lib = snapshot.entries[snapshot.manifest.entries.tokens[0]];
-  const set = lib.sets.find((s) => s.name === setName);
-  return set?.tokens.find((t) => t.name === tokenName);
 }
 
 test("DSP-018-A: set-token-value writes the correct Cell", async () => {

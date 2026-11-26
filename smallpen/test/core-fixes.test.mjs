@@ -10,7 +10,6 @@ import {
   prepareOperationBatch,
   readDesignView,
 } from "@smallpen/core";
-import { createEvidence } from "@smallpen/local-package";
 import { onlyScreen, readModelEntry } from "./helpers/named.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -80,11 +79,15 @@ test("stroke-width token bindings bind, apply, project, clear, and inverse-resto
     baseRevision: before.revision,
     batchId: "batch_stroke_bind",
     operations: [{
-      binding: { assetId: "tok_stroke_width", packageId: before.manifest.packageId },
-      field: "strokeWidth",
+      changes: {
+        tokenBindings: {
+          strokeWidth: { assetId: "tok_stroke_width", packageId: before.manifest.packageId },
+        },
+      },
       nodeId: "node_rectangle",
+      presentationId: "pres_desktop",
       screenId: "scr_roundtrip",
-      type: "set-token-binding",
+      type: "update-presentation-node",
     }],
   };
   const prepared = await prepareOperationBatch(before, batch);
@@ -103,10 +106,11 @@ test("stroke-width token bindings bind, apply, project, clear, and inverse-resto
     baseRevision: applied.revision,
     batchId: "batch_stroke_clear",
     operations: [{
-      field: "strokeWidth",
+      changes: { tokenBindings: {} },
       nodeId: "node_rectangle",
+      presentationId: "pres_desktop",
       screenId: "scr_roundtrip",
-      type: "clear-token-binding",
+      type: "update-presentation-node",
     }],
   });
   const clearedRead = readDesignView(cleared.snapshot, {
@@ -129,11 +133,15 @@ test("unsupported token binding fields stay atomically rejected", async () => {
       baseRevision: before.revision,
       batchId: "batch_bad_binding",
       operations: [{
-        binding: { assetId: "tok_brand", packageId: before.manifest.packageId },
-        field: "strokeCap",
+        changes: {
+          tokenBindings: {
+            strokeCap: { assetId: "tok_brand", packageId: before.manifest.packageId },
+          },
+        },
         nodeId: "node_rectangle",
+        presentationId: "pres_desktop",
         screenId: "scr_roundtrip",
-        type: "set-token-binding",
+        type: "update-presentation-node",
       }],
     }),
     (error) => error?.code === "unsupported_token_binding",
@@ -308,104 +316,6 @@ test("a previously accepted cycle state is recoverable through a normal batch", 
   });
   assert.notEqual(prepared.snapshot.revision, bad.revision);
   assert.ok(prepared.result.inverseBatch);
-});
-
-test("component scenarios resolve semantic views and render pixels", async () => {
-  const values = await fixtureValues();
-  values.get("manifest.json").entries.components = ["components/shared.json"];
-  values.set("components/shared.json", {
-    componentSets: [{
-      axes: [{
-        domain: ["idle", "pressed"],
-        id: "axis_state",
-        name: "State",
-        role: "state",
-      }],
-      id: "cmp_button",
-      name: "Button",
-      variants: [
-        {
-          id: "var_button_idle",
-          nodes: {
-            node_button_source: {
-              children: [],
-              fills: [{ color: "#2563eb", type: "solid" }],
-              height: 40,
-              id: "node_button_source",
-              name: "Button",
-              type: "COMPONENT",
-              width: 120,
-              x: 0,
-              y: 0,
-            },
-          },
-          rootId: "node_button_source",
-          selection: { axis_state: "idle" },
-        },
-        {
-          id: "var_button_pressed",
-          nodes: {
-            node_button_source: {
-              children: [],
-              fills: [{ color: "#b91c1c", type: "solid" }],
-              height: 40,
-              id: "node_button_source",
-              name: "Button pressed",
-              type: "COMPONENT",
-              width: 120,
-              x: 0,
-              y: 0,
-            },
-          },
-          rootId: "node_button_source",
-          selection: { axis_state: "pressed" },
-        },
-      ],
-      visibility: "public",
-    }],
-  });
-  values.get("manifest.json").entries.scenarios = ["scenarios/design.json"];
-  values.set("scenarios/design.json", {
-    scenarios: [{
-      actions: [{
-        axisId: "axis_state",
-        type: "set-state",
-        value: "pressed",
-      }],
-      context: {},
-      expectedVisibleNodeIds: ["node_button_source"],
-      fixture: {},
-      id: "scn_button_pressed",
-      name: "Button / Pressed",
-      target: {
-        component: { assetId: "cmp_button", packageId: "pkg_roundtrip" },
-        kind: "component",
-        variant: { axis_state: "idle" },
-      },
-      viewport: { height: 40, scale: 1, width: 120 },
-    }],
-  });
-  const product = await snapshotWith(values);
-  const structure = readDesignView(product, {
-    selector: { scenarioId: "scn_button_pressed", viewFormat: "structure" },
-  });
-  assert.equal(structure.result.nodes.node_button_source.type, "COMPONENT");
-  assert.equal(structure.result.nodes.node_button_source.fills[0].color, "#b91c1c");
-  const read = readDesignView(product, {
-    selector: { scenarioId: "scn_button_pressed", viewFormat: "semantic" },
-  });
-  assert.equal(read.result.root.type, "COMPONENT");
-  assert.equal(read.selection.scenarioId, "scn_button_pressed");
-
-  const evidence = await createEvidence(product, {
-    scale: 1,
-    selector: { scenarioId: "scn_button_pressed", viewFormat: "screenshot" },
-  });
-  assert.deepEqual(evidence.render.diagnostics, []);
-  assert.deepEqual(
-    [...evidence.render.bytes.slice(0, 8)],
-    [137, 80, 78, 71, 13, 10, 26, 10],
-  );
 });
 
 test("untouched located component copies inherit master changes", async () => {
@@ -586,46 +496,4 @@ test("touched copies keep their own fill across master Token changes (RV-001-C)"
     "fill-group touched copy keeps its own color",
   );
   assert.deepEqual(values, before, "projection must not mutate the fixture");
-});
-
-test("put-screen with a presentation missing interactions fails as invalid, not internally", async () => {
-  const snapshot = await snapshotWith(await fixtureValues());
-  await assert.rejects(
-    prepareOperationBatch(snapshot, {
-      baseRevision: snapshot.revision,
-      batchId: "put-screen-without-interactions",
-      operations: [
-        {
-          screen: {
-            basePresentationId: "pres_extra",
-            counterparts: [],
-            id: "scr_extra",
-            name: "Extra",
-            presentations: [
-              {
-                id: "pres_extra",
-                name: "desktop",
-                nodes: {
-                  node_extra_root: {
-                    children: [],
-                    height: 100,
-                    id: "node_extra_root",
-                    name: "Extra",
-                    type: "FRAME",
-                    width: 100,
-                    x: 0,
-                    y: 0,
-                  },
-                },
-                rootId: "node_extra_root",
-                viewport: { height: 100, width: 100 },
-              },
-            ],
-          },
-          type: "put-screen",
-        },
-      ],
-    }),
-    { code: "invalid_interactions" },
-  );
 });

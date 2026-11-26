@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { deflateSync, inflateSync } from "node:zlib";
+import { deflateSync } from "node:zlib";
 
 import {
   listPackageEntries,
@@ -149,10 +149,6 @@ async function fixtureValues() {
 
 async function snapshotWith(values) {
   return loadPackageFromValues("memory://renderer-fixes.smallpen", values);
-}
-
-function screenNodes(values) {
-  return values.get("screens/roundtrip.json").presentations[0].nodes;
 }
 
 

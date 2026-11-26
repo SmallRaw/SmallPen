@@ -198,48 +198,6 @@ test("Core accepts local and URL Library sources with stable Package identities"
   );
 });
 
-test("Core links, replaces, removes, and reverses a Library source", async () => {
-  const before = await loadPackageFromValues(
-    "memory://library-operations.smallpen",
-    await fixtureValues(),
-  );
-  const linked = await prepareOperationBatch(before, {
-    baseRevision: before.revision,
-    batchId: "link-library",
-    operations: [
-      {
-        library: {
-          packageId: "pkg_remote_library",
-          source: {
-            type: "url",
-            url: "https://design.example/library/manifest.json",
-          },
-        },
-        type: "put-library",
-      },
-    ],
-  });
-  assert.equal(linked.result.changedFiles[0], "manifest.json");
-  assert.equal(
-    linked.snapshot.manifest.libraries[0].source.url,
-    "https://design.example/library/manifest.json",
-  );
-
-  const removed = await prepareOperationBatch(linked.snapshot, {
-    baseRevision: linked.snapshot.revision,
-    batchId: "unlink-library",
-    operations: [
-      { packageId: "pkg_remote_library", type: "remove-library" },
-    ],
-  });
-  assert.equal(removed.snapshot.manifest.libraries, undefined);
-  const restored = await prepareOperationBatch(
-    removed.snapshot,
-    removed.result.inverseBatch,
-  );
-  assert.deepEqual(restored.snapshot.manifest.libraries, linked.snapshot.manifest.libraries);
-});
-
 test("Core keeps the revision confirmed by the legacy SmallPen CLI", async () => {
   const before = await loadPackageFromValues(
     "memory://legacy-contract.smallpen",

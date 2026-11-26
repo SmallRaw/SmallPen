@@ -15,11 +15,7 @@ import { spawn } from "node:child_process";
 import test from "node:test";
 
 import { serveLocalPackage } from "@smallpen/background";
-import {
-  sha256Hex,
-  SMALLPEN_FORMAT_CAPABILITIES,
-  SMALLPEN_RUNTIME_CAPABILITIES,
-} from "@smallpen/core";
+import { SMALLPEN_FORMAT_CAPABILITIES, SMALLPEN_RUNTIME_CAPABILITIES } from "@smallpen/core";
 import { openPackage } from "@smallpen/local-package";
 import { compilePenpotChanges } from "@smallpen/penpot-adapter";
 import { assetEntry, onlyScreen, readModelEntry, seedLegacyIds, setPackageId } from "./helpers/named.mjs";
@@ -595,10 +591,16 @@ test("the local HTTP bridge exposes shared domain view models", async (context) 
   }).then((response) => response.json());
   assert.equal(compare.items.length, 2);
 
-  const endpoints = ["catalog", "design-system", "repair", "requirements"];
-  for (const endpoint of endpoints) {
-    const response = await fetch(`${service.url}/v1/ui/${endpoint}`);
-    assert.equal(response.status, 200, endpoint);
+  const repair = await fetch(`${service.url}/v1/ui/repair`);
+  assert.equal(repair.status, 200);
+  const tokens = await fetch(`${service.url}/v1/ui/tokens`).then((response) =>
+    response.json(),
+  );
+  assert.equal(tokens.revision, overview.package.revision);
+  assert.ok(Array.isArray(tokens.tokens));
+  for (const removed of ["catalog", "design-system", "requirements", "canvas"]) {
+    const response = await fetch(`${service.url}/v1/ui/${removed}`);
+    assert.equal(response.status, 404, removed);
   }
 
   const operationResponse = await fetch(`${service.url}/v1/operations`, {

@@ -14,26 +14,21 @@ function screenIndex(manifest, entries) {
   );
 }
 
-function interactionIndex(screens) {
-  const interactions = new Map();
+function checkInteractionIds(screens) {
+  const ids = new Set();
   for (const screen of screens.values()) {
     for (const presentation of screen.presentations) {
       for (const interaction of presentation.interactions) {
-        if (interactions.has(interaction.id)) {
+        if (ids.has(interaction.id)) {
           fail(
             "duplicate_interaction_id",
             `Duplicate Interaction id: ${interaction.id}`,
           );
         }
-        interactions.set(interaction.id, {
-          interaction,
-          presentation,
-          screen,
-        });
+        ids.add(interaction.id);
       }
     }
   }
-  return interactions;
 }
 
 function localScreenTarget(target, manifest, screens, path) {
@@ -74,145 +69,6 @@ function localComponentTarget(target, manifest, componentSets, path) {
   return match.variant;
 }
 
-function validateScenario(
-  scenario,
-  manifest,
-  screens,
-  componentSets,
-  contextAxes,
-) {
-  const path = `scenarios.${scenario.id}`;
-  let nodes;
-  if (scenario.target.kind === "screen") {
-    const screen = localScreenTarget(
-      scenario.target,
-      manifest,
-      screens,
-      `${path}.target.screen`,
-    );
-    if (screen) {
-      const presentation = screen.presentations.find(
-        ({ id }) => id === scenario.target.presentationId,
-      );
-      if (!presentation) {
-        fail(
-          "missing_presentation",
-          `Presentation not found: ${scenario.target.presentationId}`,
-          { path: `${path}.target.presentationId` },
-        );
-      }
-      nodes = presentation.nodes;
-    }
-  } else {
-    const variant = localComponentTarget(
-      scenario.target,
-      manifest,
-      componentSets,
-      `${path}.target.component`,
-    );
-    nodes = variant?.nodes;
-  }
-  for (const [axisId, valueId] of Object.entries(scenario.context)) {
-    const axis = contextAxes.get(axisId);
-    if (!axis) {
-      if (manifest.role === "foundation") {
-        fail(
-          "invalid_scenario_context",
-          `Scenario references unknown Context Axis ${axisId}`,
-          { axisId, path: `${path}.context.${axisId}`, valueId },
-        );
-      }
-      continue;
-    }
-    if (!axis.values.some(({ id }) => id === valueId)) {
-      fail(
-        "invalid_scenario_context",
-        `Scenario references unknown Context value ${valueId}`,
-        { axisId, path: `${path}.context.${axisId}`, valueId },
-      );
-    }
-  }
-  if (!nodes) return;
-  for (const nodeId of scenario.expectedVisibleNodeIds) {
-    if (!nodes[nodeId]) {
-      fail(
-        "missing_scenario_node",
-        `Scenario visibility expectation references missing Node ${nodeId}`,
-        { nodeId, path: `${path}.expectedVisibleNodeIds` },
-      );
-    }
-  }
-  for (const [index, action] of scenario.actions.entries()) {
-    if (
-      (action.type === "set-text" || action.type === "set-visibility") &&
-      !nodes[action.nodeId]
-    ) {
-      fail(
-        "missing_scenario_node",
-        `Scenario action references missing Node ${action.nodeId}`,
-        { nodeId: action.nodeId, path: `${path}.actions[${index}].nodeId` },
-      );
-    }
-    if (action.type === "set-text" && nodes[action.nodeId].type !== "TEXT") {
-      fail(
-        "scenario_node_type_mismatch",
-        `set-text target is not a TEXT Node: ${action.nodeId}`,
-        { nodeId: action.nodeId, path: `${path}.actions[${index}].nodeId` },
-      );
-    }
-  }
-}
-
-function validateDesignTarget(
-  target,
-  manifest,
-  screens,
-  interactions,
-  flows,
-  scenarios,
-  path,
-) {
-  if (target.kind === "interaction") {
-    if (!interactions.has(target.interactionId)) {
-      fail(
-        "missing_interaction",
-        `Interaction not found: ${target.interactionId}`,
-        { path },
-      );
-    }
-    return;
-  }
-  if (target.kind === "flow") {
-    if (!flows.has(target.flowId)) {
-      fail("missing_flow", `Flow not found: ${target.flowId}`, { path });
-    }
-    return;
-  }
-  if (target.kind === "scenario") {
-    if (!scenarios.has(target.scenarioId)) {
-      fail("missing_scenario", `Scenario not found: ${target.scenarioId}`, {
-        path,
-      });
-    }
-    return;
-  }
-  const screen = localScreenTarget(target, manifest, screens, path);
-  if (!screen || target.kind === "screen") return;
-  const presentation = screen.presentations.find(
-    ({ id }) => id === target.presentationId,
-  );
-  if (!presentation) {
-    fail(
-      "missing_presentation",
-      `Presentation not found: ${target.presentationId}`,
-      { path },
-    );
-  }
-  if (!presentation.nodes[target.nodeId]) {
-    fail("missing_node", `Node not found: ${target.nodeId}`, { path });
-  }
-}
-
 function validateLocalAssetReferences(manifest, entries, domain) {
   const ids = new Set([
     ...domain.tokens.keys(),
@@ -247,7 +103,7 @@ function validateLocalAssetReferences(manifest, entries, domain) {
 
 export function validateDesignReferences(manifest, entries, domain) {
   const screens = screenIndex(manifest, entries);
-  const interactions = interactionIndex(screens);
+  checkInteractionIds(screens);
   for (const screen of screens.values()) {
     for (const presentation of screen.presentations) {
       for (const interaction of presentation.interactions) {
@@ -284,50 +140,6 @@ export function validateDesignReferences(manifest, entries, domain) {
         );
       }
     }
-  }
-  for (const scenario of domain.scenarios.values()) {
-    validateScenario(
-      scenario,
-      manifest,
-      screens,
-      domain.componentSets,
-      domain.contextAxes,
-    );
-  }
-  for (const flow of domain.flows.values()) {
-    for (const interactionId of flow.interactionIds) {
-      if (!interactions.has(interactionId)) {
-        fail(
-          "missing_interaction",
-          `Flow ${flow.id} references missing Interaction ${interactionId}`,
-          { flowId: flow.id, interactionId },
-        );
-      }
-    }
-  }
-  for (const requirement of domain.requirements.values()) {
-    requirement.links.forEach((target, index) =>
-      validateDesignTarget(
-        target,
-        manifest,
-        screens,
-        interactions,
-        domain.flows,
-        domain.scenarios,
-        `requirements.${requirement.id}.links[${index}]`,
-      ),
-    );
-  }
-  for (const annotation of domain.annotations.values()) {
-    validateDesignTarget(
-      annotation.target,
-      manifest,
-      screens,
-      interactions,
-      domain.flows,
-      domain.scenarios,
-      `annotations.${annotation.id}.target`,
-    );
   }
   validateLocalAssetReferences(manifest, entries, domain);
 }

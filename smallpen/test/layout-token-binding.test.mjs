@@ -1,12 +1,9 @@
 import { pngPixels } from "./png-pixels.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { inflateSync } from "node:zlib";
 
 import {
   applyEffectiveTokenBindings,
@@ -19,16 +16,14 @@ import {
   selectTokenThemes,
   SMALLPEN_FORMAT_CAPABILITIES,
 } from "@smallpen/core";
-import { createEvidence, openPackage } from "@smallpen/local-package";
+import { createEvidence } from "@smallpen/local-package";
 import { compilePenpotChanges } from "@smallpen/penpot-adapter";
 
 import { createWebWorkspaceSnapshot } from "../apps/background/src/web-projection.mjs";
-import { onlyScreen, seedLegacyIds } from "./helpers/named.mjs";
+import { onlyScreen } from "./helpers/named.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const fixture = join(here, "fixtures", "variant-acme.smallpen");
 const fixtureModel = join(here, "fixtures", "model", "variant-acme");
-const cli = join(here, "..", "apps", "cli", "bin", "smallpen.mjs");
 const SCREEN = "scr_home";
 const PRESENTATION = "pres_home_mobile";
 const ROW = "node_row";
@@ -238,11 +233,16 @@ test("one-axis gap bindings override itemSpacing regardless of field order", asy
     batchId: "axis-binding",
     operations: [
       {
-        binding: reference("tok_spacing_lg"),
-        field: "columnGap",
+        changes: {
+          tokenBindings: {
+            ...canonicalRow(snapshot).tokenBindings,
+            columnGap: reference("tok_spacing_lg"),
+          },
+        },
         nodeId: ROW,
+        presentationId: onlyScreen(snapshot).presentations[0].id,
         screenId: SCREEN,
-        type: "set-token-binding",
+        type: "update-presentation-node",
       },
     ],
   });
@@ -473,20 +473,4 @@ test("UI spacing rebinds, removal and manual padding edits round-trip as binding
     "row-gap": 48,
   });
 });
-
-function runCli(args, cwd) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [cli, ...args], {
-      cwd,
-      env: { ...process.env, LANG: "en_US.UTF-8", LC_ALL: "", LC_MESSAGES: "" },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, stderr, stdout }));
-  });
-}
 

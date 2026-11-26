@@ -291,11 +291,9 @@ const endpoint = (path) => {
   return base.href;
 };
 const workspace = () => fetch(endpoint("/v1/workspace")).then((r) => r.json());
-const designSystem = () => fetch(endpoint("/v1/ui/design-system")).then((r) => r.json());
+const designSystem = () => fetch(endpoint("/v1/ui/tokens")).then((r) => r.json());
 const tokenRow = (payload, setName, path) => {
-  const inv = payload.tokenInventory;
-  const rows = Array.isArray(inv) ? inv : inv?.rows ?? [];
-  return rows.find((row) => row.setName === setName && row.path === path);
+  return payload.tokens.find((token) => token.group === setName && token.path === path);
 };
 const readCell = async (tokenId) => {
   const files = await readCanonicalFiles(packagePath);
@@ -585,8 +583,7 @@ const inspectorEdit = async ({ select, selectLabel, search, fill, apply = true }
         const sidebarText = await page.locator("#right-sidebar-aside").innerText().catch(() => "no sidebar");
         const bodyHasError = (await page.locator("body").innerText()).includes("Something wrong");
         const dsPayload = await designSystem();
-        const inv = dsPayload.tokenInventory;
-        const rows = Array.isArray(inv) ? inv : inv?.rows ?? [];
+        const rows = dsPayload.tokens;
         const layerRows = await page.getByTestId("layer-row").evaluateAll((nodes) =>
           nodes.map((node) => (node.innerText ?? "").replace(/\s+/g, " ").trim()));
         await writeFile(join(dir, "inspector-fail.txt"), JSON.stringify({

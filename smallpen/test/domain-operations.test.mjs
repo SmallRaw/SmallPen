@@ -16,6 +16,8 @@ import { onlyScreen, seedLegacyIds } from "./helpers/named.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, "fixtures", "roundtrip.smallpen");
 const fixtureModel = join(here, "fixtures", "model", "roundtrip");
+const at = { presentationId: "pres_desktop", screenId: "scr_roundtrip" };
+const brand = { assetId: "tok_brand", packageId: "pkg_roundtrip" };
 
 async function fixtureValues() {
   const manifest = JSON.parse(
@@ -32,36 +34,25 @@ async function fixtureValues() {
   return values;
 }
 
-function contextFile() {
-  return {
-    axes: [
-      {
-        defaultValue: "light",
-        id: "axis_theme",
-        kind: "theme",
-        name: "Theme",
-        values: [
-          { id: "light", name: "Light" },
-          { id: "dark", name: "Dark" },
-        ],
-      },
-    ],
-    profiles: [
-      {
-        default: true,
-        id: "ctx_light",
-        name: "Light",
-        values: { axis_theme: "light" },
-      },
-    ],
-  };
+function colorToken(id, name, value = "#6750a4") {
+  return { description: "", id, name, type: "color", value };
 }
 
-function tokenDefinition(id = "tok_brand") {
+// The package's own token library with the given tokens added to its first set.
+function libraryWith(snapshot, tokens) {
+  const library = structuredClone(
+    snapshot.entries[snapshot.manifest.entries.tokens[0]],
+  );
+  library.sets[0].tokens.push(...tokens);
+  return { library, type: "replace-token-library" };
+}
+
+function originalLibrary(snapshot) {
   return {
-    $extensions: { smallpen: { id, visibility: "public" } },
-    $type: "color",
-    $value: "#6750a4",
+    library: structuredClone(
+      snapshot.entries[snapshot.manifest.entries.tokens[0]],
+    ),
+    type: "replace-token-library",
   };
 }
 
@@ -86,9 +77,7 @@ function componentSet() {
             height: 40,
             id: "node_button_source",
             name: "Button",
-            tokenBindings: {
-              fill: { assetId: "tok_brand", packageId: "pkg_roundtrip" },
-            },
+            tokenBindings: { fill: brand },
             type: "COMPONENT",
             width: 120,
             x: 0,
@@ -103,97 +92,43 @@ function componentSet() {
   };
 }
 
-function scenario() {
+function domainBatch(snapshot) {
   return {
-    actions: [],
-    context: { axis_theme: "light" },
-    expectedVisibleNodeIds: ["node_button_source"],
-    fixture: {},
-    id: "scn_button_idle",
-    name: "Button / Idle",
-    target: {
-      component: { assetId: "cmp_button", packageId: "pkg_roundtrip" },
-      kind: "component",
-      variant: { axis_state: "idle" },
-    },
-    viewport: { height: 120, scale: 1, width: 240 },
-  };
-}
-
-function requirementFile() {
-  return {
-    annotations: [],
-    flows: [
-      {
-        id: "flow_activate",
-        interactionIds: ["int_activate"],
-        name: "Activate",
-      },
-    ],
-    requirements: [
-      {
-        id: "req_activate",
-        links: [{ interactionId: "int_activate", kind: "interaction" }],
-        markdown: "The user must be able to activate.",
-        title: "Activate",
-      },
-    ],
-  };
-}
-
-function interaction() {
-  return {
-    action: {
-      nodeId: "node_rectangle",
-      type: "set-visibility",
-      visible: false,
-    },
-    id: "int_activate",
-    intentId: "intent_activate",
-    name: "Activate",
-    sourceNodeId: "node_rectangle",
-    trigger: "activate",
-  };
-}
-
-function domainBatch(baseRevision) {
-  return {
-    baseRevision,
+    baseRevision: snapshot.revision,
     batchId: "batch_domain_create",
     operations: [
-      {
-        contextFile: contextFile(),
-        entry: "contexts/design.json",
-        type: "put-context-file",
-      },
-      {
-        definition: tokenDefinition(),
-        filePath: "tokens/design.json",
-        path: "color.brand",
-        tokenId: "tok_brand",
-        type: "put-token",
-      },
+      libraryWith(snapshot, [
+        colorToken("tok_brand", "color.brand"),
+        colorToken("tok_accent", "color.accent"),
+      ]),
       { componentSet: componentSet(), type: "put-component-set" },
-      { scenario: scenario(), type: "put-scenario" },
-      { requirementFile: requirementFile(), type: "put-requirement-file" },
       {
-        changes: { name: "Updated by domain Operation" },
+        ...at,
+        changes: {
+          name: "Updated by domain Operation",
+          tokenBindings: { fill: brand },
+        },
         nodeId: "node_rectangle",
-        screenId: "scr_roundtrip",
-        type: "update-node",
+        type: "update-presentation-node",
       },
       {
-        binding: { assetId: "tok_brand", packageId: "pkg_roundtrip" },
-        field: "fill",
-        nodeId: "node_rectangle",
-        screenId: "scr_roundtrip",
-        type: "set-token-binding",
-      },
-      {
-        interaction: interaction(),
-        presentationId: "pres_desktop",
-        screenId: "scr_roundtrip",
-        type: "put-interaction",
+        ...at,
+        node: {
+          children: [],
+          height: 40,
+          id: "node_domain_instance",
+          instance: {
+            component: { assetId: "cmp_button", packageId: "pkg_roundtrip" },
+            variant: { axis_state: "idle" },
+          },
+          name: "Domain Instance",
+          type: "INSTANCE",
+          width: 120,
+          x: 320,
+          y: 96,
+        },
+        parentId: "node_canvas",
+        type: "add-presentation-node",
       },
     ],
   };
@@ -204,28 +139,19 @@ test("one typed domain batch creates every new entry and its inverse restores th
     "memory://domain-operations.smallpen",
     await fixtureValues(),
   );
-  const prepared = await prepareOperationBatch(before, domainBatch(before.revision));
-  assert.equal(prepared.snapshot.domain.contextAxes.has("axis_theme"), true);
+  const prepared = await prepareOperationBatch(before, domainBatch(before));
   assert.equal(prepared.snapshot.domain.tokens.has("tok_brand"), true);
   assert.equal(prepared.snapshot.domain.componentSets.has("cmp_button"), true);
-  assert.equal(prepared.snapshot.domain.scenarios.has("scn_button_idle"), true);
-  assert.equal(prepared.snapshot.domain.requirements.has("req_activate"), true);
   const node =
     onlyScreen(prepared.snapshot).presentations[0].nodes
       .node_rectangle;
   assert.equal(node.name, "Updated by domain Operation");
-  assert.deepEqual(node.tokenBindings.fill, {
-    assetId: "tok_brand",
-    packageId: "pkg_roundtrip",
-  });
+  assert.deepEqual(node.tokenBindings.fill, brand);
   assert.deepEqual(prepared.result.changedFiles, [
     "components/components.json",
-    "contexts/design.json",
     "manifest.json",
-    "requirements/requirements.json",
-    "scenarios/scenarios.json",
     "screens/roundtrip.json",
-    "tokens/design.json",
+    "tokens/tokens.json",
   ]);
   assert.ok(
     prepared.result.inverseBatch.operations.some(
@@ -247,8 +173,9 @@ test("Token, Component Variant, instance selection, and Repair Operations are re
     "memory://domain-operations.smallpen",
     await fixtureValues(),
   );
-  const created = await prepareOperationBatch(base, domainBatch(base.revision));
-  const variant = {
+  const created = await prepareOperationBatch(base, domainBatch(base));
+  const button = componentSet();
+  button.variants.push({
     id: "var_button_pressed",
     nodes: {
       node_button_pressed: {
@@ -264,47 +191,19 @@ test("Token, Component Variant, instance selection, and Repair Operations are re
     },
     rootId: "node_button_pressed",
     selection: { axis_state: "pressed" },
-  };
+  });
   const changed = await prepareOperationBatch(created.snapshot, {
     baseRevision: created.snapshot.revision,
     batchId: "batch_domain_change",
     operations: [
       { path: "color.brand", type: "set-token-value", value: "#123456" },
-      { tokenId: "tok_brand", type: "deprecate-token" },
-      {
-        definition: tokenDefinition("tok_accent"),
-        filePath: "tokens/design.json",
-        path: "color.accent",
-        tokenId: "tok_accent",
-        type: "put-token",
-      },
-      { componentId: "cmp_button", type: "put-variant", variant },
+      { componentSet: button, type: "put-component-set" },
       {
         changes: { name: "Pressed Button" },
         componentId: "cmp_button",
         nodeId: "node_button_pressed",
         type: "update-component-node",
         variantId: "var_button_pressed",
-      },
-      {
-        node: {
-          children: [],
-          height: 40,
-          id: "node_domain_instance",
-          instance: {
-            component: { assetId: "cmp_button", packageId: "pkg_roundtrip" },
-            variant: { axis_state: "idle" },
-          },
-          name: "Domain Instance",
-          type: "INSTANCE",
-          width: 120,
-          x: 320,
-          y: 96,
-        },
-        parentId: "node_canvas",
-        presentationId: "pres_desktop",
-        screenId: "scr_roundtrip",
-        type: "add-presentation-node",
       },
       {
         nodeId: "node_domain_instance",
@@ -328,8 +227,6 @@ test("Token, Component Variant, instance selection, and Repair Operations are re
     changed.snapshot.domain.tokens.get("tok_brand").resolvedValue,
     "#123456",
   );
-  assert.equal(changed.snapshot.domain.tokens.get("tok_brand").deprecated, true);
-  assert.equal(changed.snapshot.domain.tokens.has("tok_accent"), true);
   assert.equal(
     changed.snapshot.domain.componentSets.get("cmp_button").variants.length,
     2,
@@ -356,13 +253,13 @@ test("invalid domain batches leave the source Snapshot and filesystem unchanged"
     "memory://domain-operations.smallpen",
     await fixtureValues(),
   );
-  const created = await prepareOperationBatch(before, domainBatch(before.revision));
+  const created = await prepareOperationBatch(before, domainBatch(before));
   const beforeEntries = structuredClone(created.snapshot.entries);
   await assert.rejects(
     prepareOperationBatch(created.snapshot, {
       baseRevision: created.snapshot.revision,
       batchId: "batch_remove_referenced_token",
-      operations: [{ tokenId: "tok_brand", type: "remove-token" }],
+      operations: [originalLibrary(before)],
     }),
     (error) => error?.code === "missing_local_asset",
   );
@@ -379,12 +276,12 @@ test("invalid domain batches leave the source Snapshot and filesystem unchanged"
       batchId: "batch_invalid_disk_domain",
       operations: [
         {
-          scenario: { ...scenario(), id: "invalid" },
-          type: "put-scenario",
+          componentSet: { ...componentSet(), id: "invalid" },
+          type: "put-component-set",
         },
       ],
     }),
-    (error) => error?.code === "invalid_scenario_id",
+    (error) => error?.code === "invalid_component_id",
   );
   assert.equal((await openPackage(packagePath)).revision, opened.revision);
 });
@@ -402,28 +299,30 @@ test("the filesystem adapter commits a multi-entry domain batch atomically and u
   const button = componentSet();
   button.axes[0].role = "configuration";
   button.axes[0].domain = ["idle"];
+  const library = structuredClone(
+    before.entries[before.manifest.entries.tokens[0]],
+  );
+  library.sets
+    .find(({ id }) => id === "tset_base")
+    .tokens.push(colorToken("tok_brand", "color-brand"));
   const applied = await applyOperationBatch(packagePath, {
     baseRevision: before.revision,
     batchId: "batch_domain_files",
     operations: [
-      {
-        setId: "tset_base",
-        token: { description: "", id: "tok_brand", name: "color-brand", type: "color", value: "#6750a4" },
-        type: "put-set-token",
-      },
+      { library, type: "replace-token-library" },
       { componentSet: button, type: "put-component-set" },
       {
-        changes: { name: "Updated by domain Operation" },
+        changes: {
+          fills: [{ color: "#6750a4", type: "solid" }],
+          name: "Updated by domain Operation",
+          tokenBindings: {
+            fill: { assetId: "tok_brand", packageId: before.manifest.packageId },
+          },
+        },
         nodeId: "node_rectangle",
+        presentationId: onlyScreen(before).basePresentationId,
         screenId: "scr_roundtrip",
-        type: "update-node",
-      },
-      {
-        binding: { assetId: "tok_brand", packageId: before.manifest.packageId },
-        field: "fill",
-        nodeId: "node_rectangle",
-        screenId: "scr_roundtrip",
-        type: "set-token-binding",
+        type: "update-presentation-node",
       },
     ],
   });
@@ -444,11 +343,9 @@ test("the filesystem adapter commits a multi-entry domain batch atomically and u
 });
 
 test("Screen lifecycle and default selection use typed reversible Operations", async () => {
-  const before = await loadPackageFromValues(
-    "memory://domain-screens.smallpen",
-    await fixtureValues(),
-  );
-  const secondScreen = {
+  const values = await fixtureValues();
+  values.get("manifest.json").entries.screens.push("screens/second.json");
+  values.set("screens/second.json", {
     basePresentationId: "pres_second",
     counterparts: [],
     id: "scr_second",
@@ -474,65 +371,40 @@ test("Screen lifecycle and default selection use typed reversible Operations", a
         viewport: { height: 200, width: 320 },
       },
     ],
-  };
+  });
+  const before = await loadPackageFromValues(
+    "memory://domain-screens.smallpen",
+    values,
+  );
+  assert.equal(before.manifest.defaultScreenId, "scr_roundtrip");
   const changed = await prepareOperationBatch(before, {
     baseRevision: before.revision,
-    batchId: "batch_screen_lifecycle",
-    operations: [
-      { screen: secondScreen, type: "put-screen" },
-      { screenId: "scr_second", type: "set-default-screen" },
-    ],
+    batchId: "batch_screen_default",
+    operations: [{ screenId: "scr_second", type: "set-default-screen" }],
   });
   assert.equal(changed.snapshot.manifest.defaultScreenId, "scr_second");
-  assert.equal(changed.snapshot.manifest.entries.screens.length, 2);
   const undone = await prepareOperationBatch(
     changed.snapshot,
     changed.result.inverseBatch,
   );
   assert.equal(undone.result.revision, before.revision);
 
-  const replaced = await prepareOperationBatch(before, {
+  const deleted = await prepareOperationBatch(before, {
     baseRevision: before.revision,
-    batchId: "batch_replace_only_screen",
-    operations: [
-      { screenId: "scr_roundtrip", type: "delete-screen" },
-      { screen: secondScreen, type: "put-screen" },
-    ],
+    batchId: "batch_delete_default_screen",
+    operations: [{ screenId: "scr_roundtrip", type: "delete-screen" }],
   });
-  assert.equal(replaced.snapshot.manifest.defaultScreenId, "scr_second");
-  assert.deepEqual(replaced.snapshot.manifest.entries.screens, [
+  assert.equal(deleted.snapshot.manifest.defaultScreenId, "scr_second");
+  assert.deepEqual(deleted.snapshot.manifest.entries.screens, [
     "screens/second.json",
   ]);
   const restored = await prepareOperationBatch(
-    replaced.snapshot,
-    replaced.result.inverseBatch,
+    deleted.snapshot,
+    deleted.result.inverseBatch,
   );
   assert.equal(restored.result.revision, before.revision);
   assert.deepEqual(restored.snapshot.manifest, before.manifest);
   assert.deepEqual(restored.snapshot.entries, before.entries);
-});
-
-test("put-token rejects an Operation identity that differs from its definition", async () => {
-  const before = await loadPackageFromValues(
-    "memory://domain-token-id.smallpen",
-    await fixtureValues(),
-  );
-  await assert.rejects(
-    prepareOperationBatch(before, {
-      baseRevision: before.revision,
-      batchId: "batch_mismatched_token_id",
-      operations: [
-        {
-          definition: tokenDefinition("tok_actual"),
-          filePath: "tokens/design.json",
-          path: "color.brand",
-          tokenId: "tok_claimed",
-          type: "put-token",
-        },
-      ],
-    }),
-    (error) => error?.code === "token_id_mismatch",
-  );
 });
 
 test("domain deletes protect live references and reverse the complete lifecycle", async () => {
@@ -540,48 +412,28 @@ test("domain deletes protect live references and reverse the complete lifecycle"
     "memory://domain-deletes.smallpen",
     await fixtureValues(),
   );
-  const created = await prepareOperationBatch(base, domainBatch(base.revision));
+  const created = await prepareOperationBatch(base, domainBatch(base));
 
-  for (const [batchId, operation, code] of [
-    [
-      "batch_delete_used_component",
-      { componentId: "cmp_button", type: "delete-component-set" },
-      "missing_component",
-    ],
-    [
-      "batch_delete_used_context",
-      { entry: "contexts/design.json", type: "delete-context-file" },
-      "invalid_scenario_context",
-    ],
-  ]) {
-    await assert.rejects(
-      prepareOperationBatch(created.snapshot, {
-        baseRevision: created.snapshot.revision,
-        batchId,
-        operations: [operation],
-      }),
-      (error) => error?.code === code,
-    );
-  }
+  await assert.rejects(
+    prepareOperationBatch(created.snapshot, {
+      baseRevision: created.snapshot.revision,
+      batchId: "batch_delete_used_component",
+      operations: [{ componentId: "cmp_button", type: "delete-component-set" }],
+    }),
+    (error) => error?.code === "missing_component",
+  );
 
   const deleted = await prepareOperationBatch(created.snapshot, {
     baseRevision: created.snapshot.revision,
     batchId: "batch_delete_domain",
     operations: [
-      { scenarioId: "scn_button_idle", type: "delete-scenario" },
-      { entry: "requirements/requirements.json", type: "delete-requirement-file" },
       {
-        interactionId: "int_activate",
-        presentationId: "pres_desktop",
-        screenId: "scr_roundtrip",
-        type: "delete-interaction",
-      },
-      {
-        field: "fill",
+        ...at,
+        changes: { tokenBindings: {} },
         nodeId: "node_rectangle",
-        screenId: "scr_roundtrip",
-        type: "clear-token-binding",
+        type: "update-presentation-node",
       },
+      { ...at, nodeId: "node_domain_instance", type: "delete-presentation-node" },
       {
         changes: {},
         componentId: "cmp_button",
@@ -591,31 +443,22 @@ test("domain deletes protect live references and reverse the complete lifecycle"
         variantId: "var_button_idle",
       },
       { componentId: "cmp_button", type: "delete-component-set" },
-      { entry: "contexts/design.json", type: "delete-context-file" },
-      { tokenId: "tok_brand", type: "remove-token" },
+      originalLibrary(base),
     ],
   });
-  assert.equal(deleted.snapshot.domain.scenarios.size, 0);
-  assert.equal(deleted.snapshot.domain.requirements.size, 0);
   assert.equal(deleted.snapshot.domain.componentSets.size, 0);
-  assert.equal(deleted.snapshot.domain.contextAxes.size, 0);
-  assert.equal(deleted.snapshot.domain.tokens.size, 0);
-  assert.deepEqual(deleted.result.deletedFiles, [
-    "contexts/design.json",
-    "requirements/requirements.json",
-  ]);
+  assert.equal(deleted.snapshot.domain.tokens.has("tok_brand"), false);
   assert.deepEqual(deleted.result.affectedIds, [
     "axis_state",
-    "axis_theme",
     "cmp_button",
-    "ctx_light",
-    "flow_activate",
-    "int_activate",
     "node_button_source",
+    "node_domain_instance",
     "node_rectangle",
-    "req_activate",
-    "scn_button_idle",
+    "theme_default",
+    "tlib_default",
+    "tok_accent",
     "tok_brand",
+    "tset_theme_default",
     "var_button_idle",
   ]);
 
@@ -637,19 +480,12 @@ test("remove-dependent-usage Repair can clear a binding before Token deletion", 
     baseRevision: base.revision,
     batchId: "batch_repair_token_setup",
     operations: [
+      libraryWith(base, [colorToken("tok_brand", "color.brand")]),
       {
-        definition: tokenDefinition(),
-        filePath: "tokens/design.json",
-        path: "color.brand",
-        tokenId: "tok_brand",
-        type: "put-token",
-      },
-      {
-        binding: { assetId: "tok_brand", packageId: "pkg_roundtrip" },
-        field: "fill",
+        ...at,
+        changes: { tokenBindings: { fill: brand } },
         nodeId: "node_rectangle",
-        screenId: "scr_roundtrip",
-        type: "set-token-binding",
+        type: "update-presentation-node",
       },
     ],
   });
@@ -663,7 +499,7 @@ test("remove-dependent-usage Repair can clear a binding before Token deletion", 
           "screens/roundtrip.json.presentations[0].nodes.node_rectangle.tokenBindings.fill",
         type: "repair-reference",
       },
-      { tokenId: "tok_brand", type: "remove-token" },
+      originalLibrary(base),
     ],
   });
   assert.equal(repaired.snapshot.domain.tokens.has("tok_brand"), false);

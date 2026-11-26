@@ -2,8 +2,7 @@
 // batch-ledger replay review. Every malformed package must fail with a typed
 // SmallPenError; every package that loads must read and render.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { cp, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +26,6 @@ import {
 import { onlyScreen, readModelEntry, seedLegacyIds } from "./helpers/named.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const cli = join(here, "..", "apps", "cli", "bin", "smallpen.mjs");
 
 async function fixtureValues(name) {
   const root = join(here, "fixtures", "model", String(name).replace(/\.smallpen$/, ""));
@@ -103,8 +101,9 @@ test("deeply nested Operation Batch values fail typed before cloning", async () 
         operations: [
           {
             entry: "screens/deep.json",
-            screen: { id: "scr_deep", nested: nested(20000) },
-            type: "put-screen",
+            kind: "screens",
+            type: "restore-canonical-entry",
+            value: { id: "scr_deep", nested: nested(20000) },
           },
         ],
       }),
@@ -159,48 +158,6 @@ test("update-component-node clears a field set to null instead of storing null",
   const node = after.domain.componentSets.get(componentSet.id).variants
     .find(({ id }) => id === variant.id).nodes[nodeId];
   assert.equal(Object.hasOwn(node, "fills"), false);
-});
-
-test("a requirement link kind named after an Object.prototype member is rejected typed", async () => {
-  const values = new Map([
-    [
-      "manifest.json",
-      {
-        entries: {
-          assets: [],
-          components: [],
-          contexts: [],
-          requirements: ["requirements/product.json"],
-          scenarios: [],
-          screens: [],
-          tokens: [],
-        },
-        formatVersion: 1,
-        name: "Product",
-        packageId: "pkg_product",
-        role: "foundation",
-      },
-    ],
-    [
-      "requirements/product.json",
-      {
-        annotations: [],
-        flows: [],
-        requirements: [
-          {
-            id: "req_one",
-            links: [{ flowId: "flow_one", kind: "toString" }],
-            markdown: "Text",
-            title: "One",
-          },
-        ],
-      },
-    ],
-  ]);
-  await assert.rejects(
-    loadPackageFromValues("memory://requirements.smallpen", values),
-    typed("invalid_design_target"),
-  );
 });
 
 test("nodes without a children field load, read, project, and render", async () => {
@@ -305,19 +262,6 @@ test("a batch replayed after later writes never reports a stale revision as succ
   assert.equal(current.revision, later.revision);
   assert.equal(rectangleOpacity(current), 0.7);
 });
-
-function runCli(args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [cli, ...args], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, stdout }));
-  });
-}
 
 test("an empty Penpot mov-objects is a no-op, alone or beside a real edit", async () => {
   const snapshot = await loadPackageFromValues(

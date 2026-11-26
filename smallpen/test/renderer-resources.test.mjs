@@ -12,7 +12,6 @@ import { listPackageEntries, loadPackageFromValues } from "@smallpen/core";
 import { createEvidence } from "@smallpen/local-package";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const fixture = join(here, "fixtures", "roundtrip.smallpen");
 const fixtureModel = join(here, "fixtures", "model", "roundtrip");
 const words = "The quick brown fox jumps over the lazy dog ";
 

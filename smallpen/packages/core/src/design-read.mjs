@@ -1,5 +1,5 @@
 import { resolveContext } from "./contexts.mjs";
-import { projectScenario, projectScreen } from "./design-projection.mjs";
+import { projectScreen } from "./design-projection.mjs";
 import { fail } from "./errors.mjs";
 import { compareStrings, ownValue } from "./internal.mjs";
 
@@ -8,7 +8,6 @@ const DESIGN_SELECTOR_FIELDS = new Set([
   "context",
   "contextProfileId",
   "presentationId",
-  "scenarioId",
   "screenId",
   "viewFormat",
 ]);
@@ -52,83 +51,9 @@ function workspaceProfiles(product, foundation) {
   return profiles;
 }
 
-function scenarioSelection(product, selector) {
-  if (!selector.scenarioId) return undefined;
-  const scenario = product.domain.scenarios.get(selector.scenarioId);
-  if (!scenario) {
-    fail("unknown_scenario", `Unknown Scenario: ${selector.scenarioId}`, {
-      path: "scenarioId",
-    });
-  }
-  return scenario;
-}
-
 export function resolveDesignView(product, options = {}) {
   const selector = designSelector(options.selector ?? {});
-  const scenario = scenarioSelection(product, selector);
-  const scenarioTarget = scenario?.target;
-  if (
-    selector.screenId &&
-    scenarioTarget &&
-    (scenarioTarget.kind !== "screen" ||
-      selector.screenId !== scenarioTarget.screen.assetId)
-  ) {
-    fail("selector_conflict", "Scenario and Screen selectors disagree", {
-      path: "screenId",
-    });
-  }
-  if (
-    selector.presentationId &&
-    scenarioTarget &&
-    (scenarioTarget.kind !== "screen" ||
-      selector.presentationId !== scenarioTarget.presentationId)
-  ) {
-    fail(
-      "selector_conflict",
-      "Scenario and Presentation selectors disagree",
-      { path: "presentationId" },
-    );
-  }
-  const componentScenario =
-    scenarioTarget?.kind === "component" ? scenario : undefined;
-  if (componentScenario) {
-    // Component Scenarios resolve a component-targeted design view without a
-    // Screen; the projection renders the selected variant of the component.
-    const profiles = workspaceProfiles(product, options.foundation);
-    const profile = selector.contextProfileId
-      ? profiles.get(selector.contextProfileId)
-      : undefined;
-    if (selector.contextProfileId && !profile) {
-      fail(
-        "unknown_context_profile",
-        `Unknown Context profile: ${selector.contextProfileId}`,
-        { path: "contextProfileId" },
-      );
-    }
-    const context = resolveContext(product, options.foundation, {
-      ...(profile?.values ?? {}),
-      ...(scenario?.context ?? {}),
-      ...(selector.context ?? {}),
-    });
-    const viewFormat = selector.viewFormat ?? "structure";
-    if (!VIEW_FORMATS.includes(viewFormat)) {
-      fail("unknown_view_format", `Unknown View Format: ${viewFormat}`, {
-        path: "viewFormat",
-      });
-    }
-    return {
-      scenarioId: scenario.id,
-      selection: {
-        context,
-        ...(scenario ? { scenarioId: scenario.id } : {}),
-        viewFormat,
-      },
-    };
-  }
-  const screenId =
-    selector.screenId ??
-    scenarioTarget?.screen.assetId ??
-    product.manifest.defaultScreenId;
+  const screenId = selector.screenId ?? product.manifest.defaultScreenId;
   if (!screenId) {
     fail(
       "missing_default_screen",
@@ -140,8 +65,7 @@ export function resolveDesignView(product, options = {}) {
   if (!screen) {
     fail("unknown_screen", `Unknown Screen: ${screenId}`, { path: "screenId" });
   }
-  const presentationId =
-    selector.presentationId ?? scenarioTarget?.presentationId ?? screen.basePresentationId;
+  const presentationId = selector.presentationId ?? screen.basePresentationId;
   const presentation = screen.presentations.find(({ id }) => id === presentationId);
   if (!presentation) {
     fail(
@@ -163,7 +87,6 @@ export function resolveDesignView(product, options = {}) {
   }
   const context = resolveContext(product, options.foundation, {
     ...(profile?.values ?? {}),
-    ...(scenario?.context ?? {}),
     ...(selector.context ?? {}),
   });
   const viewFormat = selector.viewFormat ?? "structure";
@@ -174,12 +97,10 @@ export function resolveDesignView(product, options = {}) {
   }
   return {
     presentation: structuredClone(presentation),
-    scenarioId: scenario?.id,
     screen: structuredClone(screen),
     selection: {
       context,
       presentationId,
-      ...(scenario ? { scenarioId: scenario.id } : {}),
       screenId,
       viewFormat,
     },
@@ -191,13 +112,11 @@ function labels(locale) {
     ? {
         context: "外观设置",
         presentation: "页面稿",
-        scenario: "设计状态",
         "view-format": "查看方式",
       }
     : {
         context: "Design Context",
         presentation: "Presentation",
-        scenario: "Scenario",
         "view-format": "View Format",
       };
 }
@@ -227,9 +146,6 @@ function selectionArguments(selection, options = {}) {
         }),
     format: selection.viewFormat,
     "presentation-id": selection.presentationId,
-    ...(options.scenario === false || !selection.scenarioId
-      ? {}
-      : { "scenario-id": selection.scenarioId }),
     "screen-id": selection.screenId,
   };
 }
@@ -262,7 +178,7 @@ export function createDiscoveryGuide(product, resolved, options = {}) {
         presentation.name,
         localized.presentation,
         {
-          ...selectionArguments(resolved.selection, { scenario: false }),
+          ...selectionArguments(resolved.selection),
           "presentation-id": presentation.id,
         },
         {
@@ -321,34 +237,6 @@ export function createDiscoveryGuide(product, resolved, options = {}) {
       ),
     );
   }
-  for (const scenario of [...product.domain.scenarios.values()]
-    .filter(
-      (candidate) =>
-        candidate.target.kind === "screen" &&
-        candidate.target.screen.assetId === resolved.screen?.id,
-    )
-    .sort((left, right) => compareStrings(left.id, right.id))) {
-    if (scenario.id === resolved.selection.scenarioId) continue;
-    entries.push(
-      discoveryEntry(
-        "scenario",
-        scenario.id,
-        scenario.name,
-        localized.scenario,
-        {
-          ...selectionArguments(resolved.selection, { scenario: false }),
-          "presentation-id":
-            scenario.target.presentationId ?? resolved.selection.presentationId,
-          "scenario-id": scenario.id,
-          "screen-id": scenario.target.screen.assetId,
-        },
-        {
-          defaults: { "scenario-id": null },
-          validValues: [...product.domain.scenarios.keys()].sort(),
-        },
-      ),
-    );
-  }
   for (const viewFormat of VIEW_FORMATS) {
     if (viewFormat === resolved.selection.viewFormat) continue;
     entries.push(
@@ -382,18 +270,12 @@ export function createDiscoveryGuide(product, resolved, options = {}) {
 }
 
 export function projectDesignView(product, resolved, options = {}) {
-  return resolved.scenarioId
-    ? projectScenario(product, resolved.scenarioId, {
-        context: resolved.selection.context,
-        foundation: options.foundation,
-        libraries: options.libraries,
-      })
-    : projectScreen(product, resolved.screen.id, {
-        context: resolved.selection.context,
-        foundation: options.foundation,
-        libraries: options.libraries,
-        presentationId: resolved.presentation.id,
-      });
+  return projectScreen(product, resolved.screen.id, {
+    context: resolved.selection.context,
+    foundation: options.foundation,
+    libraries: options.libraries,
+    presentationId: resolved.presentation.id,
+  });
 }
 
 function multiplyMatrix(left, right) {
@@ -505,7 +387,6 @@ export function createSemanticTree(product, projection, options = {}) {
       [1, 0, 0, 1, 0, 0],
       new Set(),
     ),
-    ...(options.scenarioId ? { scenarioId: options.scenarioId } : {}),
     selection: options.selection ? structuredClone(options.selection) : undefined,
   };
 }
@@ -758,7 +639,6 @@ export function readDesignView(product, options = {}) {
   const projection = projectDesignView(product, resolved, options);
   const semantic = createSemanticTree(product, projection, {
     foundationRevision: options.foundation?.revision,
-    scenarioId: resolved.scenarioId,
     selection: resolved.selection,
   });
   const formats = {

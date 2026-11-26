@@ -3,10 +3,9 @@
 // decorations and structural mutations, and leaves ordinary page edits and
 // the canonical manifest untouched.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import test from "node:test";
 
 import { canonicalJSON } from "@smallpen/core";
@@ -18,8 +17,6 @@ import {
   buildEditorPackageValues,
   EDITOR_NESTED_NODES,
 } from "./fixtures/design-system-editor-fixture.mjs";
-
-const here = dirname(fileURLToPath(import.meta.url));
 
 const writePackage = (dir, values) => writeModelPackage(dir, values);
 
@@ -48,12 +45,6 @@ function specimen(snapshot, tokenId) {
   const refs = snapshot.runtime.designSystemRefs;
   const keys = refs.specimenKeysByToken?.[tokenId] ?? [tokenId];
   return refs.specimens?.[keys[0]];
-}
-
-function specimensOf(snapshot, tokenId) {
-  const refs = snapshot.runtime.designSystemRefs;
-  const keys = refs.specimenKeysByToken?.[tokenId] ?? [tokenId];
-  return keys.map((key) => refs.specimens[key]);
 }
 
 function modObject(id, operations, pageId) {

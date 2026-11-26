@@ -4,10 +4,6 @@
 // rules (node attributes, Token values, Component Sets) stay with the
 // validators that own them.
 import { SMALLPEN_FORMAT_CAPABILITIES } from "./capabilities.mjs";
-import { fail } from "./errors.mjs";
-import { isRecord } from "./internal.mjs";
-
-const OPERATION_TYPES = SMALLPEN_FORMAT_CAPABILITIES.canonicalWrite.operationTypes;
 
 function field(type, description, extra = {}) {
   return { description, required: false, type, ...extra };
@@ -164,23 +160,6 @@ export const OPERATION_SCHEMAS = Object.freeze({
       type: "clear-instance-override",
     },
   },
-  "clear-token-binding": {
-    purpose: "Remove one Token binding from a node",
-    package: "product",
-    fields: {
-      screenId: SCREEN_ID,
-      presentationId: BASE_PRESENTATION_ID,
-      nodeId: NODE_ID,
-      field: required("string", "Bound field; see: smallpen schema token"),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      field: "fill",
-      nodeId: "node_home_root",
-      screenId: "scr_home",
-      type: "clear-token-binding",
-    },
-  },
   "delete-component-set": {
     purpose: "Delete a Component Set (fails while a Product still uses it)",
     package: "foundation",
@@ -190,79 +169,12 @@ export const OPERATION_SCHEMAS = Object.freeze({
     inverse: "restore-canonical-entry",
     example: { componentId: "cmp_button", type: "delete-component-set" },
   },
-  "delete-context-file": {
-    purpose: "Delete one Context file",
-    package: "foundation",
-    fields: { entry: required("string", "Context entry path") },
-    inverse: "restore-canonical-entry",
-    example: { entry: "contexts/density.json", type: "delete-context-file" },
-  },
-  "delete-interaction": {
-    purpose: "Delete one Interaction from a Presentation",
-    package: "product",
-    fields: {
-      screenId: SCREEN_ID,
-      presentationId: PRESENTATION_ID,
-      interactionId: required("string", "Interaction id (int_...)", {
-        prefix: "int_",
-      }),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      interactionId: "int_open_settings",
-      presentationId: "pres_home_mobile",
-      screenId: "scr_home",
-      type: "delete-interaction",
-    },
-  },
-  "delete-requirement-file": {
-    purpose: "Delete one requirements file",
-    package: "product",
-    fields: {
-      entry: field("string", "Requirements entry path; default: the first one"),
-    },
-    inverse: "restore-canonical-entry",
-    example: { entry: "requirements/notes.json", type: "delete-requirement-file" },
-  },
-  "delete-scenario": {
-    purpose: "Delete one Scenario",
-    package: "product",
-    fields: {
-      scenarioId: required("string", "Scenario id (scn_...)", { prefix: "scn_" }),
-    },
-    inverse: "restore-canonical-entry",
-    example: { scenarioId: "scn_home_dark", type: "delete-scenario" },
-  },
   "delete-screen": {
     purpose: "Delete a Screen and all its Presentations",
     package: "product",
     fields: { screenId: SCREEN_ID },
     inverse: "restore-canonical-entry + set-default-screen",
     example: { screenId: "scr_settings", type: "delete-screen" },
-  },
-  "delete-variant": {
-    purpose: "Delete one variant of a Component Set",
-    package: "foundation",
-    fields: {
-      componentId: COMPONENT_ID,
-      variantId: required("string", "Variant id (var_...)", { prefix: "var_" }),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      componentId: "cmp_button",
-      type: "delete-variant",
-      variantId: "var_button_secondary",
-    },
-  },
-  "deprecate-token": {
-    purpose: "Mark a DTCG Token deprecated, optionally naming its replacement (Tokens in token sets have no flag)",
-    package: "foundation",
-    fields: {
-      tokenId: required("string", "Token id (tok_...)", { prefix: "tok_" }),
-      replacement: field("object", `Replacement Token ${ASSET_REFERENCE}`),
-    },
-    inverse: "restore-canonical-entry",
-    example: { tokenId: "tok_color_surface", type: "deprecate-token" },
   },
   "delete-presentation": {
     purpose: "Delete a Presentation (a Screen keeps at least one)",
@@ -424,374 +336,6 @@ export const OPERATION_SCHEMAS = Object.freeze({
       type: "put-component-set",
     },
   },
-  "put-context-file": {
-    purpose: "Create or replace one Context file (finite Axes plus profiles)",
-    package: "foundation",
-    fields: {
-      contextFile: required(
-        "object",
-        "{axes:[...], profiles:[...]}; see: smallpen schema context",
-      ),
-      entry: field("string", "Context entry path; default contexts/contexts.json"),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      contextFile: {
-        axes: [
-          {
-            defaultValue: "regular",
-            id: "axis_density",
-            kind: "density",
-            name: "Density",
-            values: [
-              { id: "regular", name: "Regular" },
-              { id: "compact", name: "Compact" },
-            ],
-          },
-        ],
-        profiles: [],
-      },
-      entry: "contexts/density.json",
-      type: "put-context-file",
-    },
-  },
-  "put-interaction": {
-    purpose: "Create or replace one Interaction on a Presentation",
-    package: "product",
-    fields: {
-      screenId: SCREEN_ID,
-      presentationId: PRESENTATION_ID,
-      interaction: required(
-        "object",
-        "{id:int_..., name, sourceNodeId, trigger:activate|change|submit, action:{type:navigate|set-state|set-visibility,...}, condition?, intentId?}",
-      ),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      interaction: {
-        action: {
-          screen: { assetId: "scr_settings", packageId: "pkg_acme" },
-          type: "navigate",
-        },
-        id: "int_open_settings",
-        name: "Open settings",
-        sourceNodeId: "node_add_button",
-        trigger: "activate",
-      },
-      presentationId: "pres_home_mobile",
-      screenId: "scr_home",
-      type: "put-interaction",
-    },
-  },
-  "put-library": {
-    purpose: "Link or replace an external component/Token Library",
-    package: "product",
-    fields: {
-      library: required(
-        "object",
-        "{packageId:pkg_..., source:{type:local, path} | {type:url, url}}",
-      ),
-      index: INDEX,
-    },
-    inverse: "remove-library or put-library",
-    example: {
-      library: {
-        packageId: "pkg_shared_icons",
-        source: { path: "../icons/icons.smallpen", type: "local" },
-      },
-      type: "put-library",
-    },
-  },
-  "put-requirement-file": {
-    purpose: "Create or replace one requirements file",
-    package: "product",
-    fields: {
-      requirementFile: required(
-        "object",
-        "{annotations:[], flows:[{id:flow_..., name, interactionIds}], requirements:[{id:req_..., title, markdown, links}]}",
-      ),
-      entry: field("string", "Entry path; default: the first requirements file"),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      entry: "requirements/notes.json",
-      requirementFile: {
-        annotations: [],
-        flows: [],
-        requirements: [
-          {
-            id: "req_dark_mode",
-            links: [{ kind: "scenario", scenarioId: "scn_home_default" }],
-            markdown: "The home screen supports a dark theme.",
-            title: "Dark mode",
-          },
-        ],
-      },
-      type: "put-requirement-file",
-    },
-  },
-  "put-scenario": {
-    purpose:
-      "Create or replace one Scenario (a reproducible state; the same id replaces it, for example to change its viewport)",
-    package: "product",
-    fields: {
-      scenario: required(
-        "object",
-        "Scenario; see: smallpen schema scenario",
-      ),
-      entry: field("string", "Entry to create when none exists"),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      scenario: {
-        actions: [],
-        context: { axis_platform: "mobile" },
-        expectedVisibleNodeIds: ["node_home_root"],
-        fixture: {},
-        id: "scn_home_dark",
-        name: "Dark",
-        target: {
-          kind: "screen",
-          presentationId: "pres_home_mobile",
-          screen: { assetId: "scr_home", packageId: "pkg_acme" },
-        },
-        themes: ["Theme/Dark"],
-        viewport: { height: 640, scale: 1, width: 360 },
-      },
-      type: "put-scenario",
-    },
-  },
-  "put-screen": {
-    purpose: "Create or replace a whole Screen",
-    package: "product",
-    fields: {
-      screen: required("object", "Screen; see: smallpen schema screen"),
-      entry: field("string", "Entry path; default screens/<id without scr_>.json"),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      screen: {
-        basePresentationId: "pres_settings_mobile",
-        counterparts: [],
-        id: "scr_settings",
-        name: "Settings",
-        presentations: [
-          {
-            id: "pres_settings_mobile",
-            interactions: [],
-            name: "mobile",
-            nodes: {
-              node_settings_root: {
-                children: [],
-                fills: [{ color: "#ffffff", type: "solid" }],
-                height: 640,
-                id: "node_settings_root",
-                name: "Settings",
-                type: "FRAME",
-                width: 360,
-                x: 0,
-                y: 0,
-              },
-            },
-            platform: "mobile",
-            rootId: "node_settings_root",
-            viewport: { height: 640, width: 360 },
-          },
-        ],
-      },
-      type: "put-screen",
-    },
-  },
-  "put-set-token": {
-    purpose:
-      "Create or replace one Token inside a token set (by token id); a theme's set overrides the base set by name",
-    package: "foundation",
-    fields: {
-      setId: required("string", "Token set id (tset_...)", { prefix: "tset_" }),
-      token: required(
-        "object",
-        "{id:tok_..., name:\"color.surface\", type, value, description?}; value matches type (smallpen schema token-types)",
-      ),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      setId: "tset_theme_dark",
-      token: {
-        id: "tok_color_brand_dark",
-        name: "color.brand",
-        type: "color",
-        value: "#d0bcff",
-      },
-      type: "put-set-token",
-    },
-  },
-  "put-token-set": {
-    purpose:
-      "Create or replace one token set (sets, themes, active selection: smallpen schema theme)",
-    package: "foundation",
-    fields: {
-      set: required(
-        "object",
-        "{id:tset_..., name, description?, tokens:[{id:tok_..., name, type, value, description?}]}",
-      ),
-      index: field("integer|null", "Position among the sets of a new set; default: last. Later sets override earlier ones"),
-      entry: field("string", "Token library entry to create when the Package has none; default tokens/tokens.json"),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      set: {
-        id: "tset_contrast_high",
-        name: "contrast/high",
-        tokens: [
-          {
-            id: "tok_color_brand_contrast",
-            name: "color.brand",
-            type: "color",
-            value: "#21005d",
-          },
-        ],
-      },
-      type: "put-token-set",
-    },
-  },
-  "put-token-theme": {
-    purpose:
-      "Create or replace one token theme: a group/name that activates a list of sets (one theme per group is active)",
-    package: "foundation",
-    fields: {
-      theme: required(
-        "object",
-        "{id:theme_..., group, name, setIds:[tset_...], description?}",
-      ),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      theme: {
-        group: "Contrast",
-        id: "theme_contrast_high",
-        name: "High",
-        setIds: ["tset_base", "tset_theme_dark"],
-      },
-      type: "put-token-theme",
-    },
-  },
-  "delete-token-set": {
-    purpose: "Delete one token set and its tokens; themes stop listing it (fails while nodes bind its tokens)",
-    package: "foundation",
-    fields: {
-      setId: required("string", "Token set id (tset_...)", { prefix: "tset_" }),
-    },
-    inverse: "restore-canonical-entry",
-    example: { setId: "tset_theme_light", type: "delete-token-set" },
-  },
-  "delete-token-theme": {
-    purpose: "Delete one token theme (its sets stay)",
-    package: "foundation",
-    fields: {
-      themeId: required("string", "Token theme id (theme_...)", { prefix: "theme_" }),
-    },
-    inverse: "restore-canonical-entry",
-    example: { themeId: "theme_contrast_high", type: "delete-token-theme" },
-  },
-  "put-token": {
-    purpose:
-      "Create or replace one DTCG Token in a DTCG token file; themes use put-set-token in token sets instead",
-    package: "foundation",
-    fields: {
-      filePath: required(
-        "string",
-        "DTCG token file, created when missing, for example tokens/dtcg.json. Not the token library with sets and themes that init makes (tokens/foundation.json or tokens/tokens.json): add Tokens there with put-set-token. smallpen tokens PACKAGE --json shows each Token's filePath",
-      ),
-      path: required("string", "Dot path inside the file, for example color.surface"),
-      tokenId: required("string", "Permanent id (tok_...); equals definition.$extensions.smallpen.id", {
-        prefix: "tok_",
-      }),
-      definition: required(
-        "object",
-        "{$type, $value, $extensions:{smallpen:{id}}}; see: smallpen schema token",
-      ),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      definition: {
-        $extensions: { smallpen: { id: "tok_color_surface" } },
-        $type: "color",
-        $value: "#ffffff",
-      },
-      filePath: "tokens/dtcg.json",
-      path: "color.surface",
-      tokenId: "tok_color_surface",
-      type: "put-token",
-    },
-  },
-  "put-variant": {
-    purpose: "Create or replace one variant of an existing Component Set",
-    package: "foundation",
-    fields: {
-      componentId: COMPONENT_ID,
-      variant: required(
-        "object",
-        "{id:var_..., selection:{axisId:value}, rootId, nodes}; see: smallpen schema component-set",
-      ),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      componentId: "cmp_button",
-      type: "put-variant",
-      variant: {
-        id: "var_button_secondary",
-        nodes: {
-          node_button_label: {
-            children: [],
-            height: 20,
-            id: "node_button_label",
-            name: "Label",
-            text: "Button",
-            textStyle: { fontSize: 14, textAlign: "center" },
-            type: "TEXT",
-            width: 120,
-            x: 0,
-            y: 10,
-          },
-          node_button_root: {
-            children: ["node_button_label"],
-            cornerRadius: 8,
-            fills: [{ color: "#ffffff", type: "solid" }],
-            height: 40,
-            id: "node_button_root",
-            name: "Button",
-            strokes: [{ color: "#6750a4", type: "solid", width: 1 }],
-            type: "COMPONENT",
-            width: 120,
-            x: 0,
-            y: 0,
-          },
-        },
-        rootId: "node_button_root",
-        selection: { axis_style: "secondary" },
-      },
-    },
-  },
-  "remove-token": {
-    purpose: "Delete one DTCG Token (fails while nodes still bind it)",
-    package: "foundation",
-    fields: {
-      tokenId: required("string", "Token id (tok_...)", { prefix: "tok_" }),
-    },
-    inverse: "restore-canonical-entry",
-    example: { tokenId: "tok_spacing_md", type: "remove-token" },
-  },
-  "remove-library": {
-    purpose: "Unlink an external Library",
-    package: "product",
-    fields: {
-      packageId: required("string", "Library Package id (pkg_...)", {
-        prefix: "pkg_",
-      }),
-    },
-    inverse: "put-library",
-    example: { packageId: "pkg_shared_icons", type: "remove-library" },
-  },
   "repair-reference": {
     purpose:
       "Retarget or remove one reference; smallpen repair prints the exact referencePath",
@@ -867,7 +411,7 @@ export const OPERATION_SCHEMAS = Object.freeze({
   },
   "replace-token-library": {
     purpose:
-      "Replace the whole Penpot-format Token Library (sets and themes) of a Package; prefer put-token-set / put-set-token / put-token-theme for one change",
+      "Replace the whole Penpot-format Token Library (sets and themes) of a Package",
     package: "foundation",
     fields: {
       library: required(
@@ -942,10 +486,10 @@ export const OPERATION_SCHEMAS = Object.freeze({
     },
     inverse: "restore-canonical-entry",
     example: {
-      entry: "requirements/notes.json",
-      kind: "requirements",
+      entry: "tokens/tokens.json",
+      kind: "tokens",
       type: "restore-canonical-entry",
-      value: { annotations: [], flows: [], requirements: [] },
+      value: null,
     },
   },
   "select-instance-variant": {
@@ -1043,28 +587,6 @@ export const OPERATION_SCHEMAS = Object.freeze({
       value: "Add task",
     },
   },
-  "set-token-binding": {
-    purpose: "Bind one node field to a Token",
-    package: "product",
-    fields: {
-      screenId: SCREEN_ID,
-      presentationId: BASE_PRESENTATION_ID,
-      nodeId: NODE_ID,
-      field: required(
-        "string",
-        `Bindable field: ${SMALLPEN_FORMAT_CAPABILITIES.canonicalPackage.tokenBindingFields.join(", ")}`,
-      ),
-      binding: required("object", `Token ${ASSET_REFERENCE}`),
-    },
-    inverse: "restore-canonical-entry",
-    example: {
-      binding: { assetId: "tok_color_surface", packageId: "pkg_acme" },
-      field: "fill",
-      nodeId: "node_home_root",
-      screenId: "scr_home",
-      type: "set-token-binding",
-    },
-  },
   "set-token-value": {
     purpose: "Change the base value of one Token (tokenId preferred, or path)",
     package: "foundation",
@@ -1087,7 +609,7 @@ export const OPERATION_SCHEMAS = Object.freeze({
       nodeId: NODE_ID,
       changes: {
         ...NODE_CHANGES,
-        description: `${NODE_CHANGES.description}. To change children, read the complete variant and replace it with put-variant.`,
+        description: `${NODE_CHANGES.description}. To change children, read the complete Component Set and replace it with put-component-set.`,
       },
       unset: field("array", "Field names to remove"),
     },
@@ -1098,18 +620,6 @@ export const OPERATION_SCHEMAS = Object.freeze({
       nodeId: "node_button_label",
       type: "update-component-node",
       variantId: "var_button_secondary",
-    },
-  },
-  "update-node": {
-    purpose: "update-presentation-node on the Screen's Base Presentation",
-    package: "product",
-    fields: { screenId: SCREEN_ID, nodeId: NODE_ID, changes: NODE_CHANGES },
-    inverse: "update-presentation-node",
-    example: {
-      changes: { name: "Home screen" },
-      nodeId: "node_home_root",
-      screenId: "scr_home",
-      type: "update-node",
     },
   },
   "update-presentation": {
@@ -1164,183 +674,3 @@ export const OPERATION_SCHEMAS = Object.freeze({
     },
   },
 });
-
-// Optimal string alignment distance, bounded: small typos only.
-function editDistance(left, right) {
-  const a = left.toLowerCase();
-  const b = right.toLowerCase();
-  const rows = Array.from({ length: a.length + 1 }, (_, index) => [index]);
-  for (let column = 1; column <= b.length; column += 1) rows[0][column] = column;
-  for (let row = 1; row <= a.length; row += 1) {
-    for (let column = 1; column <= b.length; column += 1) {
-      const cost = a[row - 1] === b[column - 1] ? 0 : 1;
-      rows[row][column] = Math.min(
-        rows[row - 1][column] + 1,
-        rows[row][column - 1] + 1,
-        rows[row - 1][column - 1] + cost,
-      );
-      if (
-        row > 1 &&
-        column > 1 &&
-        a[row - 1] === b[column - 2] &&
-        a[row - 2] === b[column - 1]
-      ) {
-        rows[row][column] = Math.min(rows[row][column], rows[row - 2][column - 2] + 1);
-      }
-    }
-  }
-  return rows[a.length][b.length];
-}
-
-// The closest allowed name for a misspelled or misplaced field, or undefined.
-// `corrections` gives a useful target for a misplaced field.
-export function suggestField(name, allowed, corrections = {}) {
-  if (typeof name !== "string") return undefined;
-  if (Object.hasOwn(corrections, name)) return corrections[name];
-  let best;
-  let bestDistance = Infinity;
-  for (const candidate of allowed) {
-    const distance = editDistance(name, candidate);
-    if (distance < bestDistance) {
-      best = candidate;
-      bestDistance = distance;
-    }
-  }
-  const limit = Math.max(1, Math.min(3, Math.floor(name.length / 3)));
-  return bestDistance <= limit ? best : undefined;
-}
-
-const OPERATION_FIELD_CORRECTIONS = {
-  "put-token": {
-    $extensions: "definition.$extensions",
-    $type: "definition.$type",
-    $value: "definition.$value",
-    id: "tokenId",
-    value: "definition.$value",
-  },
-  "set-token-binding": { token: "binding", tokenId: "binding" },
-};
-
-function matchesType(value, type) {
-  return type.split("|").some((candidate) => {
-    switch (candidate) {
-      case "any":
-        return value !== undefined;
-      case "array":
-        return Array.isArray(value);
-      case "boolean":
-        return typeof value === "boolean";
-      case "integer":
-        return Number.isInteger(value);
-      case "null":
-        return value === null;
-      case "number":
-        return typeof value === "number" && Number.isFinite(value);
-      case "object":
-        return isRecord(value);
-      case "string":
-        return typeof value === "string" && value.length > 0;
-      default:
-        return false;
-    }
-  });
-}
-
-// One-line shape of an operation for error messages.
-function operationShape(type) {
-  const schema = OPERATION_SCHEMAS[type];
-  return Object.entries(schema.fields)
-    .map(([name, spec]) => `${name}${spec.required ? "" : "?"}: ${spec.type}`)
-    .join(", ");
-}
-
-// Checks the operation's type, required fields, field types, and unknown
-// fields. Throws a typed error naming the field and the expected shape.
-export function checkOperationShape(operation, operationIndex = 0) {
-  if (!isRecord(operation)) fail("invalid_operation", "Canonical operation must contain an object", { operationIndex });
-  const type = operation.type;
-  if (typeof type !== "string" || !Object.hasOwn(OPERATION_SCHEMAS, type)) {
-    const suggestion = suggestField(type, OPERATION_TYPES);
-    fail(
-      "unsupported_operation",
-      `Unsupported operation type: ${typeof type === "string" ? type : "(missing type)"}.` +
-        `${suggestion ? ` Did you mean ${suggestion}?` : ""} Valid types: ` +
-        `${OPERATION_TYPES.join(", ")}. Run: smallpen schema operations`,
-      {
-        operationIndex,
-        ...(suggestion ? { suggestion } : {}),
-        type: type ?? null,
-        validTypes: [...OPERATION_TYPES],
-      },
-    );
-  }
-  const schema = OPERATION_SCHEMAS[type];
-  const details = (fieldName, extra = {}) => ({
-    expected: operationShape(type),
-    received: typeof operation[fieldName] === "string"
-      ? operation[fieldName].slice(0, 256)
-      : (Array.isArray(operation[fieldName]) ? { type: "array", length: operation[fieldName].length }
-        : isRecord(operation[fieldName]) ? { type: "object" } : operation[fieldName] ?? null),
-    field: fieldName,
-    path: `operations[${operationIndex}].${fieldName}`,
-    operationIndex,
-    operationType: type,
-    schemaCommand: `smallpen schema operation ${type}`,
-    ...extra,
-  });
-  // Unknown fields first: a misnamed field also looks like a missing one,
-  // and the suggestion names the right one.
-  const allowed = ["type", ...Object.keys(schema.fields)];
-  for (const name of Object.keys(operation)) {
-    if (allowed.includes(name)) continue;
-    const suggestion = suggestField(name, allowed, OPERATION_FIELD_CORRECTIONS[type]);
-    fail(
-      "unknown_operation_field",
-      `${type} does not accept field ${name}.` +
-        `${suggestion ? ` Did you mean ${suggestion}?` : ""} Allowed fields: ${allowed.join(", ")}`,
-      details(name, { allowedFields: allowed, ...(suggestion ? { suggestion } : {}) }),
-    );
-  }
-  for (const [name, spec] of Object.entries(schema.fields)) {
-    const value = operation[name];
-    if (value === undefined) {
-      if (spec.required) {
-        fail(
-          "missing_operation_field",
-          `${type} requires ${name} (${spec.type}): ${spec.description}. ` +
-            `Shape: {type, ${operationShape(type)}}`,
-          details(name, { expectedType: spec.type, received: null }),
-        );
-      }
-      continue;
-    }
-    if (!spec.required && value === null) continue;
-    if (!matchesType(value, spec.type)) {
-      fail(
-        "invalid_operation_field",
-        `${type}.${name} must be ${spec.type}: ${spec.description}`,
-        details(name, { expectedType: spec.type }),
-      );
-    }
-    if (spec.values && !spec.values.includes(value)) {
-      fail(
-        "invalid_operation_field",
-        `${type}.${name} must be one of: ${spec.values.join(", ")}`,
-        details(name, { allowedValues: [...spec.values] }),
-      );
-    }
-  }
-  if (type === "put-set-token" && operation.token.value === undefined) fail("invalid_token_value", "put-set-token requires token.value", {
-    ...details("token.value"), expected: `a ${typeof operation.token.type === "string" ? operation.token.type : "typed"} Token value`,
-    received: null, schemaCommand: "smallpen schema token-types",
-  });
-  for (const group of schema.oneOf ?? []) {
-    if (group.every((name) => operation[name] === undefined || operation[name] === "")) {
-      fail(
-        "missing_operation_field",
-        `${type} requires one of: ${group.join(", ")}`,
-        details(group[0], { oneOf: [...group] }),
-      );
-    }
-  }
-}

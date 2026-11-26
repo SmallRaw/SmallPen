@@ -1,5 +1,5 @@
 // DSC-002: two-axis (device × mode) four-combination source fixture for the
-// design-system canvas. Pure data + expected value table; no server, no UI.
+// design-system canvas. Pure data; no server, no UI.
 //
 // The product package carries every canonical token family (color,
 // typography, spacing, border-radius, sizing, stroke-width, shadow) with:
@@ -24,41 +24,6 @@ export const CANVAS_DOMAIN_IDS = {
   device: "domain_device",
   mode: "domain_mode",
 };
-
-// The four Workbench Combinations as stable-id pairs.
-export function canvasCombinations() {
-  const t = CANVAS_THEME_IDS;
-  return [
-    [
-      { domainId: CANVAS_DOMAIN_IDS.device, themeId: t.deviceDesktop },
-      { domainId: CANVAS_DOMAIN_IDS.mode, themeId: t.modeLight },
-    ],
-    [
-      { domainId: CANVAS_DOMAIN_IDS.device, themeId: t.deviceMobile },
-      { domainId: CANVAS_DOMAIN_IDS.mode, themeId: t.modeLight },
-    ],
-    [
-      { domainId: CANVAS_DOMAIN_IDS.device, themeId: t.deviceDesktop },
-      { domainId: CANVAS_DOMAIN_IDS.mode, themeId: t.modeDark },
-    ],
-    [
-      { domainId: CANVAS_DOMAIN_IDS.device, themeId: t.deviceMobile },
-      { domainId: CANVAS_DOMAIN_IDS.mode, themeId: t.modeDark },
-    ],
-  ];
-}
-
-export function combinationKey(combination) {
-  const device = combination.find(({ domainId }) => domainId === CANVAS_DOMAIN_IDS.device)
-    .themeId.endsWith("mobile")
-    ? "mobile"
-    : "desktop";
-  const mode = combination.find(({ domainId }) => domainId === CANVAS_DOMAIN_IDS.mode)
-    .themeId.endsWith("dark")
-    ? "dark"
-    : "light";
-  return `${device}/${mode}`;
-}
 
 function token(id, name, type, value, description) {
   return { description, id, name, type, value };
@@ -851,66 +816,4 @@ export function buildCanvasFoundationValues() {
     ["manifest.json", canvasFoundationManifest()],
     ["tokens/canvas-shared.json", canvasFoundationLibrary()],
   ]);
-}
-
-// Expected observation table (raw = authored Cell, resolved = authoritative
-// resolver output). Used by the fixture test to lock the four combinations.
-export function canvasExpected() {
-  const typography = (size, lineHeight) => ({
-    fontFamily: "Inter",
-    fontId: "gfont-inter",
-    fontSize: size,
-    fontWeight: 600,
-    lineHeight,
-  });
-  const shadow = {
-    color: "rgba(0, 0, 0, 0.24)",
-    offsetX: 0,
-    offsetY: 2,
-    blur: 4,
-    spread: 0,
-  };
-  return {
-    // key: tokenPath | {device}/{mode}
-    "desktop/light": {
-      surface: { raw: "#ffffff", resolved: "#ffffff" },
-      primary: { raw: "#6750a4", resolved: "#6750a4" },
-      "space-medium": { raw: 16, resolved: 16 },
-      "space-small": { raw: 8, resolved: 8 },
-      heading: { resolvedFontSize: 28, resolvedLineHeight: 1.2 },
-      "border-color": { raw: "{primary}", resolved: "#6750a4" },
-      pill: { raw: "{base}", resolved: 8 },
-      control: { raw: 40, resolved: 40 },
-      "border-width": { raw: 1, resolved: 1 },
-      "elevation-1": { raw: shadow, resolved: shadow },
-    },
-    "mobile/light": {
-      surface: { raw: "#ffffff", resolved: "#ffffff" },
-      "space-medium": { raw: 8, resolved: 8 },
-      "space-small": { raw: 4, resolved: 4 },
-      heading: { resolvedFontSize: 20, resolvedLineHeight: 1.3 },
-      "border-color": { raw: "{primary}", resolved: "#6750a4" },
-      pill: { raw: "{base}", resolved: 8 },
-    },
-    "desktop/dark": {
-      surface: { raw: "#1b1b1f", resolved: "#1b1b1f" },
-      primary: { raw: "#d0bcff", resolved: "#d0bcff" },
-      "on-primary": { raw: "#1b1b1f", resolved: "#1b1b1f" },
-      "space-medium": { raw: 16, resolved: 16 },
-      heading: { resolvedFontSize: 28, resolvedLineHeight: 1.2 },
-      "border-color": { raw: "{primary}", resolved: "#d0bcff" },
-      pill: { raw: "{base}", resolved: 8 },
-      // color/light.disabled has no Dark Cell: must stay unset, never 0.
-      disabled: { unset: true },
-    },
-    "mobile/dark": {
-      surface: { raw: "#1b1b1f", resolved: "#1b1b1f" },
-      primary: { raw: "#d0bcff", resolved: "#d0bcff" },
-      "space-medium": { raw: 8, resolved: 8 },
-      heading: { resolvedFontSize: 20, resolvedLineHeight: 1.3 },
-      "border-color": { raw: "{primary}", resolved: "#d0bcff" },
-      pill: { raw: "{base}", resolved: 8 },
-      disabled: { unset: true },
-    },
-  };
 }

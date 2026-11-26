@@ -197,20 +197,18 @@ const endpoint = (path) => {
   return base.href;
 };
 const workspace = () => fetch(endpoint("/v1/workspace")).then((r) => r.json());
-const designSystem = () => fetch(endpoint("/v1/ui/design-system")).then((r) => r.json());
+const designSystem = () => fetch(endpoint("/v1/ui/tokens")).then((r) => r.json());
 const tokenRow = (payload, setName, path) => {
-  const inv = payload.tokenInventory;
-  const rows = Array.isArray(inv) ? inv : inv?.rows ?? [];
-  return rows.find((row) => row.setName === setName && row.path === path);
+  return payload.tokens.find((token) => token.group === setName && token.path === path);
 };
-const rowValue = (row) => JSON.stringify(row?.effectiveValue ?? row?.value);
+const rowValue = (row) => JSON.stringify(row?.resolvedValue ?? row?.rawValue);
 const waitForToken = async (setName, path, predicate, label, timeout = 40_000) => {
   const deadline = Date.now() + timeout;
   let last;
   while (Date.now() < deadline) {
     last = await designSystem();
     const row = tokenRow(last, setName, path);
-    if (row && predicate(row.effectiveValue ?? row.value)) return row;
+    if (row && predicate(row.resolvedValue ?? row.rawValue)) return row;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`source readback timeout: ${label}`);

@@ -1,7 +1,6 @@
 import { pngPixels } from "./png-pixels.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inflateSync } from "node:zlib";
 import { perSideStrokeWidths, rectangularStrokeBand } from "@smallpen/core";
 import { openPackage, renderProjection } from "@smallpen/local-package";
 

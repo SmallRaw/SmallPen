@@ -3,11 +3,9 @@ import test from "node:test";
 
 import {
   asciiWireframe,
-  createCatalog,
   createSemanticTree,
   findComponentVariant,
   loadPackageFromValues,
-  projectScenario,
   projectScreen,
 } from "@smallpen/core";
 
@@ -15,9 +13,6 @@ function entries(overrides = {}) {
   return {
     assets: [],
     components: [],
-    contexts: [],
-    requirements: [],
-    scenarios: [],
     screens: [],
     tokens: [],
     ...overrides,
@@ -44,7 +39,6 @@ function foundationValues() {
       {
         entries: entries({
           components: ["components/button.json"],
-          scenarios: ["scenarios/button.json"],
         }),
         formatVersion: 1,
         name: "Foundation",
@@ -113,30 +107,6 @@ function foundationValues() {
         ],
       },
     ],
-    [
-      "scenarios/button.json",
-      {
-        scenarios: [
-          {
-            actions: [],
-            context: {},
-            expectedVisibleNodeIds: ["node_button_sm_idle"],
-            fixture: {},
-            id: "scn_button_idle",
-            name: "Button / Idle",
-            target: {
-              component: {
-                assetId: "cmp_button",
-                packageId: "pkg_foundation",
-              },
-              kind: "component",
-              variant: { axis_size: "sm", axis_state: "idle" },
-            },
-            viewport: { height: 120, scale: 1, width: 240 },
-          },
-        ],
-      },
-    ],
   ]);
 }
 
@@ -150,8 +120,6 @@ function productValues() {
           { packageId: "pkg_foundation", path: "foundation.smallpen" },
         ],
         entries: entries({
-          requirements: ["requirements/product.json"],
-          scenarios: ["scenarios/product.json"],
           screens: ["screens/home.json"],
         }),
         formatVersion: 1,
@@ -238,74 +206,10 @@ function productValues() {
         ],
       },
     ],
-    [
-      "scenarios/product.json",
-      {
-        scenarios: [
-          {
-            actions: [
-              {
-                nodeId: "node_button",
-                type: "set-visibility",
-                visible: false,
-              },
-            ],
-            context: {},
-            expectedVisibleNodeIds: ["node_root"],
-            fixture: { signedIn: true },
-            id: "scn_home_signed_in",
-            name: "Home / Signed In",
-            target: {
-              kind: "screen",
-              presentationId: "pres_home_desktop",
-              screen: { assetId: "scr_home", packageId: "pkg_product" },
-            },
-            viewport: { height: 480, scale: 1, width: 320 },
-          },
-        ],
-      },
-    ],
-    [
-      "requirements/product.json",
-      {
-        annotations: [
-          {
-            description: "Primary action",
-            id: "ann_continue",
-            role: "button",
-            tags: ["primary"],
-            target: {
-              kind: "node",
-              nodeId: "node_button",
-              presentationId: "pres_home_desktop",
-              screen: { assetId: "scr_home", packageId: "pkg_product" },
-            },
-          },
-        ],
-        flows: [
-          {
-            id: "flow_continue",
-            interactionIds: ["int_continue"],
-            name: "Continue",
-          },
-        ],
-        requirements: [
-          {
-            id: "req_continue",
-            links: [
-              { interactionId: "int_continue", kind: "interaction" },
-              { flowId: "flow_continue", kind: "flow" },
-            ],
-            markdown: "The user must be able to continue.",
-            title: "Continue from Home",
-          },
-        ],
-      },
-    ],
   ]);
 }
 
-test("Component Sets keep sparse variants and Component Scenarios", async () => {
+test("Component Sets keep sparse variants", async () => {
   const foundation = await loadPackageFromValues(
     "memory://foundation.smallpen",
     foundationValues(),
@@ -326,13 +230,9 @@ test("Component Sets keep sparse variants and Component Scenarios", async () => 
     }),
     { fallbackUsed: false, variant: null },
   );
-  assert.equal(
-    foundation.domain.scenarios.get("scn_button_idle").target.kind,
-    "component",
-  );
 });
 
-test("Screens validate multiple independent Presentations and declarative product logic", async () => {
+test("Screens validate multiple independent Presentations", async () => {
   const product = await loadPackageFromValues(
     "memory://product.smallpen",
     productValues(),
@@ -341,13 +241,9 @@ test("Screens validate multiple independent Presentations and declarative produc
   assert.equal(screen.basePresentationId, "pres_home_desktop");
   assert.equal(screen.presentations.length, 2);
   assert.equal(screen.counterparts.length, 1);
-  assert.equal(product.domain.scenarios.size, 1);
-  assert.equal(product.domain.flows.get("flow_continue").interactionIds[0], "int_continue");
-  assert.equal(product.domain.requirements.get("req_continue").links.length, 2);
-  assert.equal(product.domain.annotations.get("ann_continue").role, "button");
 });
 
-test("Screen and Scenario projections expand exact variants and execute finite actions", async () => {
+test("Screen projections expand exact variants", async () => {
   const foundation = await loadPackageFromValues(
     "memory://foundation.smallpen",
     foundationValues(),
@@ -361,17 +257,6 @@ test("Screen and Scenario projections expand exact variants and execute finite a
   assert.equal(projected.nodes.node_button.componentId, "cmp_button");
   assert.equal(projected.nodes.node_button.variantId, "var_button_sm_idle");
   assert.equal(projected.fallbackUsed, false);
-
-  const scenario = projectScenario(product, "scn_home_signed_in", {
-    foundation,
-  });
-  assert.equal(scenario.nodes.node_button.visible, false);
-  assert.deepEqual(scenario.diagnostics, []);
-
-  const componentScenario = projectScenario(foundation, "scn_button_idle");
-  assert.equal(componentScenario.rootId, "node_button_sm_idle");
-  assert.equal(componentScenario.nodes.node_button_sm_idle.type, "COMPONENT");
-  assert.deepEqual(componentScenario.diagnostics, []);
 });
 
 test("nested Component instances expand recursively and reject cycles", async () => {
@@ -587,58 +472,6 @@ test("ASCII wireframe preserves spatial relationships and labels every layer", (
     x: 320,
     y: 160,
   });
-});
-
-test("Catalog derives legal variants, inherited assets, Scenarios, and requirement coverage", async () => {
-  const foundation = await loadPackageFromValues(
-    "memory://foundation.smallpen",
-    foundationValues(),
-  );
-  const product = await loadPackageFromValues(
-    "memory://product.smallpen",
-    productValues(),
-  );
-  const catalog = createCatalog(product, { foundation });
-  assert.deepEqual(catalog.inherited.components, ["cmp_button"]);
-  assert.deepEqual(
-    catalog.components.map(({ id, packageId, source }) => ({
-      id,
-      packageId,
-      source,
-    })),
-    [
-      {
-        id: "cmp_button",
-        packageId: "pkg_foundation",
-        source: "foundation",
-      },
-    ],
-  );
-  assert.equal(catalog.requirements[0].coverage, "linked");
-  assert.equal(catalog.scenarios[0].id, "scn_home_signed_in");
-  assert.equal(catalog.screens[0].presentations.length, 2);
-  assert.deepEqual(catalog.warnings, []);
-});
-
-test("declarative product logic rejects scripts and dangling stable references", async () => {
-  const scripted = productValues();
-  scripted.get("scenarios/product.json").scenarios[0].actions = [
-    { code: "fetch()", type: "script" },
-  ];
-  await assert.rejects(
-    loadPackageFromValues("memory://scripted.smallpen", scripted),
-    (error) => error?.code === "unsupported_scenario_action",
-  );
-
-  const dangling = productValues();
-  dangling.get("requirements/product.json").requirements[0].links[0] = {
-    interactionId: "int_missing",
-    kind: "interaction",
-  };
-  await assert.rejects(
-    loadPackageFromValues("memory://dangling.smallpen", dangling),
-    (error) => error?.code === "missing_interaction",
-  );
 });
 
 test("Counterpart Links and Base Presentation references are strict", async () => {

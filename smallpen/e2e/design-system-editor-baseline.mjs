@@ -104,7 +104,7 @@ try {
     return base.href;
   };
   const revision = async () =>
-    (await (await fetch(endpoint("/v1/ui/design-system"))).json()).revision;
+    (await (await fetch(endpoint("/v1/ui/tokens"))).json()).revision;
 
   const rev0 = await revision();
   const nodeTextBefore = await readNode("node_editor_nested_text");

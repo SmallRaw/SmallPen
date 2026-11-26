@@ -19,7 +19,6 @@ const execFileAsync = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, "fixtures", "design-system.smallpen");
 const fixtureModel = join(here, "fixtures", "model", "design-system");
-const repositoryRoot = join(here, "..", "..");
 const cli = join(here, "..", "apps", "cli", "bin", "smallpen.mjs");
 
 async function fixtureValues() {

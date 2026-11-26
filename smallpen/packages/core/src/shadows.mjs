@@ -1,8 +1,8 @@
 // The canonical shadow is {offsetX, offsetY, blur, spread, color} with
 // optional opacity, inset, hidden, style and id (a DTCG shadow, which is
 // also what Penpot's token manager writes). Shadows edited in Penpot keep
-// its kebab-case offset-x/offset-y. Older packages used {x, y}: they still
-// load and read as offsetX/offsetY, but writes reject them.
+// its kebab-case offset-x/offset-y. Imported tokens may use {x, y}: the
+// importer reads them as offsetX/offsetY, and writes reject them.
 import { fail } from "./errors.mjs";
 import { isRecord } from "./internal.mjs";
 
@@ -13,7 +13,7 @@ function entries(value) {
   return Array.isArray(value) ? value : [value];
 }
 
-export function hasLegacyShadowShape(value) {
+function hasLegacyShadowShape(value) {
   return entries(value).some(
     (shadow) =>
       isRecord(shadow) &&
@@ -96,8 +96,8 @@ function checkShadow(value, path) {
   }
 }
 
-// Every shadow value an operation writes: node shadow fields, DTCG
-// definitions and Form A tokens of type shadow, overrides of shadow.
+// Every shadow value an operation writes: node shadow fields, Penpot
+// library tokens of type shadow, overrides of shadow.
 // tokenType(tokenId) answers set-token-value targets.
 export function checkOperationShadows(operation, operationIndex, tokenType) {
   const path = `operations[${operationIndex}]`;
@@ -119,9 +119,6 @@ export function checkOperationShadows(operation, operationIndex, tokenType) {
     if (Array.isArray(value)) {
       value.forEach((child, index) => visit(child, `${valuePath}[${index}]`, depth + 1));
       return;
-    }
-    if (value.$type === "shadow") {
-      if (Object.hasOwn(value, "$value")) checkShadow(value.$value, `${valuePath}.$value`);
     }
     if (value.type === "shadow" && Object.hasOwn(value, "value")) {
       checkShadow(value.value, `${valuePath}.value`);

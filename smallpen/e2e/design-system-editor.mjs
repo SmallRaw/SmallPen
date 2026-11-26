@@ -1,5 +1,5 @@
-// DSE formal acceptance entry (replaces e2e/design-system-canvas.mjs, now in
-// e2e/legacy/). The system page route must mount the NORMAL native editor
+// DSE formal acceptance entry. The system page route must mount the NORMAL
+// native editor
 // (workspace viewport + layers + property panel) over the design-system
 // content, and every first-gate edit must write the real source:
 //   1. native editor mounted on #/design-system (old standalone SVG surface gone)
@@ -84,7 +84,7 @@ try {
   const snapshot = await (await fetch(endpoint("/v1/workspace"))).json();
   const fileId = snapshot.runtime.file;
   const designSystem = () =>
-    fetch(endpoint("/v1/ui/design-system")).then((r) => r.json());
+    fetch(endpoint("/v1/ui/tokens")).then((r) => r.json());
   const componentFileEntry = snapshot.manifest.entries.components[0];
 
   // Instance nodes live in the canonical screen presentations; the source of
@@ -341,7 +341,7 @@ try {
     await selectRow("color/");
     await setFillColor("#22c55e");
     await waitForSource(
-      (payload) => JSON.stringify(payload.tokens ?? payload.tokenInventory).includes("#22c55e"),
+      (payload) => JSON.stringify(payload.tokens).includes("#22c55e"),
       "token cell not written to the source",
     );
     await noInternalError();

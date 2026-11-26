@@ -35,33 +35,6 @@ async function copyFixture() {
   return packagePath;
 }
 
-async function productWorkspaceFixture() {
-  const root = await mkdtemp(join(tmpdir(), "smallpen-session-workspace-"));
-  const productPath = join(root, "product.smallpen");
-  const foundationPath = join(root, "foundation.smallpen");
-  await cp(fixture, productPath, { recursive: true });
-  await seedLegacyIds(productPath, "roundtrip");
-  await cp(fixture, foundationPath, { recursive: true });
-  await seedLegacyIds(foundationPath, "roundtrip");
-  const foundationManifestPath = join(foundationPath, "manifest.json");
-  const foundationManifest = JSON.parse(
-    await readFile(foundationManifestPath, "utf8"),
-  );
-  foundationManifest.name = "Foundation";
-  foundationManifest.packageId = "pkg_foundation";
-  await writeFile(foundationManifestPath, JSON.stringify(foundationManifest));
-  const productManifestPath = join(productPath, "manifest.json");
-  const productManifest = JSON.parse(await readFile(productManifestPath, "utf8"));
-  productManifest.dependencies = [
-    { packageId: "pkg_foundation", path: "foundation.smallpen" },
-  ];
-  productManifest.name = "Product";
-  productManifest.packageId = "pkg_product";
-  productManifest.role = "product";
-  await writeFile(productManifestPath, JSON.stringify(productManifest));
-  return { foundationPath, productPath, root };
-}
-
 function opacityBatch(revision, opacity, suffix = "") {
   return {
     baseRevision: revision,

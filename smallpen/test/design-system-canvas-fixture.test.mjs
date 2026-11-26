@@ -1,27 +1,14 @@
-// DSC-002: verifies the two-axis four-combination canvas fixture against the
-// expected raw/resolved table. Pure reads only: loading and previewing must
-// not mutate the source values.
+// DSC-003: the canvas fixture carries real component families, two ordinary
+// pages, a cross-page shared instance with override, unregistered headers and
+// a hardcoded negative control.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  createWorkbenchPreview,
-  enumerateWorkbenchCombinations,
-  loadPackageFromValues,
-  projectScreen,
-  tokenInventoryRows,
-} from "@smallpen/core";
+import { loadPackageFromValues, projectScreen } from "@smallpen/core";
 
 import {
-  buildCanvasFoundationValues,
   buildCanvasPackageValues,
-  CANVAS_DOMAIN_IDS,
-  CANVAS_FOUNDATION_ID,
   CANVAS_PACKAGE_ID,
-  CANVAS_THEME_IDS,
-  canvasCombinations,
-  canvasExpected,
-  combinationKey,
 } from "./fixtures/design-system-canvas-fixture.mjs";
 
 async function loadCanvas() {
@@ -30,141 +17,6 @@ async function loadCanvas() {
     buildCanvasPackageValues(),
   );
 }
-
-// Within one observed combination the visible token paths are unique (the
-// paired theme activates exactly one set per axis family), so path is the
-// stable lookup key across device/mode switches.
-function rowsByPath(previewResult) {
-  return new Map(previewResult.tokens.map((row) => [row.path, row]));
-}
-
-for (const combination of canvasCombinations()) {
-  const key = combinationKey(combination);
-  test(`combination ${key} matches the expected raw/resolved table`, async () => {
-    const snapshot = await loadCanvas();
-    const preview = await createWorkbenchPreview(snapshot, combination);
-    const rows = rowsByPath(preview);
-    const expected = canvasExpected()[key];
-    assert.ok(expected, `expected table has ${key}`);
-
-    const assertRow = (tokenId, expectations) => {
-      const row = rows.get(tokenId);
-      if (expectations.unset) {
-        // Unset = the Cell's home set is not observed under this
-        // combination, so the whole row is absent. Absence must be total:
-        // no stale row with a 0/"" value is acceptable.
-        assert.ok(
-          row === undefined ||
-            row.resolved === undefined ||
-            row.resolved === null,
-          `unset token must not surface a stale value: ${JSON.stringify(row)}`,
-        );
-        return;
-      }
-      assert.ok(row, `row exists for ${tokenId}`);
-      if (expectations.raw !== undefined) {
-        assert.deepEqual(row.raw, expectations.raw, `${tokenId} raw`);
-      }
-      if (expectations.resolved !== undefined) {
-        assert.deepEqual(row.resolved, expectations.resolved, `${tokenId} resolved`);
-      }
-      if (expectations.resolvedFontSize !== undefined) {
-        assert.equal(row.resolved.fontSize, expectations.resolvedFontSize);
-        assert.equal(row.resolved.lineHeight, expectations.resolvedLineHeight);
-      }
-    };
-
-    for (const [name, expectations] of Object.entries(expected)) {
-      assertRow(name, expectations);
-    }
-  });
-}
-
-test("same-name tokens keep distinct read-only owners in the inventory", async () => {
-  const product = await loadCanvas();
-  const foundation = await loadPackageFromValues(
-    `memory://${CANVAS_FOUNDATION_ID}.smallpen`,
-    buildCanvasFoundationValues(),
-  );
-  const rows = [
-    ...tokenInventoryRows(product, "product"),
-    ...tokenInventoryRows(foundation, "foundation"),
-  ].map((row) => ({
-    // The qualified key prefix is the owner identity.
-    qualifiedKey: row.qualifiedKey,
-    owner: row.qualifiedKey.split("/")[0],
-    path: row.path,
-    value: row.value,
-    status: row.status,
-    readOnly: row.qualifiedKey.split("/")[0] !== CANVAS_PACKAGE_ID,
-  }));
-  const surfaces = rows.filter((row) => row.path === "surface");
-  // Same name, three distinct owners/sets: product Light, product Dark and
-  // the read-only foundation — each with its own qualified key.
-  assert.equal(surfaces.length, 3);
-  assert.ok(
-    surfaces.some(
-      (row) =>
-        row.qualifiedKey ===
-          `${CANVAS_PACKAGE_ID}/color/light/surface` && row.value === "#ffffff",
-    ),
-  );
-  assert.ok(
-    surfaces.some(
-      (row) =>
-        row.qualifiedKey ===
-          `${CANVAS_PACKAGE_ID}/color/dark/surface` && row.value === "#1b1b1f",
-    ),
-  );
-  assert.ok(
-    surfaces.some(
-      (row) =>
-        row.qualifiedKey ===
-          `${CANVAS_FOUNDATION_ID}/color/light/surface` &&
-        row.value === "#eef2ff",
-    ),
-  );
-  assert.ok(
-    surfaces.some((row) => row.owner === CANVAS_FOUNDATION_ID && row.readOnly),
-    "foundation rows are read-only",
-  );
-  const primaries = rows.filter(
-    (row) => row.path === "primary" && row.status === "ok",
-  );
-  assert.equal(primaries.length, 3, "primary also exists in both owners");
-});
-
-test("reads are pure: loading and previewing do not mutate the source values", async () => {
-  const values = buildCanvasPackageValues();
-  const libraryBefore = structuredClone(values.get("tokens/canvas.json"));
-  const snapshot = await loadCanvas();
-  const enumeration = enumerateWorkbenchCombinations(snapshot);
-  const dark = [
-    { domainId: CANVAS_DOMAIN_IDS.device, themeId: CANVAS_THEME_IDS.deviceDesktop },
-    { domainId: CANVAS_DOMAIN_IDS.mode, themeId: CANVAS_THEME_IDS.modeDark },
-  ];
-  await createWorkbenchPreview(snapshot, dark);
-  assert.deepEqual(
-    values.get("tokens/canvas.json").activeThemeIds,
-    libraryBefore.activeThemeIds,
-    "observed combination must not leak into the source",
-  );
-  assert.deepEqual(
-    values.get("tokens/canvas.json"),
-    libraryBefore,
-    "source values unchanged after preview",
-  );
-  assert.equal(
-    snapshot.entries["tokens/canvas.json"].activeThemeIds.length,
-    libraryBefore.activeThemeIds.length,
-  );
-  void enumeration;
-});
-
-// ---------------------------------------------------------------------------
-// DSC-003: real component families, two ordinary pages, cross-page shared
-// instance with override, unregistered headers and the hardcoded negative.
-// ---------------------------------------------------------------------------
 
 test("component families expose every variant with real text children", async () => {
   const values = buildCanvasPackageValues();

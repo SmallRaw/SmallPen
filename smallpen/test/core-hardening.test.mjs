@@ -14,7 +14,6 @@ import {
   loadPackageFromValues,
   prepareOperationBatch,
   pruneUnresolvableTokens,
-  resolveEffectiveToken,
 } from "@smallpen/core";
 import { readModelEntry } from "./helpers/named.mjs";
 
@@ -143,8 +142,9 @@ test("operations with prototype ids fail without touching Object.prototype", asy
       {
         changes: { name: "polluted" },
         nodeId: "__proto__",
+        presentationId: "pres_desktop",
         screenId: "scr_roundtrip",
-        type: "update-node",
+        type: "update-presentation-node",
       },
       "missing_node",
     ],
@@ -178,18 +178,8 @@ test("operations with prototype ids fail without touching Object.prototype", asy
       "missing_parent_node",
     ],
     [
-      {
-        definition: {
-          $type: "color",
-          $value: "#ffffff",
-          $extensions: tokenExt("tok_p"),
-        },
-        filePath: "tokens/x.json",
-        path: "__proto__.polluted",
-        tokenId: "tok_p",
-        type: "put-token",
-      },
-      "invalid_token_path",
+      { tokenId: "__proto__", type: "set-token-value", value: "#000000" },
+      "missing_token",
     ],
     [
       {
@@ -202,21 +192,29 @@ test("operations with prototype ids fail without touching Object.prototype", asy
     ],
     [
       {
-        binding: { assetId: "tok_brand", packageId: "pkg_roundtrip" },
-        field: "__proto__",
+        changes: {
+          tokenBindings: JSON.parse(
+            '{"__proto__": {"assetId": "tok_brand", "packageId": "pkg_roundtrip"}}',
+          ),
+        },
         nodeId: "node_rectangle",
+        presentationId: "pres_desktop",
         screenId: "scr_roundtrip",
-        type: "set-token-binding",
+        type: "update-presentation-node",
       },
       "unsupported_token_binding",
     ],
     [
       {
-        binding: { assetId: "tok_brand", packageId: "pkg_roundtrip" },
-        field: "fill",
+        changes: {
+          tokenBindings: {
+            fill: { assetId: "tok_brand", packageId: "pkg_roundtrip" },
+          },
+        },
         nodeId: "toString",
+        presentationId: "pres_desktop",
         screenId: "scr_roundtrip",
-        type: "set-token-binding",
+        type: "update-presentation-node",
       },
       "missing_node",
     ],
@@ -256,7 +254,7 @@ test("operations with prototype ids fail without touching Object.prototype", asy
   assertPrototypeClean();
 });
 
-test("reserved names are rejected in token paths, Scenario overrides, and entries", async () => {
+test("reserved names are rejected in token paths and entries", async () => {
   const group = withDtcg(
     await fixtureValues(),
     JSON.parse(
@@ -265,52 +263,27 @@ test("reserved names are rejected in token paths, Scenario overrides, and entrie
   );
   await rejectsWith(load(group), "invalid_token_path");
 
-  const scenario = await fixtureValues("design-system.smallpen");
-  scenario.get("manifest.json").entries.scenarios.push("scenarios/s.json");
-  scenario.set("scenarios/s.json", {
-    scenarios: [
-      {
-        actions: [
-          { overridePath: "__proto__:name", type: "set-override", value: "x" },
-        ],
-        context: {},
-        expectedVisibleNodeIds: [],
-        fixture: {},
-        id: "scn_x",
-        name: "x",
-        target: {
-          component: { assetId: "cmp_card_set", packageId: "pkg_design_system" },
-          kind: "component",
-          variant: { axis_state: "idle" },
-        },
-        viewport: { height: 40, scale: 1, width: 120 },
-      },
-    ],
-  });
-  await rejectsWith(load(scenario), "unsupported_scenario_action");
-  assertPrototypeClean();
-
   for (const entry of [
     "__proto__",
-    "req/constructor/a.json",
-    "C:req.json",
-    "req/x.json:ads",
-    "req/CON",
-    "req/nul.json",
-    "req/a.json.",
-    "req/a?.json",
+    "screens/constructor/a.json",
+    "C:screen.json",
+    "screens/x.json:ads",
+    "screens/CON",
+    "screens/nul.json",
+    "screens/a.json.",
+    "screens/a?.json",
   ]) {
     const values = await fixtureValues();
-    values.get("manifest.json").entries.requirements.push(entry);
-    values.set(entry, { annotations: [], flows: [], requirements: [] });
+    values.get("manifest.json").entries.screens.push(entry);
+    values.set(entry, { ...values.get("screens/roundtrip.json"), id: "scr_extra" });
     await rejectsWith(load(values), "invalid_entry_path");
   }
   const collision = await fixtureValues();
   collision
     .get("manifest.json")
-    .entries.requirements.push("req/A.json", "req/a.json");
-  for (const entry of ["req/A.json", "req/a.json"]) {
-    collision.set(entry, { annotations: [], flows: [], requirements: [] });
+    .entries.screens.push("screens/A.json", "screens/a.json");
+  for (const [entry, id] of [["screens/A.json", "scr_upper"], ["screens/a.json", "scr_lower"]]) {
+    collision.set(entry, { ...collision.get("screens/roundtrip.json"), id });
   }
   await rejectsWith(load(collision), "entry_case_collision");
 });
@@ -422,6 +395,12 @@ test("every operation's inverse batch restores the original revision", async () 
       },
     });
   const design = () => fixtureValues("design-system.smallpen");
+  const twoScreens = async () => {
+    const values = await roundtrip();
+    values.get("manifest.json").entries.screens.push("screens/second.json");
+    values.set("screens/second.json", secondScreen(values));
+    return values;
+  };
   const product = async () => {
     const values = await fixtureValues();
     Object.assign(values.get("manifest.json"), {
@@ -460,50 +439,12 @@ test("every operation's inverse batch restores the original revision", async () 
     id: "pres_mobile",
     name: "Mobile",
   });
-  const scenario = {
-    actions: [],
-    context: {},
-    expectedVisibleNodeIds: [],
-    fixture: {},
-    id: "scn_x",
-    name: "x",
-    target: {
-      component: { assetId: "cmp_card_set", packageId: "pkg_design_system" },
-      kind: "component",
-      variant: { axis_state: "idle" },
-    },
-    viewport: { height: 40, scale: 1, width: 120 },
-  };
-  const contextFile = {
-    axes: [
-      {
-        defaultValue: "light",
-        id: "axis_theme",
-        kind: "theme",
-        name: "Theme",
-        values: [{ id: "light", name: "Light" }],
-      },
-    ],
-    profiles: [],
-  };
-  const requirementFile = { annotations: [], flows: [], requirements: [] };
-  const interaction = {
-    action: { nodeId: "node_rectangle", type: "set-visibility", visible: false },
-    id: "int_hide",
-    name: "Hide",
-    sourceNodeId: "node_canvas",
-    trigger: "activate",
-  };
-  const library = {
-    packageId: "pkg_other",
-    source: { path: "other.smallpen", type: "local" },
-  };
   const cases = [
-    ["update-node", roundtrip, () => [], () => [
-      { changes: { name: "Renamed", x: 5 }, nodeId: "node_rectangle", screenId: "scr_roundtrip", type: "update-node" },
-    ]],
     ["update-presentation-node", roundtrip, () => [], () => [
       { ...at, changes: { opacity: 0.5, visible: null }, nodeId: "node_rectangle", type: "update-presentation-node" },
+    ]],
+    ["update-presentation-node (token binding)", roundtrip, () => [], () => [
+      { ...at, changes: { tokenBindings: { fill: binding } }, nodeId: "node_rectangle", type: "update-presentation-node" },
     ]],
     ["add-presentation-node", roundtrip, () => [], () => [
       { ...at, index: 0, node: node("node_new"), parentId: "node_canvas", type: "add-presentation-node" },
@@ -538,49 +479,14 @@ test("every operation's inverse batch restores the original revision", async () 
     ["update-presentation", roundtrip, () => [], () => [
       { ...at, changes: { background: "#000000", name: "Wide" }, type: "update-presentation" },
     ]],
-    ["put-screen", roundtrip, () => [], (values) => [
-      { screen: secondScreen(values), type: "put-screen" },
-    ]],
-    ["delete-screen", roundtrip, (values) => [
-      { screen: secondScreen(values), type: "put-screen" },
-    ], () => [
+    ["delete-screen", twoScreens, () => [], () => [
       { screenId: "scr_roundtrip", type: "delete-screen" },
     ]],
-    ["set-default-screen", roundtrip, (values) => [
-      { screen: secondScreen(values), type: "put-screen" },
-    ], () => [
+    ["set-default-screen", twoScreens, () => [], () => [
       { screenId: "scr_second", type: "set-default-screen" },
-    ]],
-    ["put-interaction", roundtrip, () => [], () => [
-      { ...at, interaction, type: "put-interaction" },
-    ]],
-    ["delete-interaction", roundtrip, () => [
-      { ...at, interaction, type: "put-interaction" },
-    ], () => [
-      { ...at, interactionId: "int_hide", type: "delete-interaction" },
-    ]],
-    ["put-token", roundtrip, () => [], () => [
-      { definition: { $type: "color", $value: "#000000", $extensions: tokenExt("tok_ink") }, filePath: "tokens/dtcg.json", path: "color.ink", tokenId: "tok_ink", type: "put-token" },
-    ]],
-    ["put-token (new file)", roundtrip, () => [], () => [
-      { definition: { $type: "color", $value: "#000000", $extensions: tokenExt("tok_ink") }, filePath: "tokens/more.json", path: "ink.base", tokenId: "tok_ink", type: "put-token" },
-    ]],
-    ["remove-token", roundtrip, () => [], () => [
-      { tokenId: "tok_brand", type: "remove-token" },
-    ]],
-    ["deprecate-token", roundtrip, () => [], () => [
-      { tokenId: "tok_brand", type: "deprecate-token" },
     ]],
     ["set-token-value", roundtrip, () => [], () => [
       { tokenId: "tok_brand", type: "set-token-value", value: "#000000" },
-    ]],
-    ["set-token-binding", roundtrip, () => [], () => [
-      { binding, field: "fill", nodeId: "node_rectangle", screenId: "scr_roundtrip", type: "set-token-binding" },
-    ]],
-    ["clear-token-binding", roundtrip, () => [
-      { binding, field: "fill", nodeId: "node_rectangle", screenId: "scr_roundtrip", type: "set-token-binding" },
-    ], () => [
-      { field: "fill", nodeId: "node_rectangle", screenId: "scr_roundtrip", type: "clear-token-binding" },
     ]],
     ["replace-token-library", roundtrip, () => [], (values) => {
       const library = structuredClone(values.get("tokens/tokens.json"));
@@ -595,32 +501,8 @@ test("every operation's inverse batch restores the original revision", async () 
       library.colors.push({ id: "color_new", name: "New", paint: { color: "#000000", type: "solid" }, path: "" });
       return [{ library, type: "replace-asset-library" }];
     }],
-    ["put-library", roundtrip, () => [], () => [
-      { library, type: "put-library" },
-    ]],
-    ["remove-library", roundtrip, () => [
-      { library, type: "put-library" },
-    ], () => [
-      { packageId: "pkg_other", type: "remove-library" },
-    ]],
-    ["put-context-file", roundtrip, () => [], () => [
-      { contextFile, type: "put-context-file" },
-    ]],
-    ["delete-context-file", roundtrip, () => [
-      { contextFile, type: "put-context-file" },
-    ], () => [
-      { entry: "contexts/contexts.json", type: "delete-context-file" },
-    ]],
-    ["put-requirement-file", roundtrip, () => [], () => [
-      { requirementFile, type: "put-requirement-file" },
-    ]],
-    ["delete-requirement-file", roundtrip, () => [
-      { requirementFile, type: "put-requirement-file" },
-    ], () => [
-      { type: "delete-requirement-file" },
-    ]],
-    ["restore-canonical-entry", roundtrip, () => [], () => [
-      { entry: "requirements/restored.json", kind: "requirements", type: "restore-canonical-entry", value: requirementFile },
+    ["restore-canonical-entry", roundtrip, () => [], (values) => [
+      { entry: "screens/restored.json", kind: "screens", type: "restore-canonical-entry", value: secondScreen(values) },
     ]],
     ["repair-reference", roundtrip, () => [], () => [
       { action: "remove-dependent-usage", referencePath: "screens/roundtrip.json.presentations[0].nodes.node_rectangle", type: "repair-reference" },
@@ -645,11 +527,6 @@ test("every operation's inverse batch restores the original revision", async () 
     ["update-component-node", design, () => [], () => [
       { changes: { name: "Caption" }, componentId: "cmp_card_set", nodeId: "node_card_idle_label", type: "update-component-node", unset: ["fills"], variantId: "var_card_idle" },
     ]],
-    ["put-variant", design, () => [], (values) => {
-      const variant = structuredClone(values.get("components/components.json").componentSets[0].variants[0]);
-      variant.nodes[variant.rootId].name = "Card / idle (edited)";
-      return [{ componentId: "cmp_card_set", type: "put-variant", variant }];
-    }],
     ["put-component-set", design, () => [], (values) => {
       const componentSet = structuredClone(values.get("components/components.json").componentSets[0]);
       componentSet.name = "Card (edited)";
@@ -661,11 +538,6 @@ test("every operation's inverse batch restores the original revision", async () 
     ["set-active-token-themes", design, () => [], () => [
       { themePaths: ["color/Dark", "radius/md"], type: "set-active-token-themes" },
     ]],
-    ["delete-variant", design, (values) => [
-      { componentSet: extraSet(values), type: "put-component-set" },
-    ], () => [
-      { componentId: "cmp_extra_set", type: "delete-variant", variantId: "var_extra_pressed" },
-    ]],
     ["delete-component-set", design, (values) => [
       { componentSet: extraSet(values), type: "put-component-set" },
     ], () => [
@@ -673,14 +545,6 @@ test("every operation's inverse batch restores the original revision", async () 
     ]],
     ["set-foundation-dependency", product, () => [], () => [
       { dependency: { packageId: "pkg_other_base", path: "other" }, type: "set-foundation-dependency" },
-    ]],
-    ["put-scenario", design, () => [], () => [
-      { scenario, type: "put-scenario" },
-    ]],
-    ["delete-scenario", design, () => [
-      { scenario, type: "put-scenario" },
-    ], () => [
-      { scenarioId: "scn_x", type: "delete-scenario" },
     ]],
   ];
   const failures = [];
@@ -793,8 +657,9 @@ test("writes reuse verified blobs and still hash caller bytes", async () => {
     {
       changes: { x: 3 },
       nodeId: "node_rectangle",
+      presentationId: "pres_desktop",
       screenId: "scr_roundtrip",
-      type: "update-node",
+      type: "update-presentation-node",
     },
   ];
   const written = await apply(snapshot, update);

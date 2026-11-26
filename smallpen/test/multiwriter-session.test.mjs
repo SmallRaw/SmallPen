@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import {
   cp,
   mkdir,
@@ -7,7 +6,6 @@ import {
   open,
   readdir,
   readFile,
-  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -28,7 +26,6 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtures = join(here, "fixtures");
 const fixture = join(fixtures, "roundtrip.smallpen");
-const cli = join(here, "..", "apps", "cli", "bin", "smallpen.mjs");
 
 // Sessions and backends must close before their directory is removed: a
 // background refresh still takes write locks next to the Packages.
