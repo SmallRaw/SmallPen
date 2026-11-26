@@ -6438,12 +6438,8 @@ function applyPutToken(snapshot, operation, inverseOperations) {
       "put-token tokenId must match definition.$extensions.smallpen.id",
     );
   }
-  // Without $value or contextValues the definition would load as an empty
-  // Token group and the write would silently create nothing.
-  if (
-    !Object.hasOwn(definition, "$value") &&
-    !Array.isArray(definition.$extensions.smallpen.contextValues)
-  ) {
+  // Without $value the definition would load as an empty Token group.
+  if (!Object.hasOwn(definition, "$value")) {
     fail(
       "invalid_token_definition",
       "put-token definition requires $value (and $type unless its group " +

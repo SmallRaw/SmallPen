@@ -468,7 +468,7 @@ function classGroups(node, ctx, info, path) {
 
 function encodeComponent(set, ctx, file) {
   for (const field of Object.keys(set)) {
-    if (!["axes", "id", "name", "variants", "visibility"].includes(field)) {
+    if (!["axes", "category", "id", "name", "variants", "visibility"].includes(field)) {
       throw unsupported(`Component ${set.name}: ${field} is not supported`);
     }
   }
@@ -616,7 +616,12 @@ function encodeComponent(set, ctx, file) {
 
   const baseLines = encodeTree(base.nodes, base.rootId, ctx, { kind: "component", file, label: set.name, rootName: set.name, baseDepth: 1 });
   const props = axes.map((axis) => `${axis.name}: ${axis.domain.join(" | ")}`).join("; ");
-  const lines = [`<sp-component name="${escapeAttribute(set.name)}"${props ? ` props="${escapeAttribute(props)}"` : ""}>`, ...baseLines];
+  const attributes = [
+    `name="${escapeAttribute(set.name)}"`,
+    ...(props ? [`props="${escapeAttribute(props)}"`] : []),
+    ...(set.category ? [`category="${escapeAttribute(set.category)}"`] : []),
+  ];
+  const lines = [`<sp-component ${attributes.join(" ")}>`, ...baseLines];
   for (const rule of rules) {
     lines.push(...ruleLines(rule, base, baseInfo, baseGroups, ctx));
   }

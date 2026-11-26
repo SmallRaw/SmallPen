@@ -44,7 +44,7 @@ function bindingSource(resolved) {
     tokenId: resolved.sourceTokenId, ownerPackageId: resolved.sourcePackageId,
     path: resolved.token.path, value: resolved.value,
     alias: typeof resolved.token.rawValue === "string" && /^\{[^{}]+\}$/.test(resolved.token.rawValue),
-    contextual: (resolved.token.contextValues?.length ?? 0) > 0,
+    contextual: false,
   } : { missing: true };
 }
 

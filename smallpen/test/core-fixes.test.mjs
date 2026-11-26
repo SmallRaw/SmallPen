@@ -588,56 +588,6 @@ test("touched copies keep their own fill across master Token changes (RV-001-C)"
   assert.deepEqual(values, before, "projection must not mutate the fixture");
 });
 
-test("untouched copies follow the Context-specific token value (RV-001-C)", async () => {
-  const values = await tokenMasterValues();
-  // Context-specific values live in the DTCG token entry format
-  // ($extensions.smallpen.contextValues), resolved against a Context axis.
-  values.get("manifest.json").entries.tokens = ["tokens/dtcg.json"];
-  values.set("tokens/dtcg.json", {
-    color: {
-      brand: {
-        $extensions: {
-          smallpen: {
-            contextValues: [
-              { value: "#111827", when: { axis_theme: "dark" } },
-              { value: "#f8fafc", when: { axis_theme: "light" } },
-            ],
-            id: "tok_brand",
-            visibility: "public",
-          },
-        },
-        $type: "color",
-        $value: "#00ff00",
-      },
-    },
-  });
-  values.set("contexts/design.json", {
-    axes: [{
-      defaultValue: "light",
-      id: "axis_theme",
-      kind: "custom",
-      name: "Theme",
-      values: [
-        { id: "light", name: "Light" },
-        { id: "dark", name: "Dark" },
-      ],
-    }],
-    profiles: [],
-  });
-  values.get("manifest.json").entries.contexts = ["contexts/design.json"];
-  const product = await snapshotWith(values);
-  const light = readDesignView(product, {
-    selector: { context: { axis_theme: "light" }, viewFormat: "structure" },
-  });
-  assert.equal(light.result.nodes.node_master_card.fills[0].color, "#f8fafc");
-  assert.equal(light.result.nodes.node_copy_card.fills[0].color, "#f8fafc");
-  const dark = readDesignView(product, {
-    selector: { context: { axis_theme: "dark" }, viewFormat: "structure" },
-  });
-  assert.equal(dark.result.nodes.node_master_card.fills[0].color, "#111827");
-  assert.equal(dark.result.nodes.node_copy_card.fills[0].color, "#111827");
-});
-
 test("put-screen with a presentation missing interactions fails as invalid, not internally", async () => {
   const snapshot = await snapshotWith(await fixtureValues());
   await assert.rejects(

@@ -95,16 +95,6 @@
 
         (rx/of (dwsh/create-and-add-shape :rect x y shape))))))
 
-(defn place-library-media
-  "Place an existing local or linked-library Media asset at the viewport center
-  without copying its bytes. The Penpot adapter preserves the owning Package as
-  the canonical qualified mediaRef when the change is committed."
-  [media-obj]
-  (ptk/reify ::place-library-media
-    ptk/WatchEvent
-    (watch [_ state _]
-      (rx/of (image-uploaded media-obj (dsh/get-viewport-center state))))))
-
 (defn svg-uploaded
   [svg-data file-id position]
   (ptk/reify ::svg-uploaded

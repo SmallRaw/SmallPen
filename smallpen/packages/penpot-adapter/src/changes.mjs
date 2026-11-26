@@ -6252,7 +6252,6 @@ function componentNodeUpdate(
     if (!Object.hasOwn(compiledChanges, targetField)) continue;
     const resolved = resolveEffectiveToken(view, reference, { libraries: snapshot.libraries });
     if (!resolved || resolved.sourcePackageId !== snapshot.manifest.packageId ||
-        (resolved.token.contextValues?.length ?? 0) > 0 ||
         (typeof resolved.token.rawValue === "string" && /^\{[^{}]+\}$/.test(resolved.token.rawValue))) {
       fail("component_binding_source_locked", `Bound ${field} requires an explicit Token source edit (alias, context or external owner)`, { ...descriptor, field, reference });
     }

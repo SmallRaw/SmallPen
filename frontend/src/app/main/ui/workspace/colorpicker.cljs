@@ -19,7 +19,6 @@
    [app.main.data.event :as ev]
    [app.main.data.modal :as modal]
    [app.main.data.shortcuts :as dsc]
-   [app.main.data.tinycolor :as tinycolor]
    [app.main.data.workspace.colors :as dc]
    [app.main.data.workspace.libraries :as dwl]
    [app.main.data.workspace.media :as dwm]
@@ -27,6 +26,7 @@
    [app.main.features :as features]
    [app.main.refs :as refs]
    [app.main.smallpen :as smallpen]
+   [app.main.smallpen.ui.colorpicker :as sp-colorpicker]
    [app.main.store :as st]
    [app.main.ui.components.file-uploader :refer [file-uploader]]
    [app.main.ui.components.select :refer [select]]
@@ -137,26 +137,6 @@
 
         current-color          (:current-color state)
 
-        reference-name*        (mf/use-state applied-token)
-        reference-name         (deref reference-name*)
-        reference-name-ref     (mf/use-ref applied-token)
-
-        set-reference-name
-        (mf/use-fn
-         (fn [token-name]
-           (mf/set-ref-val! reference-name-ref token-name)
-           (reset! reference-name* token-name)))
-
-        clear-reference
-        (mf/use-fn
-         (mf/deps on-token-detach)
-         (fn []
-           (when-let [token-name (and (smallpen/enabled?)
-                                      (mf/ref-val reference-name-ref))]
-             (set-reference-name nil)
-             (when (fn? on-token-detach)
-               (on-token-detach token-name)))))
-
         active-fill-tab        (if (:image data)
                                  :image
                                  (if-let [gradient (:gradient data)]
@@ -225,6 +205,22 @@
         on-change-tab
         (mf/use-fn #(reset! active-color-tab* %))
 
+        update-picker-color
+        (mf/use-fn
+         (mf/deps current-color drag?)
+         (fn [color]
+           (let [color (merge current-color color)
+                 color (dc/materialize-color-components color)]
+             (st/emit! (dc/update-colorpicker-color color (not drag?))))))
+
+        {:keys [reference-name clear-reference handle-change-reference accept-reference]}
+        (sp-colorpicker/use-reference-state
+         {:applied-token applied-token
+          :on-token-change on-token-change
+          :on-token-detach on-token-detach
+          :on-reference-accept on-reference-accept
+          :update-picker-color update-picker-color})
+
         handle-change-mode
         (mf/use-fn
          (mf/deps clear-reference)
@@ -237,37 +233,12 @@
              :image (st/emit! (dc/activate-colorpicker-image))
              nil)))
 
-        update-picker-color
-        (mf/use-fn
-         (mf/deps current-color drag?)
-         (fn [color]
-           (let [color (merge current-color color)
-                 color (dc/materialize-color-components color)]
-             (st/emit! (dc/update-colorpicker-color color (not drag?))))))
-
         handle-change-color
         (mf/use-fn
          (mf/deps clear-reference update-picker-color)
          (fn [color]
            (clear-reference)
            (update-picker-color color)))
-
-        handle-change-reference
-        (mf/use-fn
-         (mf/deps on-token-change update-picker-color)
-         (fn [event token]
-           (set-reference-name (:name token))
-           (if (fn? on-token-change)
-             (on-token-change event token)
-             (when-let [color (tinycolor/valid-color (:resolved-value token))]
-               (let [hex     (tinycolor/->hex-string color)
-                     alpha   (tinycolor/alpha color)
-                     [r g b] (cc/hex->rgb hex)
-                     [h s v] (cc/hex->hsv hex)]
-                 (update-picker-color {:hex hex
-                                       :alpha alpha
-                                       :r r :g g :b b
-                                       :h h :s s :v v}))))))
 
         handle-click-picker
         (mf/use-fn
@@ -315,11 +286,9 @@
 
         on-color-accept
         (mf/use-fn
-         (mf/deps state on-accept on-reference-accept)
+         (mf/deps state on-accept accept-reference)
          (fn []
-           (if (and (mf/ref-val reference-name-ref)
-                    (fn? on-reference-accept))
-             (on-reference-accept (str "{" (mf/ref-val reference-name-ref) "}"))
+           (when-not (accept-reference)
              (on-accept (dc/get-color-from-colorpicker-state state)))
            (modal/hide!)))
 
@@ -448,9 +417,6 @@
     (mf/with-effect [data]
       (when @should-update?
         (st/emit! (dc/update-colorpicker data))))
-
-    (mf/with-effect [applied-token]
-      (set-reference-name applied-token))
 
     ;; Updates the CSS color variable when there is a change in the color
     (use-color-picker-css-variables! node-ref current-color)

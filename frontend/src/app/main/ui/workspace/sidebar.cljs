@@ -51,31 +51,48 @@
 (def ^:private toggle-collapse-left-sidebar
   (partial st/emit! (dw/toggle-layout-flag :collapse-left-sidebar)))
 
+(def ^:private toggle-collapse-right-sidebar
+  (partial st/emit! (dw/toggle-layout-flag :collapse-right-sidebar)))
+
 (mf/defc collapse-button*
   {::mf/private true}
   []
   ;; NOTE: This custom button may be replace by an action button when this variant is designed
-  [:button {:class (stl/css :collapse-button)
+  [:button {:type "button"
+            :class (stl/css :collapse-button)
+            :title (tr "workspace.sidebar.collapse")
+            :aria-label (tr "workspace.sidebar.collapse")
+            :aria-expanded true
+            :aria-controls "left-sidebar-aside"
             :on-click toggle-collapse-left-sidebar}
-   [:> icon* {:icon-id i/arrow
+   [:> icon* {:icon-id i/panel-left-close
               :size "s"
-              :aria-label (tr "workspace.sidebar.collapse")}]])
+              :aria-hidden true}]])
 
 (mf/defc collapsed-button*
   {::mf/memo true
    ::mf/private true}
-  []
-  [:div {:id "left-sidebar-aside"
-         :data-width "0"
-         :class (stl/css :collapsed-sidebar)}
-   [:div {:class (stl/css :collapsed-title)}
-    [:button {:class (stl/css :collapsed-button)
-              :title (tr "workspace.sidebar.expand")
-              :on-click toggle-collapse-left-sidebar}
-     [:> icon* {:icon-id i/arrow
-                :class (stl/css :collapsed-button-icon)
-                :size "s"
-                :aria-label (tr "workspace.sidebar.expand")}]]]])
+  [{:keys [side]}]
+  (let [right? (= side :right)]
+    [:div {:id (if right? "right-sidebar-toggle" "left-sidebar-aside")
+           :data-width "0"
+           :class (stl/css-case :collapsed-sidebar true
+                                :collapsed-sidebar-right right?)}
+     [:div {:class (stl/css :collapsed-title)}
+      [:button {:type "button"
+                :class (stl/css :collapsed-button)
+                :title (tr "workspace.sidebar.expand")
+                :aria-label (tr "workspace.sidebar.expand")
+                :aria-expanded false
+                :aria-controls (when right? "right-sidebar-aside")
+                :on-click (if right?
+                            toggle-collapse-right-sidebar
+                            toggle-collapse-left-sidebar)}
+       [:> icon* {:icon-id i/panel-left-open
+                  :class (stl/css-case :collapsed-button-icon true
+                                       :collapsed-button-icon-right right?)
+                  :size "s"
+                  :aria-hidden true}]]]]))
 
 (mf/defc layers-content*
   {::mf/private true
@@ -301,7 +318,8 @@
 
 (mf/defc right-sidebar*
   [{:keys [layout section file-id page-id drawing-tool active-tokens] :as props}]
-  (let [is-comments?     (= drawing-tool :comments)
+  (let [collapsed?       (contains? layout :collapse-right-sidebar)
+        is-comments?     (= drawing-tool :comments)
         is-history?      (contains? layout :document-history)
         is-inspect?      (= section :inspect)
         is-debug?        (= section :debug)
@@ -342,9 +360,11 @@
      [:> (mf/provider ctx/active-tokens-by-type) {:value active-tokens-by-type}
       [:aside
        {:class (stl/css-case :right-sidebar true
+                             :right-sidebar-collapsed collapsed?
                              :not-expand (not can-be-expanded?)
                              :expanded (or is-debug? (> width right-sidebar-default-width)))
 
+        :hidden collapsed?
         :id "right-sidebar-aside"
         :data-testid "right-sidebar"
         :data-size (str width)
@@ -362,7 +382,8 @@
 
        [:> right-header* {:file-id file-id
                           :layout layout
-                          :page-id page-id}]
+                          :page-id page-id
+                          :on-collapse toggle-collapse-right-sidebar}]
 
        [:div {:class (stl/css :right-sidebar-content)}
         (cond
@@ -434,6 +455,9 @@
                            :resolved-active-tokens (if tokenscript?
                                                      tokenscript-resolved-active-tokens-force-set
                                                      resolved-active-tokens-force-set)}])
+      (when (:collapse-right-sidebar layout)
+        [:> collapsed-button* {:side :right}])
+
       [:> right-sidebar* {:section section
                           :selected selected
                           :drawing-tool drawing-tool

@@ -17,6 +17,7 @@ import ppt from "pretty-time";
 import wpool from "workerpool";
 
 import { buildFontsPreviewSprite } from "./build-fonts-preview.js";
+import { mergeSmallpenTranslations } from "../../smallpen/scripts/merge-translations.mjs";
 
 function getCoreCount() {
   return os.cpus().length;
@@ -374,6 +375,8 @@ export async function compileTranslations() {
         });
       }
     }
+
+    await mergeSmallpenTranslations(filename, result, { gettext, marked, l });
 
     const esm = `export default ${JSON.stringify(result, null, 0)};\n`;
     const outputFile = ph.join(outputDir, "translation." + lang + ".js");

@@ -9,7 +9,9 @@
    [app.main.smallpen :as smallpen]
    [app.main.smallpen.token-state :as spts]
    [app.main.ui.workspace.sidebar.assets.common :as cmm]
-   [app.main.ui.workspace.sidebar.assets.tokens-data :as tokens-data]
+   [app.main.smallpen.ui.assets.media :refer [media-section*]]
+   [app.main.smallpen.ui.assets.tokens :refer [tokens-section*]]
+   [app.main.smallpen.ui.assets.tokens-data :as tokens-data]
    [app.util.i18n :refer [tr]]
    [rumext.v2 :as mf]))
 
@@ -57,3 +59,38 @@
                                             filters))]
     {:media filtered-media
      :token-groups token-groups}))
+
+(defn library-visibility
+  "Visibility flags for SmallPen-managed asset sections inside a file library."
+  [{:keys [is-local filters-section has-filters-term? media token-groups]}]
+  (let [smallpen?   (smallpen/enabled?)
+        token-count (reduce + 0 (map (comp count :tokens) token-groups))]
+    {:smallpen?        smallpen?
+     :show-media?      (and smallpen?
+                            (or (= filters-section "all")
+                                (= filters-section "graphics"))
+                            (pos? (count media)))
+     :show-tokens?     (and smallpen?
+                            (not is-local)
+                            (= filters-section "all")
+                            (or (pos? token-count)
+                                (not has-filters-term?)))
+     :force-open-tokens? (when ^boolean has-filters-term? (> 60 token-count))}))
+
+(mf/defc media-section-slot*
+  [{:keys [show? file-id media has-filters-term? open-status]}]
+  (when ^boolean show?
+    [:> media-section*
+     {:file-id file-id
+      :media media
+      :is-open (or ^boolean has-filters-term?
+                   ^boolean (get open-status :graphics false))}]))
+
+(mf/defc tokens-section-slot*
+  [{:keys [show? file-id token-groups force-open? open-status]}]
+  (when ^boolean show?
+    [:> tokens-section*
+     {:file-id file-id
+      :token-groups token-groups
+      :is-open (or ^boolean force-open?
+                   ^boolean (get open-status :tokens true))}]))

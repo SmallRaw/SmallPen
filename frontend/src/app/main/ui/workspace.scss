@@ -35,6 +35,12 @@
   grid-area: viewport;
 }
 
+.component-preview-content {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
 .history-debug-overlay {
   inset-block-end: 0;
   max-block-size: $sz-500;

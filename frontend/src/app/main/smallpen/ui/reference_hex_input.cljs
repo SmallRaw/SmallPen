@@ -12,7 +12,7 @@
    [app.main.ui.ds.controls.input :refer [input*]]
    [app.main.ui.ds.controls.shared.options-dropdown :refer [options-dropdown*]]
    [app.main.ui.hooks :as hooks]
-   [app.main.ui.workspace.colorpicker.color-inputs-data :as input-data]
+   [app.main.smallpen.ui.color-inputs-data :as input-data]
    [app.main.ui.workspace.tokens.management.forms.controls.floating-dropdown :refer [use-floating-dropdown]]
    [app.main.ui.workspace.tokens.management.forms.controls.token-parsing :as token-parsing]
    [app.main.ui.workspace.tokens.management.forms.controls.utils :as controls-utils]

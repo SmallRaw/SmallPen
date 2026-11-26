@@ -25,6 +25,7 @@ import {
 import { compilePenpotChanges } from "@smallpen/penpot-adapter";
 import { inspectImage } from "./media.mjs";
 import { packageFiles } from "./package-files.mjs";
+import { workbenchCatalog, workbenchPreview } from "./design-system-workbench.mjs";
 import {
   compressBuffer,
   createCompressor,
@@ -993,6 +994,23 @@ export async function serveLocalPackage({
           200,
           cached?.value ?? createDesignSystemWorkspace(description),
         );
+        return;
+      }
+      if (request.method === "GET" && route === "/v1/ui/ds-workbench") {
+        const themes = url.searchParams.getAll("theme");
+        const componentId = url.searchParams.get("component");
+        const packageId = url.searchParams.get("owner");
+        const variantId = url.searchParams.get("variant");
+        if (themes.length > 32 || themes.some((value) => value.length > 512) ||
+            [componentId, packageId, variantId].some((value) => value?.length > 256) ||
+            (componentId === null) !== (packageId === null) ||
+            (variantId !== null && componentId === null)) {
+          throw new SmallPenError("invalid_workbench_request", "Invalid preview selection");
+        }
+        const result = componentId === null
+          ? workbenchCatalog(description, themes)
+          : await workbenchPreview(description, { themes, packageId, componentId, variantId });
+        writeJson(response, 200, result);
         return;
       }
       if (request.method === "GET" && route === "/v1/ui/requirements") {

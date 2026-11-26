@@ -708,7 +708,7 @@ export const OPERATION_SCHEMAS = Object.freeze({
       }),
       definition: required(
         "object",
-        "{$type, $value, $extensions:{smallpen:{id}}}; see: smallpen schema token. contextValues are deprecated: theme values go in token sets (smallpen schema theme)",
+        "{$type, $value, $extensions:{smallpen:{id}}}; see: smallpen schema token",
       ),
     },
     inverse: "restore-canonical-entry",

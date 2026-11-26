@@ -438,6 +438,7 @@
 
         [:> sp-toolbar/tokens-panel-button* {:layout layout
                                              :class (stl/css :toolbar-option)}]
+        [:> sp-toolbar/component-preview-button* {:class (stl/css :toolbar-option)}]
 
         (when mcp-show?
           [:li {:class (stl/css :toolbar-option)}

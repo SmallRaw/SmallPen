@@ -9,8 +9,8 @@
    [app.main.smallpen :as smallpen]
    [app.main.smallpen.token-state :as spts]
    [app.main.store :as st]
-   [app.main.ui.workspace.tokens.matrix :refer [token-matrix*]]
-   [app.main.ui.workspace.tokens.quick-panel :refer [quick-token-panel*]]
+   [app.main.smallpen.ui.tokens.matrix :refer [token-matrix*]]
+   [app.main.smallpen.ui.tokens.quick-panel :refer [quick-token-panel*]]
    [app.main.ui.workspace.tokens.sidebar :refer [tokens-sidebar-tab*]]
    [rumext.v2 :as mf]))
 

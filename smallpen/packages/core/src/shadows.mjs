@@ -122,16 +122,6 @@ export function checkOperationShadows(operation, operationIndex, tokenType) {
     }
     if (value.$type === "shadow") {
       if (Object.hasOwn(value, "$value")) checkShadow(value.$value, `${valuePath}.$value`);
-      for (const [index, candidate] of (
-        value.$extensions?.smallpen?.contextValues ?? []
-      ).entries()) {
-        if (isRecord(candidate) && Object.hasOwn(candidate, "value")) {
-          checkShadow(
-            candidate.value,
-            `${valuePath}.$extensions.smallpen.contextValues[${index}].value`,
-          );
-        }
-      }
     }
     if (value.type === "shadow" && Object.hasOwn(value, "value")) {
       checkShadow(value.value, `${valuePath}.value`);

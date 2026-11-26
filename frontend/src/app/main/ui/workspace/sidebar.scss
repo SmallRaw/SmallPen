@@ -22,7 +22,6 @@
   block-size: 100%;
   inline-size: $sz-24;
   color: var(--collapse-icon-color);
-  transform: rotate(180deg);
 
   &:hover {
     --collapse-icon-color: var(--color-foreground-primary);
@@ -42,6 +41,12 @@
   border-radius: $br-8;
   background: var(--color-background-primary);
   margin-inline-start: var(--sp-m);
+}
+
+.collapsed-sidebar-right {
+  inset-inline: auto 0;
+  margin-inline: 0 var(--sp-m);
+  z-index: var(--z-index-panels);
 }
 
 .collapsed-title {
@@ -73,6 +78,10 @@
   display: flex;
   justify-content: center;
   align-items: center;
+}
+
+.collapsed-button-icon-right {
+  transform: rotate(180deg);
 }
 
 // Component: layers-content*
@@ -166,6 +175,10 @@
   &.expanded {
     inline-size: var(--right-sidebar-width, var(--right-sidebar-width));
   }
+}
+
+.right-sidebar-collapsed {
+  display: none;
 }
 
 .right-sidebar-content {

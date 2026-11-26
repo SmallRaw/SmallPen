@@ -12,57 +12,7 @@ import {
   tokenLibraryEntry,
 } from "./token-themes.mjs";
 
-function contextualDefinition(token, context, axes) {
-  for (const [index, candidate] of token.contextValues.entries()) {
-    for (const [axisId, valueId] of Object.entries(candidate.when)) {
-      const axis = axes.get(axisId);
-      if (!axis || !axis.values.some(({ id }) => id === valueId)) {
-        fail(
-          "invalid_token_context_rule",
-          "Token Context rule references an unknown Axis or value",
-          {
-            axisId,
-            path: `${token.path}.contextValues[${index}].when.${axisId}`,
-            tokenId: token.id,
-            valueId,
-          },
-        );
-      }
-    }
-  }
-  const matches = token.contextValues
-    .filter((candidate) =>
-      Object.entries(candidate.when).every(
-        ([axisId, valueId]) => context[axisId] === valueId,
-      ),
-    )
-    .sort(
-      (left, right) =>
-        Object.keys(right.when).length - Object.keys(left.when).length,
-    );
-  if (matches.length > 0) {
-    const specificity = Object.keys(matches[0].when).length;
-    const equallySpecific = matches.filter(
-      (candidate) => Object.keys(candidate.when).length === specificity,
-    );
-    if (equallySpecific.length > 1) {
-      fail(
-        "ambiguous_token_context_rule",
-        `Equally specific Token Context rules match ${token.path}`,
-        {
-          path: `${token.path}.contextValues`,
-          specificity,
-          tokenId: token.id,
-        },
-      );
-    }
-    return {
-      found: true,
-      rule: structuredClone(matches[0].when),
-      specificity,
-      value: structuredClone(matches[0].value),
-    };
-  }
+function contextualDefinition(token) {
   return token.rawValue === undefined
     ? { found: false, rule: null, specificity: -1 }
     : {

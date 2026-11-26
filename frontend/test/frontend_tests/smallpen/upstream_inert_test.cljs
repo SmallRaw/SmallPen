@@ -15,7 +15,7 @@
    [app.main.smallpen.ui.history :as sp-history]
    [app.main.smallpen.ui.layers :as sp-layers]
    [app.main.smallpen.ui.token-modal :as sp-token-modal]
-   [app.main.ui.workspace.sidebar.assets.media :as wsam]
+   [app.main.smallpen.ui.assets.media :as wsam]
    [app.main.ui.workspace.sidebar.history :as history]
    [app.main.ui.workspace.tokens.management.forms.controls.utils :as controls-utils]
    [beicon.v2.core :as rx]

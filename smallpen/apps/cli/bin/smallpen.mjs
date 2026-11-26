@@ -195,22 +195,6 @@ function flag(args, name) {
   return args.includes(name);
 }
 
-function contextSelection(args) {
-  return Object.fromEntries(
-    options(args, "--context").map((value) => {
-      const separator = value.indexOf("=");
-      if (separator <= 0 || separator === value.length - 1) {
-        throw new SmallPenError(
-          "invalid_context_argument",
-          "--context requires CONTEXT=VALUE",
-          { value },
-        );
-      }
-      return [value.slice(0, separator), value.slice(separator + 1)];
-    }),
-  );
-}
-
 // Types and static ranges were checked at the command boundary. Only a
 // package-dependent bound (the repair conflict count) is checked here.
 function integerOption(args, name, maximum) {
@@ -237,20 +221,11 @@ function numberOption(args, name) {
 
 function designSelector(args, viewFormat) {
   return {
-    ...(options(args, "--context").length > 0
-      ? { context: contextSelection(args) }
-      : {}),
-    ...(option(args, "--context-profile-id")
-      ? { contextProfileId: option(args, "--context-profile-id") }
-      : {}),
     ...((viewFormat ?? option(args, "--format"))
       ? { viewFormat: viewFormat ?? option(args, "--format") }
       : {}),
     ...(option(args, "--presentation-id")
       ? { presentationId: option(args, "--presentation-id") }
-      : {}),
-    ...(option(args, "--scenario-id")
-      ? { scenarioId: option(args, "--scenario-id") }
       : {}),
     ...(option(args, "--screen-id")
       ? { screenId: option(args, "--screen-id") }
@@ -684,23 +659,9 @@ async function readableWorkspace(packagePath) {
 
 async function tokenWorkspace(packagePath, args = []) {
   const workspace = await readableWorkspace(packagePath);
-  // Each call starts from project defaults, then an explicitly requested saved
-  // Scenario, then explicit group overrides. Editor selection is never a base.
-  const scenarioId = args.includes("--scenario-id")
-    ? option(args, "--scenario-id")
-    : undefined;
   const themes = options(args, "--theme");
   const defaults = defaultTokenWorkspace(workspace);
-  const scenario = scenarioId
-    ? workspace.product.domain.scenarios.get(scenarioId)
-    : undefined;
-  if (scenarioId && !scenario)
-    throw new SmallPenError(
-      "unknown_scenario",
-      `Unknown Scenario: ${scenarioId}`,
-    );
-  const configured = selectTokenThemes(defaults, scenario?.themes ?? []);
-  const selected = selectTokenThemes(configured, themes);
+  const selected = selectTokenThemes(defaults, themes);
   return {
     foundation: selected.foundation,
     libraries: workspace.libraries ?? [],
@@ -804,11 +765,10 @@ async function writeAtomic(path, value) {
 }
 
 async function initializeCommand(workspacePath, args) {
-  const layout = option(args, "--layout") ?? "single";
   // A blank package has no pages yet: the agent writes the first page file.
   const initialized = await trackedWrite(() =>
     initializeBlankWorkspace(workspacePath, {
-      layout,
+      layout: "single",
       name: option(args, "--name"),
       page: false,
     }),
@@ -950,7 +910,6 @@ async function htmlExportCommand(packagePath, args) {
   }, async target => {
     const design = selectedDesign(workspace, {
       screenId: target.screenId, presentationId: target.presentationId,
-      ...(options(args, "--context").length ? { context: contextSelection(args) } : {}),
     });
     return renderHtmlReviewPage(workspace, design, {
       scale, stored: storedNodesOf(workspace, design.selection),
@@ -1244,7 +1203,6 @@ function designArgs(args) {
     "--component",
     "--variant",
     "--element",
-    "--context",
     "--theme",
   ]);
   const result = [];
@@ -1329,7 +1287,6 @@ function lookPass(args) {
   const out = [];
   for (const name of [
     "--theme",
-    "--context",
     "--locale",
     "--limit",
     "--offset",
@@ -1400,8 +1357,7 @@ async function sheetDesign(args, workspace, part, target) {
     // Named component previews use the same owner, themes and context as
     // individual definition reads, including unused dependency components.
     const { owner, set } = findComponent(workspace.product, option(args, "--component") ?? target.component, workspace);
-    const selector = designSelector(options(args, "--context").length
-      ? await namedContextArgs(workspace.product.locator, args) : args);
+    const selector = designSelector(args);
     const classification = set.variants.some((variant) => Object.values(variant.nodes).some((node) => node.instance))
       ? "Composite" : "Primitive";
     let context;
@@ -1441,7 +1397,7 @@ async function lookSheet(packagePath, args, workspace, part, target) {
       : ["view", packagePath, "--format", "wireframe", ...lookPass(args)];
   const result = lookResult(target, await designCommand(packagePath, argv, design), args, as);
   const missing = design.projection.preview?.components.filter((component) => component.shownVariants < component.totalVariants) ?? [];
-  const retained = ["--theme", "--context", "--locale", "--scale"].flatMap((name) =>
+  const retained = ["--theme", "--locale", "--scale"].flatMap((name) =>
     options(args, name).flatMap((value) => [name, value]),
   );
   if (flag(args, "--full")) retained.push("--full");
@@ -1522,7 +1478,7 @@ async function lookTokens(packagePath, args, workspace, prefix) {
       "Issues check the layout of pages and components; read Tokens with --as text, wireframe or png",
     );
   const { product, foundation, libraries } = workspace;
-  const context = contextSelection(args);
+  const context = {};
   const items = listEffectiveTokens(product, { context, foundation, libraries })
     .filter((item) => !prefix || tokenUnder(item.token.path, prefix))
     .sort((left, right) =>
@@ -1604,7 +1560,6 @@ async function lookCanvas(packagePath, args, workspace, name) {
   const roots = [];
   for (const board of canvas.boards) {
     const projected = projectScreen(product, board.screenId, {
-      context: contextSelection(args),
       foundation,
       libraries,
       presentationId: board.presentationId,
@@ -1907,7 +1862,7 @@ async function lookCommand(packagePath, args) {
         where: set.name,
       })),
     ], target, packageNameIssues(workspace));
-  const tokens = listEffectiveTokens(product, { context: contextSelection(args), foundation, libraries });
+  const tokens = listEffectiveTokens(product, { foundation, libraries });
   const types = new Map();
   for (const item of tokens) types.set(item.token.type, (types.get(item.token.type) ?? 0) + 1);
   const themes = themeSettings(workspace).groups.map((group) =>
@@ -2830,31 +2785,6 @@ function publicIssue(issue) {
   return rest;
 }
 
-async function namedContextArgs(packagePath, args) {
-  const workspace = await readableWorkspace(packagePath);
-  const axes = [workspace.foundation, workspace.product].filter(Boolean).flatMap((snapshot) => [...snapshot.domain.contextAxes.values()]);
-  const same = (left, right) => String(left).trim().toLowerCase() === String(right).trim().toLowerCase();
-  const out = [];
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] !== "--context" || index + 1 >= args.length) {
-      out.push(args[index]);
-      continue;
-    }
-    const value = args[(index += 1)];
-    const separator = value.indexOf("=");
-    const axisName = separator > 0 ? value.slice(0, separator) : value;
-    const axis = axes.find((candidate) => candidate.id === axisName || same(candidate.name ?? candidate.id, axisName));
-    if (!axis)
-      throw new SmallPenError("invalid_context_selection", `No context ${axisName}`, { contexts: axes.map((candidate) => candidate.name ?? candidate.id) });
-    const wanted = value.slice(separator + 1);
-    const choice = axis.values.find((candidate) => candidate.id === wanted || same(candidate.name ?? candidate.id, wanted));
-    if (!choice)
-      throw new SmallPenError("invalid_context_selection", `${axis.name ?? axis.id} has no value ${wanted}`, { values: axis.values.map((candidate) => candidate.name ?? candidate.id) });
-    out.push("--context", `${axis.id}=${choice.id}`);
-  }
-  return out;
-}
-
 // The stored nodes behind a selection (a page version or a variant): the
 // projection draws copies but keeps their overrides only here.
 function storedNodesOf(workspace, selection = {}) {
@@ -3052,7 +2982,6 @@ async function validateCommand(packagePath, args, { named = false, targets, extr
   const targeted = [
     "--screen-id",
     "--presentation-id",
-    "--scenario-id",
     "--component-id",
     "--node-id",
     "--design-system",
@@ -3350,9 +3279,6 @@ async function main(args) {
     printJson(withDraft(looked, draft));
     return;
   }
-  // --context Density=Compact names an axis and a value; the engines take
-  // their IDs.
-  if (publicSurface && options(args, "--context").length) args = await namedContextArgs(packagePath, args);
   // export and validate name their target as view does; the engines below
   // take the IDs those names stand for.
   if (command === "export" && option(args, "--format") === "html") {
@@ -3414,13 +3340,10 @@ async function main(args) {
   }
   if (command === "tokens") {
     if (flag(args, "--definitions")) {
-      if (
-        options(args, "--theme").length ||
-        options(args, "--context").length
-      ) {
+      if (options(args, "--theme").length) {
         throw new SmallPenError(
           "conflicting_token_read_options",
-          "--definitions reads stored values in all options; use --theme/--context with effective tokens instead",
+          "--definitions reads stored values in all options; use --theme with effective tokens instead",
         );
       }
       const { product, foundation, libraries } =
@@ -3477,7 +3400,7 @@ async function main(args) {
       packagePath,
       args,
     );
-    const context = contextSelection(args);
+    const context = {};
     const requestedType = option(args, "--type");
     // How often pages and components use each Token, by name.
     const uses = tokenUseCounts(Object.values(product.entries));

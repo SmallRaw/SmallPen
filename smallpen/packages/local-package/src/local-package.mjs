@@ -865,8 +865,7 @@ async function readLedgerFile(path, { expire = true } = {}) {
   return Object.assign(emptyBatchLedger(), parsed);
 }
 
-// Called while the Package write lock is held. A read-only owner can read
-// legacy history but never tries to move it or prune cache files.
+// Called while the Package write lock is held.
 async function readBatchLedger(packagePath, { migrate = true } = {}) {
   const path = await batchHistoryPath(packagePath);
   if (migrate) {
@@ -875,82 +874,16 @@ async function readBatchLedger(packagePath, { migrate = true } = {}) {
       process.emitWarning(`History cache cleanup failed: ${error.message}`, { code: "SMALLPEN_HISTORY_CACHE_UNAVAILABLE" });
     }
   }
-  const cached = await readLedgerFile(path);
-  const legacy = `${packagePath}.batches.json`;
-  if (!await pathExists(legacy)) return cached ?? emptyBatchLedger();
-  if (!migrate) return cached ?? await readLedgerFile(legacy, { expire: false }) ?? emptyBatchLedger();
-  try {
-    return await migrateBatchLedger(packagePath, path, legacy, cached);
-  } catch (error) {
-    if (error instanceof SmallPenError) throw error;
-    if (!["EACCES", "EPERM", "EROFS", "ENOSPC", "ENOTDIR", "EEXIST"].includes(error.code)) throw error;
-    // A cache failure must not prevent saving a valid design. Preserve the
-    // old sidecar; the write reports unavailable history if caching also fails.
-    process.emitWarning(`Legacy history migration deferred: ${error.message}`, { code: "SMALLPEN_HISTORY_CACHE_UNAVAILABLE" });
-    const present = await readLedgerFile(path);
-    if (present && !present[UNREADABLE_BATCH_LEDGER]) return present;
-    return await readLedgerFile(legacy, { expire: false }) ?? present ?? emptyBatchLedger();
-  }
-}
-
-async function migrateBatchLedger(packagePath, path, legacy, cached) {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  if (!cached) {
-    await moveHistoryFile(legacy, path);
-    await utimes(path, new Date(), new Date());
-    return await readLedgerFile(path) ?? emptyBatchLedger();
-  }
-  const older = await readLedgerFile(legacy, { expire: false });
-  if (older?.[UNREADABLE_BATCH_LEDGER]) {
-    const recoveryPath = `${path}.unreadable-${randomUUID()}.bak`;
-    await moveHistoryFile(legacy, recoveryPath);
-    process.emitWarning(`Unreadable legacy history preserved at ${recoveryPath}`, { code: "SMALLPEN_BATCH_LEDGER_RECOVERED" });
-    return cached;
-  }
-  if (cached[UNREADABLE_BATCH_LEDGER]) {
-    await moveHistoryFile(path, `${path}.unreadable-${randomUUID()}.bak`);
-    await moveHistoryFile(legacy, path);
-    await utimes(path, new Date(), new Date());
-    return await readLedgerFile(path) ?? emptyBatchLedger();
-  }
-  // During an upgrade an older App can recreate its adjacent ledger. Merge
-  // it under the same Package lock, preserving the newer version's records.
-  for (const [id, entry] of Object.entries(older ?? {})) {
-    if (cached[id] && cached[id].identityHash !== entry?.identityHash)
-      fail("batch_id_conflict", "Legacy and cached histories contain different batches with the same ID", { batchId: id, legacyPath: legacy, cachePath: path });
-    if (!cached[id] || String(entry?.committedAt) > String(cached[id]?.committedAt)) cached[id] = entry;
-  }
-  const newest = Object.entries(cached).sort(([, a], [, b]) => String(a?.committedAt ?? "").localeCompare(String(b?.committedAt ?? ""))).at(-1)?.[0];
-  await writeBatchLedger(packagePath, newest ? serializeBatchLedger(cached, newest) : "{}\n");
-  await rm(legacy);
-  await syncDirectory(dirname(legacy));
-  return await readLedgerFile(path) ?? emptyBatchLedger();
+  return (await readLedgerFile(path)) ?? emptyBatchLedger();
 }
 
 async function moveHistoryFile(source, target) {
   const info = await lstat(source);
   if (!info.isFile() || info.isSymbolicLink())
-    fail("invalid_batch_history", "Legacy history must be a regular file", { path: source });
+    fail("invalid_batch_history", "History file must be a regular file", { path: source });
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-  try {
-    await rename(source, target);
-  } catch (error) {
-    if (error.code !== "EXDEV") throw error;
-    // A malicious sparse legacy file must not fill another filesystem.
-    if (info.size > 8 * MAX_BATCH_LEDGER_BYTES)
-      fail("batch_history_migration_too_large", "Legacy history is too large to copy to the cache; move it out of the project and retry", { path: source });
-    const temporary = `${target}.${randomUUID()}.tmp`;
-    try {
-      await copyFileDurable(source, temporary, fsConstants.COPYFILE_EXCL);
-      await rename(temporary, target);
-      await syncDirectory(dirname(target));
-      await rm(source);
-    } finally {
-      await cleanup([temporary]);
-    }
-  }
+  await rename(source, target);
   await syncDirectory(dirname(target));
-  await syncDirectory(dirname(source));
 }
 
 async function pruneHistoryCache(path) {

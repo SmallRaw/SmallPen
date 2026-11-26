@@ -1,0 +1,327 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+@use "ds/_utils.scss" as *;
+
+.preview {
+  --preview-line: var(--color-background-quaternary);
+  --preview-muted: var(--color-foreground-secondary);
+  --preview-surface: var(--color-background-primary);
+  --preview-inset: var(--color-background-secondary);
+
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-inline-size: 0;
+  background: var(--preview-inset);
+  color: var(--color-foreground-primary);
+  font-size: px2rem(14);
+
+  button,
+  input,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent-primary);
+    outline-offset: 2px;
+  }
+
+  > p {
+    padding: var(--sp-l);
+  }
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: px2rem(12) px2rem(28);
+  padding: px2rem(12) px2rem(24);
+  min-block-size: px2rem(64);
+  background: var(--preview-surface);
+  border-block-end: 1px solid var(--preview-line);
+
+  h1 {
+    margin: 0;
+    font-size: px2rem(18);
+    font-weight: 650;
+    white-space: nowrap;
+  }
+}
+
+.themes,
+.theme,
+.variant-control {
+  display: flex;
+  align-items: center;
+  gap: px2rem(10);
+  color: var(--preview-muted);
+}
+
+.themes {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: px2rem(14);
+}
+
+.choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: px2rem(2);
+  padding: px2rem(3);
+  border-radius: px2rem(10);
+  background: var(--preview-inset);
+
+  button {
+    border: 1px solid transparent;
+    border-radius: px2rem(7);
+    background: transparent;
+    padding: px2rem(5) px2rem(12);
+    white-space: nowrap;
+  }
+
+  button:hover {
+    color: var(--color-foreground-primary);
+  }
+
+  button[aria-pressed="true"] {
+    color: var(--color-foreground-primary);
+    background: var(--preview-surface);
+    border-color: var(--preview-line);
+    box-shadow: 0 1px 2px #0001;
+    font-weight: 600;
+  }
+}
+
+.select,
+.close {
+  min-block-size: px2rem(36);
+  padding: px2rem(5) px2rem(12);
+  border: 1px solid var(--preview-line);
+  border-radius: px2rem(8);
+  background: var(--preview-surface);
+}
+
+.close {
+  margin-inline-start: auto;
+  white-space: nowrap;
+
+  &:hover {
+    background: var(--preview-inset);
+  }
+}
+
+.reset {
+  padding: px2rem(4);
+  border: 0;
+  background: transparent;
+}
+
+.content {
+  display: grid;
+  grid-template-columns: px2rem(236) minmax(0, 1fr);
+  min-block-size: 0;
+  flex: 1;
+}
+
+.catalog {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  padding: px2rem(18) px2rem(12) 0;
+  border-inline-end: 1px solid var(--preview-line);
+  background: var(--preview-surface);
+
+  nav {
+    overflow: auto;
+    padding-block-end: px2rem(16);
+  }
+
+  h2 {
+    margin: px2rem(20) px2rem(10) px2rem(5);
+    font-size: px2rem(12);
+    font-weight: 600;
+    color: var(--preview-muted);
+  }
+
+  button {
+    display: block;
+    inline-size: 100%;
+    padding: px2rem(8) px2rem(10);
+    border: 0;
+    border-radius: px2rem(7);
+    background: transparent;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  button:hover,
+  button[aria-current="true"] {
+    background: var(--preview-inset);
+  }
+
+  button[aria-current="true"] {
+    font-weight: 650;
+    box-shadow: inset 3px 0 var(--color-accent-primary);
+  }
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: px2rem(7);
+  min-block-size: px2rem(36);
+  margin: 0 px2rem(4);
+  padding-inline: px2rem(9);
+  border: 1px solid var(--preview-line);
+  border-radius: px2rem(8);
+  color: var(--preview-muted);
+  background: var(--preview-inset);
+
+  input {
+    flex: 1;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+
+    &:focus-visible {
+      outline: none;
+    }
+  }
+
+  &:focus-within {
+    outline: 2px solid var(--color-accent-primary);
+  }
+}
+
+.specimen {
+  --specimen-gutter: clamp(12px, 2vw, 28px);
+
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  inline-size: min(calc(100% - 2 * var(--specimen-gutter)), px2rem(1120));
+  max-block-size: calc(100% - 2 * var(--specimen-gutter));
+  place-self: start center;
+  overflow: auto;
+  margin-block: var(--specimen-gutter);
+  border: 1px solid var(--preview-line);
+  border-radius: px2rem(14);
+  background: var(--preview-surface);
+
+  > p {
+    padding: var(--sp-l);
+  }
+}
+
+.specimen-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: px2rem(16);
+  padding: px2rem(20) px2rem(24);
+
+  h2 {
+    margin: 0;
+    font-size: px2rem(24);
+    font-weight: 650;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+
+  p {
+    margin-block: px2rem(5) 0;
+  }
+
+  p,
+  span {
+    color: var(--preview-muted);
+    overflow-wrap: anywhere;
+  }
+}
+
+.stage {
+  display: grid;
+  place-items: safe center center;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 0 1 auto;
+  block-size: clamp(px2rem(220), 48dvh, px2rem(480));
+  min-block-size: px2rem(128);
+  overflow: auto;
+  margin-inline: px2rem(20);
+  padding: px2rem(16);
+  border-radius: px2rem(8);
+  background: color-mix(in srgb, var(--preview-inset) 75%, var(--preview-surface));
+
+  img {
+    display: block;
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+.swatch {
+  inline-size: px2rem(144);
+  block-size: px2rem(84);
+  border: 1px solid var(--preview-line);
+  border-radius: px2rem(8);
+}
+
+.variants {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: px2rem(12);
+  padding: px2rem(14) px2rem(24);
+  color: var(--preview-muted);
+}
+
+.variant-control {
+  min-inline-size: 0;
+
+  select {
+    min-inline-size: 0;
+  }
+}
+
+.dimensions {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (width <= 720px) {
+  .header {
+    gap: px2rem(8);
+    padding-inline: px2rem(12);
+  }
+
+  .content {
+    grid-template-columns: px2rem(140) minmax(0, 1fr);
+  }
+
+  .stage {
+    margin-inline: px2rem(8);
+  }
+
+  .specimen-heading,
+  .variants {
+    padding-inline: px2rem(12);
+  }
+}

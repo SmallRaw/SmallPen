@@ -94,14 +94,6 @@ const PARAMETERS = {
   ),
   json: flag("--json", "Machine-readable output with stable keys"),
   kind: parameter("--kind", "string", "Object kind"),
-  // Accepted for older scripts; a package is always one directory, so help
-  // does not list it.
-  layout: parameter("--layout", "string", "Kept for older scripts: a package is always single", {
-    hidden: true,
-    default: "single",
-    values: ["single"],
-    errorCode: "invalid_init_layout",
-  }),
   limit: integer("--limit", "Maximum items in this page", {
     default: 20,
     maximum: 100,
@@ -234,7 +226,7 @@ export const COMMAND_CONTRACTS = {
   ),
   init: command(
     "Create a blank package (index.html and tokens.css)",
-    ["name", "layout", "locale"],
+    ["name", "locale"],
     { locatorName: "workspace" },
   ),
   "token-export": command(

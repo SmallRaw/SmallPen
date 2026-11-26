@@ -41,19 +41,6 @@ test("a public write leaves no operation ledger or Git configuration in the proj
   assert.equal(replay.revision, result.revision);
 });
 
-test("legacy history migrates once without changing its design or losing retry identity", async context => {
-  const { root, path, batch, result } = await example(context);
-  const cache = await batchHistoryPath(path);
-  const original = await readFile(cache, "utf8");
-  await rename(cache, `${path}.batches.json`);
-  const reads = await Promise.all([readBatchHistory(path), readBatchHistory(path)]);
-  assert.ok(reads.every(history => history.length === 1));
-  assert.equal(await readFile(cache, "utf8"), original);
-  await assert.rejects(stat(`${path}.batches.json`), error => error.code === "ENOENT");
-  assert.equal((await openPackage(path)).revision, result.revision);
-  assert.equal((await applyOperationBatch(path, batch)).alreadyApplied, true);
-});
-
 test("package copies have separate caches while filesystem aliases share one", async context => {
   const { root, path, batch } = await example(context);
   const copy = join(root, "copy.smallpen"), alias = join(root, "alias.smallpen");
@@ -63,22 +50,6 @@ test("package copies have separate caches while filesystem aliases share one", a
   assert.notEqual(await batchHistoryPath(path), await batchHistoryPath(copy));
   await symlink(path, alias, process.platform === "win32" ? "junction" : "dir");
   assert.equal(await batchHistoryPath(alias), await batchHistoryPath(path));
-});
-
-test("an older App's recreated ledger merges into the cache under the package lock", async context => {
-  const { path, batch, result } = await example(context);
-  const cache = await batchHistoryPath(path);
-  const first = await readFile(cache, "utf8");
-  const second = { batchId: "second", baseRevision: result.revision,
-    operations: [{ ...batch.operations[0], changes: { opacity: 0.5 } }] };
-  await applyOperationBatch(path, second);
-  await rename(cache, `${path}.batches.json`);
-  const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
-  await utimes(`${path}.batches.json`, old, old);
-  await writeFile(cache, first);
-  assert.deepEqual((await readBatchHistory(path)).map(entry => entry.batchId), ["first", "second"]);
-  await assert.rejects(stat(`${path}.batches.json`), error => error.code === "ENOENT");
-  assert.equal((await applyOperationBatch(path, second)).alreadyApplied, true);
 });
 
 test("idle cache expiry clears runtime history and leaves the saved design intact", async context => {
@@ -93,16 +64,6 @@ test("idle cache expiry clears runtime history and leaves the saved design intac
   await assert.rejects(stat(cache), error => error.code === "ENOENT");
   await assert.rejects(stat(backup), error => error.code === "ENOENT");
   assert.equal((await openPackage(path)).revision, result.revision);
-});
-
-test("a damaged legacy file is preserved in cache without discarding valid cached history", async context => {
-  const { path } = await example(context);
-  const cache = await batchHistoryPath(path);
-  await writeFile(`${path}.batches.json`, "{ broken");
-  assert.equal((await readBatchHistory(path)).length, 1);
-  await assert.rejects(stat(`${path}.batches.json`), error => error.code === "ENOENT");
-  const backup = (await readdir(dirname(cache))).find(name => name.startsWith("batches.json.unreadable-"));
-  assert.equal(await readFile(join(dirname(cache), backup), "utf8"), "{ broken");
 });
 
 test("an unavailable cache reports tracking failure while allowing the design to save", async context => {

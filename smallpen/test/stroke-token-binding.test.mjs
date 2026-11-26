@@ -49,19 +49,16 @@ async function fixtureValues(fixture) {
   return values;
 }
 
-// The roundtrip rectangle with two strokes and a border Token whose dark
-// Context value differs from its base value.
-async function contextualStrokeValues() {
+// The roundtrip rectangle with two strokes and a border Token.
+async function strokeValues() {
   const values = await fixtureValues(ROUNDTRIP);
   const manifest = values.get("manifest.json");
   manifest.entries.tokens = ["tokens/dtcg.json"];
-  manifest.entries.contexts = ["contexts/design.json"];
   values.set("tokens/dtcg.json", {
     color: {
       border: {
         $extensions: {
           smallpen: {
-            contextValues: [{ value: "#ff0000", when: { axis_theme: "dark" } }],
             id: "tok_border",
             visibility: "public",
           },
@@ -77,21 +74,6 @@ async function contextualStrokeValues() {
         $value: 240,
       },
     },
-  });
-  values.set("contexts/design.json", {
-    axes: [
-      {
-        defaultValue: "light",
-        id: "axis_theme",
-        kind: "theme",
-        name: "Theme",
-        values: [
-          { id: "light", name: "Light" },
-          { id: "dark", name: "Dark" },
-        ],
-      },
-    ],
-    profiles: [],
   });
   const rectangle = values.get("screens/roundtrip.json").presentations[0].nodes
     .node_rectangle;
@@ -142,57 +124,47 @@ test("stroke and strokes.N are advertised colour binding fields", () => {
   assert.ok(fields.includes("strokes.N"));
 });
 
-test("a stroke binding resolves per Context and the dark render changes the stroke", async () => {
+test("a stroke binding resolves its Token and renders the bound stroke color", async () => {
   const snapshot = await loadPackageFromValues(
     "memory://stroke.smallpen",
-    await contextualStrokeValues(),
+    await strokeValues(),
   );
   const bound = (await bind(snapshot, "stroke", "tok_border")).snapshot;
-  const view = (axisTheme) =>
-    readDesignView(bound, {
-      selector: { context: { axis_theme: axisTheme }, viewFormat: "structure" },
-    }).result.nodes.node_rectangle.strokes;
+  const view = readDesignView(bound, {
+    selector: { viewFormat: "structure" },
+  }).result.nodes.node_rectangle.strokes;
   // Only the first stroke's color follows the Token; width and the second
   // stroke stay the node's own.
-  assert.deepEqual(view("light"), [
+  assert.deepEqual(view, [
     { alignment: "inner", color: "#0000ff", type: "solid", width: 10 },
     { alignment: "outer", color: "#00ff00", type: "solid", width: 2 },
   ]);
-  assert.equal(view("dark")[0].color, "#ff0000");
-  assert.equal(view("dark")[0].width, 10);
 
-  const render = async (axisTheme) =>
-    (
-      await createEvidence(bound, {
-        scale: 1,
-        selector: {
-          context: { axis_theme: axisTheme },
-          viewFormat: "screenshot",
-        },
-      })
-    ).render;
-  const light = await render("light");
-  const dark = await render("dark");
+  const rendered = (
+    await createEvidence(bound, {
+      scale: 1,
+      selector: { viewFormat: "screenshot" },
+    })
+  ).render;
   // The rectangle sits at (80, 96); its inner stroke covers the first 10px.
   assert.deepEqual(
-    pngPixel(light.bytes, light.width, 83, 150),
+    pngPixel(rendered.bytes, rendered.width, 83, 150),
     [0, 0, 255, 255],
   );
-  assert.deepEqual(pngPixel(dark.bytes, dark.width, 83, 150), [255, 0, 0, 255]);
 
   const second = (await bind(snapshot, "strokes.1", "tok_border")).snapshot;
-  const secondDark = readDesignView(second, {
-    selector: { context: { axis_theme: "dark" }, viewFormat: "structure" },
+  const secondStrokes = readDesignView(second, {
+    selector: { viewFormat: "structure" },
   }).result.nodes.node_rectangle.strokes;
-  assert.equal(secondDark[0].color, "#000000");
-  assert.equal(secondDark[1].color, "#ff0000");
-  assert.equal(secondDark[1].width, 2);
+  assert.equal(secondStrokes[0].color, "#000000");
+  assert.equal(secondStrokes[1].color, "#0000ff");
+  assert.equal(secondStrokes[1].width, 2);
 });
 
 test("stroke bindings fail on a missing stroke or a non-color Token", async () => {
   const snapshot = await loadPackageFromValues(
     "memory://stroke.smallpen",
-    await contextualStrokeValues(),
+    await strokeValues(),
   );
   await assert.rejects(
     bind(snapshot, "strokes.2", "tok_border"),

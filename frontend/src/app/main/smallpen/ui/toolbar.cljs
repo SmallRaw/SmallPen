@@ -8,6 +8,7 @@
    [app.main.data.event :as ev]
    [app.main.data.workspace :as dw]
    [app.main.smallpen :as smallpen]
+   [app.main.smallpen.component-preview :as preview]
    [app.main.store :as st]
    [app.main.ui.ds.buttons.icon-button :refer [icon-button*]]
    [app.main.ui.ds.foundations.assets.icon :as i]
@@ -37,3 +38,14 @@
                          :data-testid "smallpen-tokens-toolbar-button"
                          :icon i/tokens
                          :on-click on-toggle}]])))
+
+(mf/defc component-preview-button*
+  [{:keys [class]}]
+  (when (smallpen/enabled?)
+    [:li {:class class}
+     [:> icon-button* {:variant "ghost"
+                       :tooltip-placement "bottom"
+                       :aria-label (preview/label "组件预览" "Component preview")
+                       :data-testid "smallpen-component-preview-toolbar-button"
+                       :icon i/component
+                       :on-click #(st/emit! (dw/toggle-layout-flag :smallpen-component-preview :force? true))}]]))

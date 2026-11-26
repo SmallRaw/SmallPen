@@ -70,16 +70,16 @@ test("an AI can discover and create a blank package without a business brief or 
   assert.equal(await readFile(join(path, "index.html"), "utf8"), before);
 });
 
-test("a blank workspace has no starter business content and one layout", async (t) => {
+test("a blank workspace has no starter business content and rejects legacy --layout", async (t) => {
   const parent = await mkdtemp(join(tmpdir(), "smallpen-neutral-workspace-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
-  const result = await run(["init", join(parent, "single"), "--layout", "single"]);
+  const result = await run(["init", join(parent, "single")]);
   const workspace = await openWorkspace(result.packagePath);
   assert.equal(workspace.product.domain.tokens.size, 0);
   assert.equal(workspace.product.domain.componentSets.size, 0);
   assert.equal(workspace.product.manifest.entries.screens.length, 0);
   const refused = await run(["init", join(parent, "pair"), "--layout", "foundation-product"], 1);
-  assert.equal(refused.error.code, "invalid_init_layout");
+  assert.equal(refused.error.code, "unknown_option");
 });
 
 test("invalid creation inputs leave no workspace or question state", async (t) => {

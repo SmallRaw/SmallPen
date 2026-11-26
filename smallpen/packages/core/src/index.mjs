@@ -136,6 +136,7 @@ export {
   TOKEN_BINDING_FIELD_TYPES,
 } from "./projection-values.mjs";
 export {
+  packageFormatWarnings,
   TOKEN_VALUE_SHAPES,
 } from "./tokens-domain.mjs";
 export {
@@ -146,9 +147,6 @@ export {
   selectTokenThemes,
   tokenLibraryOf,
 } from "./token-themes.mjs";
-export {
-  packageFormatWarnings,
-} from "./theme-migration.mjs";
 export {
   searchEffectiveTokens,
 } from "./token-advice.mjs";

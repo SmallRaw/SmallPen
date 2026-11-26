@@ -273,6 +273,21 @@
                         (.then (constantly value)))
                     value)))))))
 
+(defn fetch-component-workbench
+  [file-id themes component variant signal]
+  (let [params (js/URLSearchParams.)]
+    (.set params "file-id" (str file-id))
+    (doseq [theme themes]
+      (.append params "theme" theme))
+    (when component
+      (.set params "component" (:id component))
+      (.set params "owner" (:packageId component)))
+    (when variant
+      (.set params "variant" (:id variant)))
+    (-> (js/fetch (endpoint (str "/v1/ui/ds-workbench?" (.toString params)))
+                  #js {:signal signal})
+        (.then response-json))))
+
 (defn application-state
   []
   (request "/v1/application"))

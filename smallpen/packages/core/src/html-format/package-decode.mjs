@@ -445,7 +445,7 @@ export async function decodePackageFiles(files, options = {}) {
         continue;
       }
       for (const attr of element.attrs) {
-        if (!["name", "props"].includes(attr.name)) report(file, "unknown_attribute", `<sp-component> does not take ${attr.name}`, attr.offset);
+        if (!["name", "props", "category"].includes(attr.name)) report(file, "unknown_attribute", `<sp-component> does not take ${attr.name}`, attr.offset);
       }
       const children = elementChildren(element);
       const base = children[0];
@@ -458,6 +458,7 @@ export async function decodePackageFiles(files, options = {}) {
       const axes = parseProps(propsAttr?.value, (message) => report(file, "invalid_props", message, propsAttr?.valueOffset ?? element.offset));
       const component = {
         name,
+        category: attributeValue(element, "category")?.trim() || undefined,
         file,
         element,
         base,
@@ -1097,6 +1098,7 @@ export async function decodePackageFiles(files, options = {}) {
     const value = {
       componentSets: sets.map((component) => ({
         axes: component.axes.map((axis) => ({ domain: axis.domain, id: axis.id, name: axis.name, role: "configuration" })),
+        ...(component.category ? { category: component.category } : {}),
         id: component.id,
         name: component.name,
         variants: (componentSets.get(component) ?? []).map(({ variant }) => variant),

@@ -115,7 +115,7 @@
 ;; --- Header Component
 
 (mf/defc right-header*
-  [{:keys [file-id layout page-id]}]
+  [{:keys [file-id layout page-id on-collapse]}]
   (let [threads-map       (mf/deref refs/comment-threads)
 
         zoom              (mf/deref refs/selected-zoom)
@@ -251,4 +251,13 @@
                        :tooltip-placement "bottom-left"
                        :aria-label (tr "workspace.header.viewer" (get-tt :open-viewer))
                        :icon i/play
-                       :on-click nav-to-viewer}]]))
+                       :on-click nav-to-viewer}]
+
+     [:> icon-button* {:variant "action"
+                       :tooltip-placement "bottom-left"
+                       :aria-label (tr "workspace.sidebar.collapse")
+                       :aria-expanded true
+                       :aria-controls "right-sidebar-aside"
+                       :icon i/panel-left-close
+                       :icon-class (stl/css :sidebar-toggle-icon)
+                       :on-click on-collapse}]]))

@@ -114,7 +114,6 @@ function extension(value, path) {
     );
   }
   const fields = new Set([
-    "contextValues",
     "deprecated",
     "draft",
     "id",
@@ -156,39 +155,7 @@ function extension(value, path) {
       });
     }
   }
-  let contextValues = [];
-  if (smallpen.contextValues !== undefined) {
-    if (!Array.isArray(smallpen.contextValues)) {
-      fail(
-        "invalid_token_context_values",
-        `${path} contextValues must be an array`,
-        { path: `${path}.$extensions.smallpen.contextValues` },
-      );
-    }
-    contextValues = smallpen.contextValues.map((candidate, index) => {
-      const candidatePath =
-        `${path}.$extensions.smallpen.contextValues[${index}]`;
-      if (
-        !isRecord(candidate) ||
-        Object.keys(candidate).length !== 2 ||
-        !Object.hasOwn(candidate, "value") ||
-        !Object.hasOwn(candidate, "when")
-      ) {
-        fail(
-          "invalid_token_context_value",
-          `${candidatePath} requires exactly {when: {axisId: valueId}, value}, ` +
-            'for example {"when":{"axis_theme":"dark"},"value":"#1c1b1f"}',
-          { path: candidatePath },
-        );
-      }
-      return {
-        value: structuredClone(candidate.value),
-        when: stringRecord(candidate.when, `${candidatePath}.when`),
-      };
-    });
-  }
   return {
-    contextValues,
     deprecated: smallpen.deprecated === true,
     draft: smallpen.draft === true,
     id: smallpen.id,
@@ -304,10 +271,7 @@ function visitDtcgGroup(value, segments, inheritedType, filePath, state) {
     const pathSegments = [...segments, name];
     const tokenPath = pathSegments.join(".");
     const semanticPath = `${filePath}:${tokenPath}`;
-    const smallpen = child.$extensions?.smallpen;
-    const hasContextValues =
-      isRecord(smallpen) && Array.isArray(smallpen.contextValues);
-    if (Object.hasOwn(child, "$value") || hasContextValues) {
+    if (Object.hasOwn(child, "$value")) {
       const type = typeof child.$type === "string" ? child.$type : declaredType;
       if (!TOKEN_TYPES.has(type)) {
         fail(
@@ -334,7 +298,6 @@ function visitDtcgGroup(value, segments, inheritedType, filePath, state) {
         });
       }
       const token = {
-        contextValues: metadata.contextValues,
         deprecated: metadata.deprecated,
         description:
           typeof child.$description === "string" ? child.$description : undefined,
@@ -344,9 +307,7 @@ function visitDtcgGroup(value, segments, inheritedType, filePath, state) {
         id: metadata.id,
         overrideOf: metadata.overrideOf,
         path: tokenPath,
-        rawValue: Object.hasOwn(child, "$value")
-          ? structuredClone(child.$value)
-          : undefined,
+        rawValue: structuredClone(child.$value),
         replacement: metadata.replacement,
         type,
         visibility: metadata.visibility,
@@ -363,7 +324,6 @@ function addPenpotLibraryTokens(library, filePath, state) {
   for (const tokenSet of library.sets) {
     for (const tokenValue of tokenSet.tokens) {
       const token = {
-        contextValues: [],
         deprecated: false,
         description: tokenValue.description,
         draft: false,
@@ -399,10 +359,7 @@ export function listTokenNames(manifest, entries) {
     for (const [key, child] of Object.entries(value)) {
       if (key.startsWith("$") || !isRecord(child)) continue;
       const path = [...segments, key];
-      if (
-        Object.hasOwn(child, "$value") ||
-        Array.isArray(child.$extensions?.smallpen?.contextValues)
-      ) {
+      if (Object.hasOwn(child, "$value")) {
         names.push({ filePath, id: child.$extensions?.smallpen?.id, name: path.join(".") });
       }
       visit(child, path, filePath);
@@ -524,214 +481,7 @@ function resolveBaseToken(token, byPath) {
   return value;
 }
 
-function contextValuePath(token, index) {
-  return `${token.path}.contextValues[${index}]`;
-}
-
-function ruleSize(rule) {
-  return Object.keys(rule).length;
-}
-
-// Every axis of `inner` is selected with the same value by `outer`.
-function ruleWithin(inner, outer) {
-  return Object.entries(inner).every(
-    ([axisId, valueId]) => outer[axisId] === valueId,
-  );
-}
-
-function rulesCompatible(left, right) {
-  return Object.entries(left).every(
-    ([axisId, valueId]) =>
-      !Object.hasOwn(right, axisId) || right[axisId] === valueId,
-  );
-}
-
-// The same checks effective-tokens.mjs applies when it resolves a Context
-// value, made once at load for every rule: known Axes and values, and no two
-// equally specific rules that some Context selects together without a more
-// specific rule taking precedence. A Product also uses the Axes of its
-// Foundation, which load separately, so only a Foundation's Axes are checked
-// here; resolution checks a Product's rules against the combined Axes.
-function validateContextRules(token, manifest, contextAxes) {
-  const rules = token.contextValues.map(({ when }) => when);
-  const checkAxes = contextAxes !== undefined && manifest.role === "foundation";
-  for (const [index, rule] of checkAxes ? rules.entries() : []) {
-    for (const [axisId, valueId] of Object.entries(rule)) {
-      const axis = contextAxes.get(axisId);
-      if (!axis || !axis.values.some(({ id }) => id === valueId)) {
-        fail(
-          "invalid_token_context_rule",
-          "Token Context rule references an unknown Axis or value",
-          {
-            axisId,
-            path: `${contextValuePath(token, index)}.when.${axisId}`,
-            tokenId: token.id,
-            valueId,
-          },
-        );
-      }
-    }
-  }
-  for (const [leftIndex, left] of rules.entries()) {
-    for (const right of rules.slice(leftIndex + 1)) {
-      if (ruleSize(left) !== ruleSize(right) || !rulesCompatible(left, right)) {
-        continue;
-      }
-      const both = { ...left, ...right };
-      const resolved = rules.some(
-        (rule) => ruleSize(rule) > ruleSize(left) && ruleWithin(rule, both),
-      );
-      if (!resolved) {
-        fail(
-          "ambiguous_token_context_rule",
-          `Equally specific Token Context rules match ${token.path}`,
-          {
-            path: `${token.path}.contextValues`,
-            specificity: ruleSize(left),
-            tokenId: token.id,
-          },
-        );
-      }
-    }
-  }
-}
-
-// Context values follow the same alias rules as base values: the target must
-// exist and share the Token type.
-function validateContextValues(token, byPath) {
-  for (const [index, contextual] of token.contextValues.entries()) {
-    const path = `${contextValuePath(token, index)}.value`;
-    const alias = tokenAliasPath(contextual.value);
-    if (alias) {
-      const target = byPath.get(alias);
-      if (!target) {
-        fail("missing_token_alias", `Missing Token alias: ${alias}`, {
-          index,
-          path,
-          tokenId: token.id,
-        });
-      }
-      if (target.type !== token.type) {
-        fail(
-          "token_alias_type_mismatch",
-          `Token alias type does not match ${target.path}`,
-          { index, path, tokenId: token.id },
-        );
-      }
-    } else if (!tokenValueMatchesType(contextual.value, token.type)) {
-      fail(
-        "invalid_token_context_value",
-        `Context value ${JSON.stringify(contextual.value)} does not match Token ` +
-          `type at ${token.path}${expectedValueText(token.type)}`,
-        { index, path, tokenId: token.id, type: token.type, ...expectedValue(token.type) },
-      );
-    }
-  }
-}
-
-const MAX_CONTEXT_ALIAS_STATES = 100000;
-
-function ruleKey(rule) {
-  return Object.keys(rule)
-    .sort()
-    .map((axisId) => `${axisId}=${rule[axisId]}`)
-    .join("&");
-}
-
-// A step from a token to an alias target is possible in a Context that
-// satisfies `rule` only when no rule of the token certainly wins over it:
-// a base value loses to any rule the Context selects, a Context value loses
-// to a more specific rule the Context selects.
-function aliasStepShadowed(token, step, rule) {
-  if (step.when === null) {
-    return token.contextValues.some(({ when }) => ruleWithin(when, rule));
-  }
-  return token.contextValues.some(
-    ({ when }) =>
-      ruleSize(when) > ruleSize(step.when) && ruleWithin(when, rule),
-  );
-}
-
-// Base-only cycles fail in resolveBaseToken. A cycle through a Context value
-// exists only in Contexts that select every rule on it, so the walk carries
-// the union of the rules it followed and reports a cycle only when that union
-// is consistent and every step on the cycle can be taken in it.
-function validateContextAliasCycles(tokens, byPath) {
-  const steps = new Map();
-  const starts = [];
-  for (const token of tokens.values()) {
-    const tokenSteps = [];
-    const baseTarget = byPath.get(tokenAliasPath(token.rawValue));
-    if (baseTarget) tokenSteps.push({ target: baseTarget, when: null });
-    for (const { value, when } of token.contextValues) {
-      const target = byPath.get(tokenAliasPath(value));
-      if (target) tokenSteps.push({ target, when });
-    }
-    steps.set(token.id, tokenSteps);
-    if (tokenSteps.some(({ when }) => when !== null)) starts.push(token);
-  }
-  const done = new Set();
-  let budget = MAX_CONTEXT_ALIAS_STATES;
-  for (const start of starts) {
-    const startKey = `${start.id}\0`;
-    if (done.has(startKey)) continue;
-    // Each frame: a state on the current path and the next step to try.
-    const path = [
-      { key: startKey, next: 0, rule: {}, step: null, token: start },
-    ];
-    const onPath = new Map([[startKey, 0]]);
-    while (path.length > 0) {
-      const frame = path.at(-1);
-      const tokenSteps = steps.get(frame.token.id);
-      if (frame.next >= tokenSteps.length) {
-        path.pop();
-        onPath.delete(frame.key);
-        done.add(frame.key);
-        continue;
-      }
-      const step = tokenSteps[frame.next];
-      frame.next += 1;
-      if (step.when !== null && !rulesCompatible(step.when, frame.rule)) {
-        continue;
-      }
-      const rule =
-        step.when === null ? frame.rule : { ...frame.rule, ...step.when };
-      if (aliasStepShadowed(frame.token, step, rule)) continue;
-      const key = `${step.target.id}\0${ruleKey(rule)}`;
-      if (onPath.has(key)) {
-        // Steps around the cycle and the tokens they leave from.
-        const first = onPath.get(key);
-        const cycle = [
-          ...path.slice(first + 1),
-          { step, token: step.target },
-        ];
-        const sources = path.slice(first);
-        const feasible = cycle.every(
-          (entry, index) =>
-            !aliasStepShadowed(sources[index].token, entry.step, rule),
-        );
-        if (feasible) {
-          fail(
-            "token_alias_cycle",
-            `Token alias cycle includes ${step.target.path}`,
-            { path: step.target.path, tokenId: step.target.id },
-          );
-        }
-        continue;
-      }
-      if (done.has(key)) continue;
-      budget -= 1;
-      // Resolution still detects cycles; stop proving at load past the bound.
-      if (budget < 0) return;
-      onPath.set(key, path.length);
-      path.push({ key, next: 0, rule, step, token: step.target });
-    }
-  }
-}
-
-// contextAxes: the Package's own Context Axes. Without them, rules are not
-// checked against Axes.
-export function parseTokenEntries(manifest, entries, contextAxes) {
+export function parseTokenEntries(manifest, entries) {
   const state = { byPath: new Map(), tokens: new Map() };
   for (const entry of manifest.entries.tokens) {
     const value = entries[entry];
@@ -745,18 +495,33 @@ export function parseTokenEntries(manifest, entries, contextAxes) {
     }
   }
   for (const token of state.tokens.values()) {
-    validateContextRules(token, manifest, contextAxes);
-    validateContextValues(token, state.byPath);
     if (token.rawValue !== undefined) {
       resolveBaseToken(token, state.byPath);
-    } else if (!token.overrideOf || token.contextValues.length === 0) {
+    } else {
       fail(
         "missing_token_value",
-        `Token ${token.path} requires a base value or Context values for an override`,
+        `Token ${token.path} requires a base value`,
         { path: token.path, tokenId: token.id },
       );
     }
   }
-  validateContextAliasCycles(state.tokens, state.byPath);
   return state.tokens;
+}
+
+export function packageFormatWarnings(snapshot) {
+  const label = ({ filePath, id, name, set }) =>
+    `${name} (${id ?? "no id"}${set ? `, set ${set}` : `, ${filePath}`})`;
+  return packageTokenNameCollisions(snapshot.manifest, snapshot.entries).map(
+    ({ group, token }) => ({
+      code: "token_name_collision",
+      message:
+        `Token ${label(token)} sits inside Token ${label(group)} of ${snapshot.manifest.packageId}: a name is ` +
+        "either a Token or a group of Tokens, never both (as in Penpot), so the inner Token does not resolve " +
+        `where both are active. Rename one, for example ${token.name.slice(0, group.name.length)}-` +
+        `${token.name.slice(group.name.length + 1).replaceAll(".", "-")} or ${group.name}.default.`,
+      packageId: snapshot.manifest.packageId,
+      tokenIds: [group.id, token.id].filter(Boolean),
+      tokens: [group.name, token.name],
+    }),
+  );
 }
