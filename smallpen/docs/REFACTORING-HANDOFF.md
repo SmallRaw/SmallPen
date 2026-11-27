@@ -165,7 +165,7 @@
 
 ### 验收标准
 - `packages/core/src/` 净减少 **4,500~6,500 行**代码。
-- `cd smallpen && npm run build:web-capabilities && npm run check:web-capabilities && npm run build:skills && npm test` 全绿。
+- `cd smallpen && npm run build:web-capabilities && npm run check:web-capabilities && npm run build:skills && npm run test:full` 全绿。
 
 ---
 
@@ -192,7 +192,7 @@
 
 ### 验收标准
 - 第 1 代孤儿代码彻底移除（净减 ~1,500+ 行）；Design System 只有一套清晰的数据模型来源。
-- `cd smallpen && npm test` 与前端 `dse-test` / `ds-real-refs-test` / `panorama-probe-test` 全部通过。
+- `cd smallpen && npm run test:full` 与前端 `dse-test` / `ds-real-refs-test` / `panorama-probe-test` 全部通过。
 
 ---
 
@@ -334,7 +334,7 @@ cd smallpen && npm run check:footprint
 cd smallpen && npm run check:i18n && npm run check:skills && npm run check:web-capabilities && npm run pack:check
 
 # 3. SmallPen 全量测试
-cd smallpen && npm test > /tmp/smallpen-test.txt 2>&1
+cd smallpen && npm run test:full > /tmp/smallpen-test.txt 2>&1
 
 # 4. Frontend 全量 CLJS 单元测试（需 JDK 24+）
 JAVA_HOME="$HOME/.local/share/mise/installs/java/zulu-24.32.13.0" PATH="$JAVA_HOME/bin:$PATH" bash -c '

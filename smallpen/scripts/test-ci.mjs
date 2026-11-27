@@ -7,8 +7,8 @@ import { prepareRenderer } from "./prepare-renderer.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const directory = join(root, "test");
 // Data and rendering regressions run in CI with one complete CLI workflow.
-// Repeated CLI command matrices remain in npm test; product release jobs
-// verify the actual installable packages.
+// Repeated CLI command matrices remain in npm run test:full; product
+// release jobs verify the actual installable packages.
 const files = (await readdir(directory, { recursive: true }))
   .filter((file) => {
     const name = basename(file);
@@ -23,7 +23,7 @@ const files = (await readdir(directory, { recursive: true }))
 if (!files.length) throw new Error("No CI regression tests found");
 await prepareRenderer();
 console.log(
-  `CI: ${files.length} test files; npm test runs the full command matrix`,
+  `${files.length} test files; npm run test:full runs the full CLI command matrix`,
 );
 const result = spawnSync(
   process.execPath,

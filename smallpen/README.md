@@ -169,9 +169,11 @@ that its kernel matches the App bundle. Tests use at most four parallel files
 to bound the memory used by native rendering modules. CLI and Web share one
 Linux packaging job, with one install/startup check for each product. Each
 Desktop platform checks its own packaged App.
-CI uses `npm run test:ci` for data, layout, text and rendering regressions plus
-one complete CLI workflow. `npm test` keeps the full CLI command and help
-matrix for local checks. New non-CLI regression files enter CI automatically.
+`npm test` and CI (`npm run test:ci`) run data, layout, text and rendering
+regressions plus one complete CLI workflow, in about 25 seconds.
+`npm run test:full` adds the full CLI command and help matrix and the release
+checks; run it before a release and after changing the CLI. New non-CLI
+regression files enter CI automatically.
 The base suite does not repeat standalone release packaging or start a Web
 service through npm exec. The frontend build checks translations with its
 existing dependencies.
@@ -475,6 +477,7 @@ Run focused SmallPen gates from this directory:
 
 ```sh
 npm test
+npm run test:full
 npm run pack:check
 npm run test:e2e
 npm run test:desktop
