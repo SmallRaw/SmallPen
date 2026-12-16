@@ -20,6 +20,7 @@ const frontendRoot = fileURLToPath(
 let browser, web, background;
 try {
   await writePackage(packagePath, {
+    "tokens.css": ":root {\n  --radius-control: 12px;\n}\n",
     "assets/test.svg":
       '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="blue"/></svg>',
     "components/Badge.html":
@@ -56,6 +57,33 @@ try {
   });
   page.setDefaultTimeout(10000);
   await page.goto(web.workspaceUrl);
+  await page.getByTestId("viewport").waitFor({ timeout: 45000 });
+  const collapse = page.locator('button[aria-controls="left-sidebar-aside"], button[class*="collapsed-button"]:not([aria-controls])');
+  for (const expanded of ["true", "false"]) {
+    const button = collapse.and(page.locator(`[aria-expanded="${expanded}"]`));
+    await button.waitFor();
+    const bounds = await button.boundingBox();
+    const icon = await button.locator("svg").boundingBox();
+    assert.ok(bounds.x >= 0 && icon.x >= bounds.x && icon.y >= bounds.y);
+    assert.ok(icon.x + icon.width <= bounds.x + bounds.width && icon.y + icon.height <= bounds.y + bounds.height);
+    await button.click();
+  }
+  const manager = page.getByTestId("smallpen-token-matrix");
+  const tokensTab = page.getByRole("tab", { name: "Tokens" });
+  const expandMatrix = manager.getByTestId("smallpen-token-matrix-expand");
+  await tokensTab.click();
+  await manager.waitFor();
+  await manager.getByText("radius-control", { exact: true }).waitFor();
+  const compact = await manager.boundingBox();
+  assert.equal(await manager.getAttribute("data-expanded"), "false");
+  await expandMatrix.click();
+  assert.equal(await manager.getAttribute("data-expanded"), "true");
+  assert.ok((await manager.boundingBox()).width > compact.width * 2);
+  await expandMatrix.click();
+  assert.equal(await manager.getAttribute("data-expanded"), "false");
+  assert.equal((await manager.boundingBox()).width, compact.width);
+  await manager.getByRole("button", { name: "关闭", exact: true }).click();
+  await manager.waitFor({ state: "hidden" });
 
   const row = (name) =>
     page
@@ -253,6 +281,92 @@ try {
   await saved((html) =>
     /<img[^>]*data-name="Photo"[^>]*src="\.\.\/assets\/test\.svg"/.test(html),
   );
+  // Creating a main from a shape wraps it in a new frame in the same commit.
+  await select("Oval");
+  await page.keyboard.press("ControlOrMeta+k");
+  await saved((html) => html.includes("data-main-component="));
+  await undo();
+  await saved((html) => !html.includes("data-main-component="));
+
+  await select("Frame");
+  await page.keyboard.press("ControlOrMeta+k");
+  await saved((html) => html.includes("data-main-component="));
+  await page.reload();
+  await openBoard();
+  await select("Frame");
+  await page.keyboard.press("ControlOrMeta+d");
+  await saved((html) => html.includes("data-copy-of="));
+  await page.reload();
+  await openBoard();
+  await select("Frame 2");
+  await page.keyboard.press("ControlOrMeta+Shift+k");
+  await saved((html) => !html.includes("data-copy-of="));
+  await undo();
+  await saved((html) => html.includes("data-copy-of="));
+  // Under zh-CN the duplicate suffix is localized. Two CSS selectors must
+  // still identify distinct columns, including before either has a value.
+  await tokensTab.click();
+  await expandMatrix.click();
+  const matrixAction = (name) => manager.getByRole("button", { name, exact: true });
+  const changedTokens = () => page.waitForResponse((response) =>
+    response.url().endsWith("/v1/penpot/commit") && response.ok());
+  await Promise.all([changedTokens(), matrixAction("添加模式").click()]);
+  await manager.getByText("default", { exact: true }).waitFor();
+  await Promise.all([changedTokens(), matrixAction("添加细分项").click()]);
+  await page.reload();
+  await page.getByTestId("viewport").waitFor();
+  if (!(await manager.isVisible())) await tokensTab.click();
+  await manager.getByText("default", { exact: true }).waitFor();
+  await manager.getByText("default-2", { exact: true }).waitFor();
+  await manager.getByText(":root", { exact: true }).click();
+  await matrixAction("12").click();
+  const valueInput = manager.getByRole("combobox");
+  await valueInput.fill("18");
+  await Promise.all([changedTokens(), valueInput.press("Enter")]);
+  const css = await readFile(join(packagePath, "tokens.css"), "utf8");
+  assert.match(css, /:root\s*\{[^}]*--radius-control: 18px;/);
+  assert.equal(css.match(/--radius-control:/g)?.length, 1);
+  await matrixAction("关闭").click();
+  await openBoard();
+  await select("Frame");
+  await side.locator('button:has(use[href="#icon-add"])').last().click();
+  const signatures = {
+    PNG: "89504e470d0a1a0a",
+    JPG: "ffd8ff",
+    WEBP: "52494646",
+    SVG: "3c3f786d6c",
+    PDF: "25504446",
+  };
+  let format = "PNG";
+  let png;
+  for (const [next, signature] of Object.entries(signatures)) {
+    if (next !== format) {
+      await side.getByText(format, { exact: true }).click();
+      await page.getByText(next, { exact: true }).last().click();
+      format = next;
+    }
+    // Download immediately. The sidebar can still hold the previous format.
+    const [download] = await Promise.all([
+      page.waitForEvent("download", { timeout: 22000 }),
+      side.getByText("导出 1 个元素", { exact: true }).click(),
+    ]);
+    const bytes = await readFile(await download.path());
+    assert.ok(bytes.subarray(0, 8).toString("hex").startsWith(signature), next);
+    if (next === "PNG") {
+      png = bytes;
+      assert.equal(bytes.readUInt32BE(16), 120);
+      assert.equal(bytes.readUInt32BE(20), 60);
+    }
+    if (next === "WEBP") assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+    if (next === "SVG") assert.match(bytes.toString(), /<svg/);
+  }
+  await page.locator("#image-upload").setInputFiles({
+    name: "Reimport.png", mimeType: "image/png", buffer: png,
+  });
+  await saved((html) => html.includes("assets/Reimport.png"));
+  await page.reload();
+  await openBoard();
+  await row("Reimport").waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

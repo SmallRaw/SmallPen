@@ -282,7 +282,7 @@ async function main() {
     await viewer.close();
 
     await page.getByRole("tab", { name: "Tokens" }).click();
-    await page.getByTestId("tokens-sidebar").waitFor();
+    await page.getByTestId("smallpen-token-matrix").waitFor();
     await page.getByRole("tab", { name: "Layers" }).click();
 
     await expandCanvas(page);

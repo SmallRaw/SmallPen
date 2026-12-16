@@ -23,6 +23,8 @@
    [app.main.features :as features]
    [app.main.refs :as refs]
    [app.main.smallpen :as smallpen]
+   [app.main.smallpen.token-state :as spts]
+   [app.main.smallpen.ui.tokens.matrix :refer [token-matrix*]]
    [app.main.store :as st]
    [app.main.ui.context :as ctx]
    [app.main.ui.ds.buttons.icon-button :refer [icon-button*]]
@@ -153,6 +155,11 @@
                          (contains? layout :assets) :assets
                          (contains? layout :tokens) :tokens)
 
+        show-tokens?   (and (smallpen/enabled?) (= section :tokens))
+        matrix-library (mf/with-memo [show-tokens? tokens-lib tokens-status]
+                         (when show-tokens?
+                           (spts/library-with-status tokens-lib tokens-status)))
+
         {on-pointer-down :on-pointer-down
          on-lost-pointer-capture :on-lost-pointer-capture
          on-pointer-move :on-pointer-move
@@ -187,6 +194,7 @@
 
         aside-class
         (stl/css-case :left-sidebar      true
+                      :smallpen-token-matrix show-tokens?
                       :global/two-row    (<= width 300)
                       :global/three-row  (and (> width 300) (<= width 400))
                       :global/four-row   (> width 400))
@@ -238,12 +246,14 @@
                                  :scroll-store scroll-store}]
 
             :tokens
-            [:> tokens-sidebar-tab*
-             {:tokens-lib tokens-lib
-              :tokens-status tokens-status
-              :active-tokens active-tokens
-              :resolved-active-tokens resolved-active-tokens
-              :scroll-store scroll-store}]
+            (if show-tokens?
+              [:> token-matrix* {:tokens-lib matrix-library}]
+              [:> tokens-sidebar-tab*
+               {:tokens-lib tokens-lib
+                :tokens-status tokens-status
+                :active-tokens active-tokens
+                :resolved-active-tokens resolved-active-tokens
+                :scroll-store scroll-store}])
 
             :layers
             [:> layers-content* {:layout layout

@@ -21,6 +21,8 @@
   background: none;
   block-size: 100%;
   inline-size: $sz-24;
+  padding: 0;
+  flex-shrink: 0;
   color: var(--collapse-icon-color);
 
   &:hover {
@@ -41,6 +43,7 @@
   border-radius: $br-8;
   background: var(--color-background-primary);
   margin-inline-start: var(--sp-m);
+  z-index: var(--z-index-panels);
 }
 
 .collapsed-sidebar-right {
@@ -65,7 +68,9 @@
   border: none;
   background: none;
   block-size: $sz-24;
-  inline-size: $sz-16;
+  inline-size: $sz-24;
+  display: grid;
+  place-items: center;
   padding: 0;
 
   &:hover {
@@ -122,6 +127,10 @@
   block-size: 100vh;
   max-block-size: 100vh;
   z-index: var(--z-index-panels);
+}
+
+.smallpen-token-matrix {
+  z-index: var(--z-index-set);
 }
 
 .left-sidebar-header {

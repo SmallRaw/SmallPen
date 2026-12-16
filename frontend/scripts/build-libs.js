@@ -51,6 +51,7 @@ const config = {
   entryPoints: ["target/index.js"],
   // Match the test resolver: both providers import the same core source.
   alias: {
+    "smallpen-token-authoring": "../smallpen/packages/core/src/token-authoring.mjs",
     "smallpen-stroke-geometry":
       "../smallpen/packages/core/src/stroke-geometry.mjs",
   },

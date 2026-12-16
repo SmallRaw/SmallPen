@@ -1,0 +1,64 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) KALEIDOS SUBSIDIARY SL
+
+@use "ds/_borders.scss" as *;
+@use "ds/_sizes.scss" as *;
+@use "ds/_utils.scss" as *;
+@use "ds/typography.scss" as *;
+
+.combination-dialog {
+  gap: var(--sp-l);
+  padding: var(--sp-xl);
+
+  // The design-system select renders its menu inside the control. The modal's
+  // dialog clips descendants by default, so this dialog must allow the menu to
+  // extend beyond its content box.
+  > [role="dialog"] {
+    overflow: visible;
+  }
+}
+
+.combination-dialog-content {
+  padding: 0;
+  overflow: visible;
+}
+
+.combination-dialog-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-xs);
+}
+
+.combination-dialog-row {
+  @include use-typography("body-small");
+
+  display: grid;
+  grid-template-columns: minmax(0, px2rem(96)) minmax(0, px2rem(176));
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-m);
+  inline-size: 100%;
+  min-block-size: $sz-40;
+  padding-inline: 0;
+  border-radius: $br-8;
+
+  &:hover {
+    background: var(--color-background-secondary);
+  }
+}
+
+.combination-dialog-domain {
+  overflow: hidden;
+  color: var(--color-foreground-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.combination-dialog-select {
+  min-inline-size: 0;
+  inline-size: 100%;
+}

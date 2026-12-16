@@ -431,3 +431,208 @@ msgstr "新結果名稱"
 
 msgid "smallpen.image.replace"
 msgstr "替換圖片"
+
+msgid "smallpen.tokens.import.title"
+msgstr "匯入 Token"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1148
+msgid "workspace.tokens.matrix.axes"
+msgstr "設計模式"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:721,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1316,
+#: src/app/main/ui/workspace/tokens/quick_panel.cljs:109
+msgid "workspace.tokens.matrix.current-combination"
+msgstr "目前主題組合"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:661
+msgid "workspace.tokens.matrix.current-domain"
+msgstr "選擇 %s 目前使用的選項"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1219
+msgid "workspace.tokens.matrix.activate-variant"
+msgstr "啟用 %s"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:182,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1203
+msgid "workspace.tokens.matrix.name"
+msgstr "名稱"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:173,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1179,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1302
+msgid "workspace.tokens.matrix.add-axis"
+msgstr "新增模式"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1247
+msgid "workspace.tokens.matrix.add-variant"
+msgstr "新增細分項"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1312
+msgid "workspace.tokens.matrix.add-variable"
+msgstr "新增變數"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:559
+msgid "workspace.tokens.matrix.reference-options"
+msgstr "引用令牌"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:531
+msgid "workspace.tokens.matrix.no-reference-results"
+msgstr "沒有符合的令牌引用"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:528
+msgid "workspace.tokens.matrix.reference-unset"
+msgstr "%s 中未設定"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:964
+msgid "workspace.tokens.matrix.reference-missing"
+msgstr "令牌 %s 不存在"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:553,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:633
+msgid "workspace.tokens.matrix.unset"
+msgstr "未設定"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:630
+msgid "workspace.tokens.matrix.set-value"
+msgstr "設定 %s（%s）"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1297
+msgid "workspace.tokens.matrix.empty"
+msgstr "新增模式或變數，開始定義設計權杖。"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1206
+msgid "workspace.tokens.matrix.global-contract"
+msgstr "依權杖類型設定 Key 規則"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1229
+msgid "workspace.tokens.matrix.variant-menu"
+msgstr "開啟 %s 細分項選單"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1293
+msgid "workspace.tokens.matrix.token-menu"
+msgstr "開啟 %s 權杖選單"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:171
+msgid "workspace.tokens.matrix.rename-axis"
+msgstr "重新命名模式"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:172
+msgid "workspace.tokens.matrix.rename-variant"
+msgstr "重新命名細分項"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:174
+msgid "workspace.tokens.matrix.rename-token"
+msgstr "重新命名權杖"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1264,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1265
+msgid "workspace.tokens.matrix.rename-token-menu"
+msgstr "重新命名 %s"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:805
+msgid "workspace.tokens.matrix.rename-empty"
+msgstr "名稱不能為空。"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:809
+msgid "workspace.tokens.matrix.rename-separator"
+msgstr "名稱不能包含 /，它用於分隔權杖集層級。"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:812
+msgid "workspace.tokens.matrix.rename-conflict"
+msgstr "這個名稱已被使用。"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:857
+msgid "workspace.tokens.matrix.delete-axis"
+msgstr "刪除模式"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:858
+msgid "workspace.tokens.matrix.delete-axis-message"
+msgstr "刪除 %s 及其全部細分項？對應的權杖集與配對主題也會刪除。"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:870
+msgid "workspace.tokens.matrix.delete-variant"
+msgstr "刪除細分項"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:871
+msgid "workspace.tokens.matrix.delete-variant-message"
+msgstr "刪除 %s 細分項？對應的權杖集與配對主題也會刪除。"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:117
+msgid "workspace.tokens.matrix.override-warning"
+msgstr "由 %s 定義。%s 在權杖集順序中較後，因此使用它。"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:287
+msgid "workspace.tokens.matrix.contract"
+msgstr "權杖 Key 規則"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:313
+msgid "workspace.tokens.matrix.contract.global"
+msgstr "全域規則"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:295
+msgid "workspace.tokens.matrix.contract-description"
+msgstr "先設定全域預設值，也可依每種權杖類型個別覆寫。「開放」表示不限制名稱。"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:289
+msgid "workspace.tokens.matrix.contract.type-table"
+msgstr "依權杖類型設定規則"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:302
+msgid "workspace.tokens.matrix.contract.type-column"
+msgstr "權杖類型"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:254,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:304
+msgid "workspace.tokens.matrix.contract-mode"
+msgstr "處理方式"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:259
+msgid "workspace.tokens.matrix.contract.open"
+msgstr "開放"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:258
+msgid "workspace.tokens.matrix.contract.inherit"
+msgstr "跟隨全域"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:260
+msgid "workspace.tokens.matrix.contract.warn"
+msgstr "警告"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:261
+msgid "workspace.tokens.matrix.contract.enforce"
+msgstr "強制"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:265,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:306
+msgid "workspace.tokens.matrix.contract-prefix"
+msgstr "必要前綴"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:270,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:308
+msgid "workspace.tokens.matrix.contract-separator"
+msgstr "分隔符號"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:272
+msgid "workspace.tokens.matrix.separator.hyphen"
+msgstr "連字號（-）"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:273
+msgid "workspace.tokens.matrix.separator.dot"
+msgstr "點號（.）"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:274
+msgid "workspace.tokens.matrix.separator.underscore"
+msgstr "底線（_）"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:310
+msgid "workspace.tokens.matrix.contract-preview"
+msgstr "預覽"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:325
+msgid "workspace.tokens.matrix.contract-draft-note"
+msgstr "本次評審草稿只保存在面板本地，暫不變更 Package 格式。"
+
+#: src/app/main/smallpen/ui/toolbar.cljs
+msgid "smallpen.tokens.manager"
+msgstr "Token 管理器"

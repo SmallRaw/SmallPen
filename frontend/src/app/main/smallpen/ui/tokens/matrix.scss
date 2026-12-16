@@ -1,0 +1,161 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) KALEIDOS SUBSIDIARY SL
+
+@use "ds/_borders.scss" as *;
+@use "ds/_sizes.scss" as *;
+@use "ds/_utils.scss" as *;
+@use "ds/typography.scss" as *;
+@use "./matrix_layout" as *;
+
+.matrix-panel {
+  color: var(--color-foreground-primary);
+  background: var(--color-background-primary);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  inline-size: 100%;
+  block-size: calc(100vh - px2rem(92));
+  overflow: hidden;
+}
+
+.matrix-panel-expanded {
+  position: fixed;
+  z-index: var(--z-index-set);
+  inset: px2rem(58) var(--sp-m) var(--sp-m);
+  inline-size: auto;
+  min-inline-size: $sz-712;
+  block-size: auto;
+  border: $b-2 solid var(--color-background-quaternary);
+  border-radius: $br-12;
+  box-shadow:
+    0 0 0 100vmax var(--color-overlay-default),
+    var(--el-shadow-dark);
+}
+
+.add-variable-wrapper {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-start;
+  padding: var(--sp-s);
+  border-block-start: $b-1 solid var(--color-background-quaternary);
+}
+
+.matrix-scroll {
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  min-block-size: 0;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.matrix-content {
+  min-inline-size: 100%;
+  inline-size: 100%;
+  flex: 1;
+}
+
+.token-row {
+  @include matrix-grid;
+
+  min-block-size: $sz-40;
+  border-block-end: $b-1 solid var(--color-background-quaternary);
+
+  &:hover {
+    background: var(--color-background-tertiary);
+
+    .token-rename-button {
+      color: var(--color-foreground-primary);
+    }
+  }
+}
+
+.matrix-panel-expanded .token-row {
+  @include matrix-grid-expanded;
+}
+
+.token-name-cell {
+  @include matrix-cell;
+
+  gap: var(--sp-xs);
+}
+
+.matrix-panel:not(.matrix-panel-expanded) .token-name-cell {
+  gap: var(--sp-xs);
+  padding-inline: var(--sp-xs);
+
+  .type-icon,
+  .token-rename-button {
+    inline-size: $sz-16;
+  }
+}
+
+.type-icon {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  inline-size: $sz-24;
+  block-size: $sz-24;
+  color: var(--color-foreground-secondary);
+}
+
+.token-name {
+  @include use-typography("code-font");
+
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.token-rename-button {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+
+  @include matrix-icon-button;
+}
+
+.token-value-wrapper {
+  @include matrix-cell;
+
+  padding-inline: var(--sp-xs);
+}
+
+.token-value-wrapper-active {
+  @include matrix-active-column;
+}
+
+.row-actions {
+  @include matrix-cell;
+
+  justify-content: center;
+  padding-inline: var(--sp-xs);
+}
+
+.empty-matrix {
+  @include use-typography("body-medium");
+
+  position: sticky;
+  inset-inline-start: 0;
+  inline-size: 100cqi;
+  padding-inline: var(--sp-s);
+  text-align: center;
+  min-block-size: $sz-224;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: var(--sp-m);
+  color: var(--color-foreground-secondary);
+}
+
+@media (max-width: px2rem(800)) {
+  .matrix-panel-expanded {
+    inset-inline: var(--sp-xs);
+    min-inline-size: 0;
+  }
+}

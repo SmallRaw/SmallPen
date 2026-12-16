@@ -170,6 +170,8 @@
    :js-options {:js-provider :import
                 :resolve {"smallpen-stroke-geometry" {:target :npm
                                                        :require "esm:../../../../smallpen/packages/core/src/stroke-geometry.mjs"}
+                          "smallpen-token-authoring" {:target :npm
+                                                      :require "esm:../../../../smallpen/packages/core/src/token-authoring.mjs"}
                           "@penpot/plugins-runtime" {:target :file
                                                      :file "test/frontend_tests/helpers/plugins_runtime.js"}}}
 

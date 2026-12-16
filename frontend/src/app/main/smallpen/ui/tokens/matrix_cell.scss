@@ -1,0 +1,292 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) KALEIDOS SUBSIDIARY SL
+
+@use "ds/_borders.scss" as *;
+@use "ds/_sizes.scss" as *;
+@use "ds/typography.scss" as *;
+
+.value-cell,
+.inline-value-form,
+.choice-value-cell,
+.empty-cell {
+  @include use-typography("code-font");
+
+  min-inline-size: 0;
+  inline-size: 100%;
+  min-block-size: $sz-32;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-s);
+  padding-inline: var(--sp-xs);
+  overflow: hidden;
+  border: $b-1 solid var(--color-background-tertiary);
+  border-radius: $br-8;
+  color: var(--color-foreground-primary);
+  background: var(--color-background-tertiary);
+}
+
+.value-cell {
+  &:hover,
+  &:focus-within {
+    border-color: var(--color-accent-primary);
+  }
+}
+
+.color-value-button {
+  gap: var(--sp-xs);
+  cursor: pointer;
+  text-align: start;
+
+  &:focus-visible {
+    outline: 0;
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.value-edit-button {
+  @include use-typography("code-font");
+
+  flex: 1;
+  align-self: stretch;
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-s);
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.inline-value-form {
+  block-size: $sz-32;
+  margin: 0;
+  padding-inline: var(--sp-xs);
+
+  &:focus-within {
+    border-color: var(--color-background-tertiary);
+    background: var(--color-background-tertiary);
+  }
+}
+
+.inline-value-input {
+  @include use-typography("code-font");
+
+  flex: 1;
+  min-inline-size: 0;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: var(--color-foreground-primary);
+  background: transparent;
+}
+
+.inline-value-error {
+  border-color: var(--color-error-500, #c63737);
+}
+
+.choice-value-cell {
+  position: relative;
+  padding: 0;
+}
+
+.choice-value-select {
+  @include use-typography("code-font");
+
+  inline-size: 100%;
+  block-size: $sz-32;
+  margin: 0;
+  padding-inline: var(--sp-xs);
+  overflow: hidden;
+  border: 0;
+  border-radius: $br-8;
+  outline: 0;
+  color: var(--color-foreground-primary);
+  background: var(--color-background-tertiary);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--color-background-quaternary);
+  }
+
+  &:focus-visible {
+    background: var(--color-background-tertiary);
+    box-shadow: inset 0 0 0 $b-1 var(--color-accent-primary);
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.inline-value-warning {
+  display: flex;
+  flex: 0 0 auto;
+  color: var(--color-error-500, #c63737);
+}
+
+.empty-cell {
+  justify-content: center;
+  color: var(--color-foreground-secondary);
+  opacity: 0.5;
+}
+
+.empty-cell-button {
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--color-accent-primary);
+    color: var(--color-foreground-primary);
+    opacity: 1;
+    outline: 0;
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.color-swatch {
+  flex: 0 0 auto;
+  inline-size: $sz-24;
+  block-size: $sz-24;
+  border: $b-1 solid var(--color-background-quaternary);
+  border-radius: $br-6;
+}
+
+.color-value-hex {
+  flex: 1 0 7ch;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.color-value-divider {
+  flex: 0 0 $b-1;
+  block-size: $sz-24;
+  background: var(--color-background-quaternary);
+}
+
+.color-value-opacity {
+  flex: 1 0 auto;
+  min-inline-size: 0;
+  text-align: end;
+}
+
+.value-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+.resolved-value-text {
+  flex: 0 0 auto;
+}
+
+.reference-value-text {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--color-foreground-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+.override-warning {
+  display: flex;
+  flex: 0 0 auto;
+  color: var(--color-warning-500, #d98d00);
+}
+
+.reference-options {
+  @include use-typography("body-small");
+
+  position: fixed;
+  z-index: var(--z-index-dropdown);
+  max-block-size: $sz-284;
+  padding: var(--sp-xs);
+  overflow-y: auto;
+  border: $b-1 solid var(--color-background-quaternary);
+  border-radius: $br-8;
+  color: var(--color-foreground-primary);
+  background: var(--color-background-tertiary);
+  box-shadow: var(--el-shadow-dark);
+}
+
+.reference-option {
+  inline-size: 100%;
+  min-block-size: $sz-32;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-s);
+  padding-inline: var(--sp-s);
+  border: 0;
+  border-radius: $br-6;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  text-align: start;
+}
+
+.reference-option-active {
+  background: var(--color-background-quaternary);
+}
+
+.reference-option-name {
+  @include use-typography("code-font");
+
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reference-option-type {
+  color: var(--color-foreground-secondary);
+}
+
+.reference-option-meta {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: var(--sp-xxs);
+}
+
+.reference-option-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-xs);
+}
+
+.reference-option-value {
+  @include use-typography("code-font");
+
+  color: var(--color-foreground-primary);
+}
+
+.reference-option-unset {
+  color: var(--color-warning-500, #d98d00);
+}
+
+.reference-options-empty {
+  padding: var(--sp-s);
+  color: var(--color-foreground-secondary);
+}

@@ -431,3 +431,208 @@ msgstr "New result name"
 
 msgid "smallpen.image.replace"
 msgstr "Replace image"
+
+msgid "smallpen.tokens.import.title"
+msgstr "Import tokens"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1219
+msgid "workspace.tokens.matrix.activate-variant"
+msgstr "Activate %s"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:173,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1179,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1302
+msgid "workspace.tokens.matrix.add-axis"
+msgstr "Add mode"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1312
+msgid "workspace.tokens.matrix.add-variable"
+msgstr "Add variable"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1247
+msgid "workspace.tokens.matrix.add-variant"
+msgstr "Add variant"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1148
+msgid "workspace.tokens.matrix.axes"
+msgstr "Token modes"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:287
+msgid "workspace.tokens.matrix.contract"
+msgstr "Token key rules"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:295
+msgid "workspace.tokens.matrix.contract-description"
+msgstr "Set global defaults, then optionally override them for each token type. Open leaves names unrestricted."
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:325
+msgid "workspace.tokens.matrix.contract-draft-note"
+msgstr "This review draft is local to the panel and does not change the Package format yet."
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:254,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:304
+msgid "workspace.tokens.matrix.contract-mode"
+msgstr "Behavior"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:265,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:306
+msgid "workspace.tokens.matrix.contract-prefix"
+msgstr "Required prefix"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:310
+msgid "workspace.tokens.matrix.contract-preview"
+msgstr "Preview"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:270,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:308
+msgid "workspace.tokens.matrix.contract-separator"
+msgstr "Separator"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:261
+msgid "workspace.tokens.matrix.contract.enforce"
+msgstr "Enforce"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:313
+msgid "workspace.tokens.matrix.contract.global"
+msgstr "Global rules"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:258
+msgid "workspace.tokens.matrix.contract.inherit"
+msgstr "Use global"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:259
+msgid "workspace.tokens.matrix.contract.open"
+msgstr "Open"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:302
+msgid "workspace.tokens.matrix.contract.type-column"
+msgstr "Token type"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:289
+msgid "workspace.tokens.matrix.contract.type-table"
+msgstr "Rules by token type"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:260
+msgid "workspace.tokens.matrix.contract.warn"
+msgstr "Warn"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:721,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1316,
+#: src/app/main/ui/workspace/tokens/quick_panel.cljs:109
+msgid "workspace.tokens.matrix.current-combination"
+msgstr "Current theme combination"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:661
+msgid "workspace.tokens.matrix.current-domain"
+msgstr "Select the active option for %s"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:857
+msgid "workspace.tokens.matrix.delete-axis"
+msgstr "Delete mode"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:858
+msgid "workspace.tokens.matrix.delete-axis-message"
+msgstr "Delete %s and all of its variants? Its token sets and paired themes will be deleted."
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:870
+msgid "workspace.tokens.matrix.delete-variant"
+msgstr "Delete variant"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:871
+msgid "workspace.tokens.matrix.delete-variant-message"
+msgstr "Delete the %s variant? Its token set and paired theme will be deleted."
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1297
+msgid "workspace.tokens.matrix.empty"
+msgstr "Add a mode or variable to start defining design tokens."
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1206
+msgid "workspace.tokens.matrix.global-contract"
+msgstr "Token type key rules"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:182,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1203
+msgid "workspace.tokens.matrix.name"
+msgstr "Name"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:531
+msgid "workspace.tokens.matrix.no-reference-results"
+msgstr "No matching token references"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:117
+msgid "workspace.tokens.matrix.override-warning"
+msgstr "Defined by %s. %s wins because it is later in the set order."
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:964
+msgid "workspace.tokens.matrix.reference-missing"
+msgstr "Token %s does not exist"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:559
+msgid "workspace.tokens.matrix.reference-options"
+msgstr "Token references"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:528
+msgid "workspace.tokens.matrix.reference-unset"
+msgstr "Not set in %s"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:171
+msgid "workspace.tokens.matrix.rename-axis"
+msgstr "Rename mode"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:812
+msgid "workspace.tokens.matrix.rename-conflict"
+msgstr "That name is already in use."
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:805
+msgid "workspace.tokens.matrix.rename-empty"
+msgstr "The name cannot be empty."
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:809
+msgid "workspace.tokens.matrix.rename-separator"
+msgstr "Names cannot contain / because it separates token set levels."
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:174
+msgid "workspace.tokens.matrix.rename-token"
+msgstr "Rename token"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1264,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1265
+msgid "workspace.tokens.matrix.rename-token-menu"
+msgstr "Rename %s"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:172
+msgid "workspace.tokens.matrix.rename-variant"
+msgstr "Rename variant"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:273
+msgid "workspace.tokens.matrix.separator.dot"
+msgstr "Dot (.)"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:272
+msgid "workspace.tokens.matrix.separator.hyphen"
+msgstr "Hyphen (-)"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:274
+msgid "workspace.tokens.matrix.separator.underscore"
+msgstr "Underscore (_)"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:630
+msgid "workspace.tokens.matrix.set-value"
+msgstr "Set %s for %s"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1293
+msgid "workspace.tokens.matrix.token-menu"
+msgstr "Open %s token menu"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:553,
+#: src/app/main/ui/workspace/tokens/matrix.cljs:633
+msgid "workspace.tokens.matrix.unset"
+msgstr "Unset"
+
+#: src/app/main/ui/workspace/tokens/matrix.cljs:1229
+msgid "workspace.tokens.matrix.variant-menu"
+msgstr "Open %s variant menu"
+
+#: src/app/main/smallpen/ui/toolbar.cljs
+msgid "smallpen.tokens.manager"
+msgstr "Token Manager"

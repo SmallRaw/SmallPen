@@ -12,6 +12,8 @@
    [frontend-tests.smallpen.home-test]
    [frontend-tests.smallpen.interactions-test]
    [frontend-tests.smallpen.library-assets-data-test]
+   [frontend-tests.smallpen.matrix-data-test]
+   [frontend-tests.smallpen.matrix-test]
    [frontend-tests.smallpen.per-side-stroke-test]
    [frontend-tests.smallpen.projection-test]
    [frontend-tests.smallpen.session-test]
@@ -28,6 +30,8 @@
    'frontend-tests.smallpen.home-test
    'frontend-tests.smallpen.interactions-test
    'frontend-tests.smallpen.library-assets-data-test
+   'frontend-tests.smallpen.matrix-data-test
+   'frontend-tests.smallpen.matrix-test
    'frontend-tests.smallpen.per-side-stroke-test
    'frontend-tests.smallpen.projection-test
    'frontend-tests.smallpen.session-test
