@@ -286,3 +286,83 @@ jobs:
           path: smallpen/dist/npm
       - name: Publish exact verified tarballs using npm trusted publishing
         run: node smallpen/scripts/release.mjs publish smallpen/dist/npm "$GITHUB_SHA"
+  release:
+    name: Publish GitHub Release
+    needs: [frontend, cli, render-parity, desktop]
+    if: github.ref == 'refs/heads/develop' || github.ref == format('refs/tags/v{0}', needs.frontend.outputs.version)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.frontend.outputs.version }}
+      CHANNEL: ${{ needs.frontend.outputs.channel }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: SmallPen-CLI-${{ env.VERSION }}-${{ github.sha }}-${{ github.run_id }}
+          path: assets
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: SmallPen-macOS-arm64-${{ env.VERSION }}-${{ github.sha }}-${{ github.run_id }}
+          path: mac
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: SmallPen-Windows-x64-${{ env.VERSION }}-${{ github.sha }}-${{ github.run_id }}
+          path: windows
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: smallpen-npm-${{ github.sha }}-${{ github.run_id }}
+          path: npm
+      - name: Verify desktop archives and prepare release checksums
+        shell: bash
+        run: |
+          for platform in mac windows; do
+            (cd "$platform" && test "$(tr -d '\r\n' < SOURCE_COMMIT)" = "$GITHUB_SHA" && tr -d '\r' < SHA256SUMS | shasum -a 256 -c -)
+          done
+          cp mac/SmallPen-macOS-arm64-unsigned.zip windows/SmallPen-Windows-x64.zip npm/"smallpen-web-$VERSION.tgz" assets/
+          cd assets
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+          sha256sum SmallPen-CLI.tar.gz *.zip *.tgz > SHA256SUMS
+      - name: Publish verified downloads without replacing an existing version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="v$VERSION"
+          api="repos/$GH_REPO"
+          refs=$(gh api "$api/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<< "$refs"; then
+            commit=$(gh api "$api/commits/refs/tags/$tag" --jq .sha)
+            if [[ "$commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::$tag already points to another commit. Bump the version."
+              exit 1
+            fi
+            if gh release view "$tag" --json isDraft --jq '.isDraft' | grep -qx false; then
+              echo "Already published $tag for $commit"
+              exit 0
+            fi
+          fi
+          flags=()
+          if [[ "$CHANNEL" != latest ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" --target "$GITHUB_SHA" --title "SmallPen $VERSION" \
+            --notes "Source: $GITHUB_SHA. The macOS build is ad-hoc signed and not notarized." \
+            "${flags[@]}" assets/SmallPen-CLI.tar.gz assets/*.zip assets/*.tgz assets/SHA256SUMS assets/SOURCE_COMMIT
+  cleanup:
+    name: Remove temporary build artifacts
+    needs: [release, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete only this run's successful transfers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          ids=$(gh api "$api/runs/$GITHUB_RUN_ID/artifacts" --paginate |
+            jq -r --arg suffix "-$GITHUB_SHA-$GITHUB_RUN_ID" '.artifacts[] | select(.name | endswith($suffix)) | .id')
+          for id in $ids; do gh api --method DELETE "$api/artifacts/$id"; done

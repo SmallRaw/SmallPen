@@ -316,3 +316,45 @@ test("the release smoke renders text and a WebP image with the CLI", async (t) =
   assert.match(page, /<img data-name="Smoke" src="\.\.\/assets\/smoke\.webp"/);
   assert.ok(JSON.stringify(evidence.semanticTree).includes("Smoke text"));
 });
+
+test("GitHub releases pin the tested commit and protect existing versions", async () => {
+  const workflow = await readFile(
+    new URL("../../.github/workflows/smallpen.yml", import.meta.url),
+    "utf8",
+  );
+  const job = workflow.split("\n  release:\n")[1].split("\n  cleanup:")[0];
+  assert.match(job, /needs: \[frontend, cli, render-parity, desktop\]/);
+  assert.match(workflow, /cleanup:[\s\S]*needs: \[release, publish\]/);
+  const script = job.split("run: |\n").at(-1);
+  function run(channel, existing = "", commit = "abc123") {
+    return spawnSync("bash", ["-eo", "pipefail", "-c", `
+      gh() {
+        case "$1 $2" in
+          "api repos/test/git/matching-refs/tags/"*) echo "$EXISTING" ;;
+          "api repos/test/commits/"*) echo "$COMMIT" ;;
+          "release view") echo false ;;
+          "release create") echo "$@" ;;
+          *) exit 2 ;;
+        esac
+      }
+      ${script}
+    `], {
+      encoding: "utf8",
+      env: {
+        GH_REPO: "test",
+        GITHUB_SHA: "abc123",
+        COMMIT: commit,
+        CHANNEL: channel,
+        VERSION: channel === "latest" ? "1.0.0" : "1.0.0-beta.1",
+        EXISTING: existing,
+      },
+    });
+  }
+  const stable = run("latest");
+  assert.equal(stable.status, 0, stable.stderr);
+  assert.match(stable.stdout, /release create v1.0.0 --target abc123/);
+  assert.doesNotMatch(stable.stdout, /--prerelease/);
+  assert.match(run("beta").stdout, /--prerelease/);
+  assert.match(run("latest", "refs/tags/v1.0.0").stdout, /Already published/);
+  assert.equal(run("beta", "refs/tags/v1.0.0-beta.1", "def456").status, 1);
+});

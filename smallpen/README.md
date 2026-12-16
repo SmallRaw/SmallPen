@@ -208,30 +208,23 @@ the actual macOS arm64 and Windows x64 Apps on their own runners. npm
 publication depends on the CLI/Web job, which follows Frontend and Test.
 Desktop and Render parity report their results independently; CI finishes
 after all jobs end. Linux Desktop is not enabled yet.
-Frontend, Test, CLI and Web, Render parity, Desktop on two platforms, and
-Publish npm handle the builds and checks; a final cleanup job removes transfer
-artifacts. Shared checks are not repeated for each operating system. The full
-local test command remains available.
-The old Alpha entry and nested product workflows have been removed.
-Do not rerun a historical old-workflow run to test the new pipeline: start a
-new run from a branch that contains these files. GitHub's manual entry also
-needs the workflow file on the repository's default branch.
+Shared checks are not repeated for each operating system.
 
-Downloadable artifacts are retained for **1 day**: a standalone CLI archive
-and macOS/Windows archives with SHA-256 checksums and source commit.
-After all checks and npm publication succeed, cleanup removes the internal
-frontend and npm transfer artifacts, leaving only the three user downloads.
-On branches where publication is skipped, cleanup follows the checks. Failed
-or cancelled runs keep transfer artifacts for 1 day so failed jobs can reuse
-the same frontend and npm packages without a full rebuild.
-Render comparison images and App startup logs are uploaded only on
-failure and also expire after 1 day. Already-compressed release archives use
-no extra upload compression.
-macOS is only ad-hoc signed; no Apple
-Developer account, signing secrets, notarization or GitHub Release is required.
-Desktop archives are uploaded before smoke tests, so a failed test does not
-prevent downloading a build for diagnosis. An uploaded archive is not proof
-that the App works: check the Desktop job result before using it.
+### GitHub Releases
+
+Run **CI** on `develop` or on a matching `v<version>` tag. After CLI, Web,
+render parity and both Desktop smoke tests pass, CI publishes the standalone
+CLI, Web npm tarball, macOS arm64 and Windows x64 archives, `SHA256SUMS` and
+`SOURCE_COMMIT` as a GitHub Release. It creates the version tag at the tested
+commit if needed. Alpha, beta and RC builds are prereleases. A rerun skips
+an already published release for the same commit. A conflicting tag fails
+the job. Bump the version for changed builds. GitHub and npm publish
+independently, so check both results.
+
+CI removes temporary artifacts once both publications succeed. Other runs
+keep artifacts for one day. Desktop archives are available for diagnosis
+even if a smoke test fails. Render comparisons and startup logs are uploaded
+only on failure. The macOS app is ad-hoc signed and not notarized.
 The smoke tests launch those applications, check Home and the editor, then
 verify that their local service has stopped. Startup stages, process output
 and test results are uploaded only on failure and retained for 1 day; test profiles and documents
