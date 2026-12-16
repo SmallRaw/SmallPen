@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { SmallPenError } from "@smallpen/core";
 import { publicGuidance } from "../command-tree.mjs";
@@ -7,6 +7,7 @@ import { artifactDirectory, OUTPUT_LIMIT_BYTES, saveResult } from "../result-fil
 
 let writeState = "not-applied";
 export const currentWriteState = () => writeState;
+export const resetWriteState = () => { writeState = "not-applied"; };
 // Refusals that come before anything is written.
 const REFUSED_BEFORE_WRITING = new Set(["workspace_already_exists", "invalid_workspace_path", "invalid_package_path", "package_already_exists", "invalid_init_layout"]);
 export async function trackedWrite(action) {
@@ -199,10 +200,9 @@ function brief(value, resultFile, json, limitBytes, encode) {
   return encoded;
 }
 
-export function printJson(value) {
+export function printJson(value, args) {
   // Every command that runs is public now: guidance names grouped paths.
   value = publicGuidance(value);
-  const args = process.argv.slice(2);
   if (!keepsIds(args)) value = withoutIds(value);
   const measuredOutput = ["help", "view", "export", "check"].includes(args[0]);
   const inline = args.includes("--stdout") || args.includes("--base64");
@@ -241,7 +241,7 @@ export function printJson(value) {
   process.stdout.write(`${json}\n`);
 }
 
-export async function writeAtomic(path, value) {
+export async function writeAtomic(path, value, { preserveMode = false } = {}) {
   const output = resolve(path);
   await mkdir(dirname(output), {
     recursive: true,
@@ -260,9 +260,20 @@ export async function writeAtomic(path, value) {
       );
     }
   }
+  let previousMode;
+  if (preserveMode) {
+    try {
+      const existing = await lstat(output);
+      if (existing.isFile()) previousMode = existing.mode & 0o777;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
   const temporary = `${output}.smallpen-${process.pid}-${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, value, { flag: "wx", mode: 0o600 });
+    const mode = preserveMode && previousMode === undefined ? 0o666 : 0o600;
+    await writeFile(temporary, value, { flag: "wx", mode });
+    if (previousMode !== undefined) await chmod(temporary, previousMode);
     await rename(temporary, output);
     return output;
   } catch (error) {

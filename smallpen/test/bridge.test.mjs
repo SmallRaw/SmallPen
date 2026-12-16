@@ -16,7 +16,7 @@ import test from "node:test";
 
 import { serveLocalPackage } from "@smallpen/background";
 import { SMALLPEN_FORMAT_CAPABILITIES, SMALLPEN_RUNTIME_CAPABILITIES } from "@smallpen/core";
-import { openPackage } from "@smallpen/local-package";
+import { LocalPackageBackend, openPackage } from "@smallpen/local-package";
 import { compilePenpotChanges } from "@smallpen/penpot-adapter";
 import { assetEntry, onlyScreen, readModelEntry, seedLegacyIds, setPackageId } from "./helpers/named.mjs";
 
@@ -149,6 +149,68 @@ test("the local HTTP bridge compiles and commits a Penpot opacity edit", async (
   assert.equal(response.revn, 1);
   assert.match(response.revision, /^[a-f0-9]{64}$/);
   assert.equal(screen.presentations[0].nodes.node_rectangle.opacity, 0.4);
+});
+
+test("a Penpot bookkeeping save and its retry preserve Undo and Redo", async (context) => {
+  const packagePath = await copyFixture();
+  const service = await serveLocalPackage({ packagePath, port: 0 });
+  context.after(async () => {
+    await service.close();
+    await rm(dirname(packagePath), { recursive: true, force: true });
+  });
+  const post = async (route, body = {}) => {
+    const response = await fetch(`${service.url}/v1/${route}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    return result;
+  };
+  const opened = await fetch(`${service.url}/v1/workspace`).then(response => response.json());
+  const id = opened.runtime.nodes.scr_roundtrip.pres_desktop.node_rectangle;
+  const edit = await post("penpot/commit", {
+    baseRevision: opened.revision, commitId: "change-opacity",
+    changes: [{ id, type: "mod-obj", operations: [{ type: "set", attr: "opacity", val: 0.4 }] }],
+  });
+  const undone = await post("history/undo");
+  const bookkeeping = {
+    baseRevision: undone.revision, commitId: "register-bounds",
+    changes: [{ type: "reg-objects", "page-id": opened.runtime.pages.scr_roundtrip.pres_desktop, shapes: [id] }],
+  };
+  const saved = await post("penpot/commit", bookkeeping);
+  assert.deepEqual(saved.operationTypes, []);
+  assert.equal(saved.revision, undone.revision);
+  assert.equal((await post("penpot/commit", bookkeeping)).duplicate, true);
+
+  assert.equal((await post("history/redo")).revision, edit.revision);
+  assert.equal(onlyScreen(service.backend.snapshot).presentations[0].nodes.node_rectangle.opacity, 0.4);
+  assert.equal((await post("history/undo")).revision, undone.revision);
+  await assert.rejects(service.backend.undo(), { code: "nothing_to_undo" });
+});
+
+test("saving the current font family after Undo keeps its rename available for Redo", async (context) => {
+  const packagePath = await copyFixture();
+  const backend = new LocalPackageBackend();
+  context.after(async () => {
+    await backend.close();
+    await rm(dirname(packagePath), { recursive: true, force: true });
+  });
+  const { fontId } = await addEmbeddedFont(packagePath);
+  await backend.open(packagePath);
+  const renamed = await backend.updateFontFamily(fontId, "Renamed Sans");
+  await backend.undo();
+  const restored = assetEntry(backend.snapshot).fonts[0];
+  const saved = await backend.updateFontFamily(restored.id, restored.family);
+  assert.deepEqual(saved.changedFiles, []);
+  assert.deepEqual(saved.deletedFiles, []);
+  assert.equal((await backend.redo()).revision, renamed.revision);
+  assert.equal(assetEntry(backend.snapshot).fonts[0].family, "Renamed Sans");
+
+  await backend.undo();
+  await backend.updateFontFamily(restored.id, "Another Sans");
+  await assert.rejects(backend.redo(), { code: "nothing_to_redo" });
 });
 
 test("an agent's tokens.css edit reloads into the App with resolved bound attributes", async (context) => {
@@ -560,52 +622,25 @@ test("upload sessions cannot cross Package session boundaries", async (context) 
   assert.equal(accepted.status, 200);
 });
 
-test("the local HTTP bridge exposes shared domain view models", async (context) => {
+test("the local HTTP bridge rejects removed UI routes and applies canonical operations", async (context) => {
   const packagePath = await copyFixture();
   const service = await serveLocalPackage({ packagePath, port: 0 });
   context.after(() => service.close());
 
-  const overview = await fetch(`${service.url}/v1/ui/overview`).then(
+  const workspace = await fetch(`${service.url}/v1/workspace`).then(
     (response) => response.json(),
   );
-  assert.equal(overview.package.name, "SmallPen Round Trip");
-  assert.equal(overview.counts.screens, 1);
-  assert.equal(overview.screens[0].presentations[0].id, "pres_desktop");
+  assert.equal(workspace.manifest.name, "SmallPen Round Trip");
+  assert.equal(workspace.manifest.entries.screens.length, 1);
 
-  const design = await fetch(
-    `${service.url}/v1/ui/design?screen=scr_roundtrip&presentation=pres_desktop`,
-  ).then((response) => response.json());
-  assert.equal(design.selection.screenId, "scr_roundtrip");
-  assert.equal(design.projection.rootId, "node_canvas");
-  assert.equal(design.selectorOptions.screens.length, 1);
-
-  const compare = await fetch(`${service.url}/v1/ui/compare`, {
-    body: JSON.stringify({
-      selectors: [
-        { presentationId: "pres_desktop", screenId: "scr_roundtrip" },
-        { presentationId: "pres_desktop", screenId: "scr_roundtrip" },
-      ],
-    }),
-    headers: { "content-type": "application/json" },
-    method: "POST",
-  }).then((response) => response.json());
-  assert.equal(compare.items.length, 2);
-
-  const repair = await fetch(`${service.url}/v1/ui/repair`);
-  assert.equal(repair.status, 200);
-  const tokens = await fetch(`${service.url}/v1/ui/tokens`).then((response) =>
-    response.json(),
-  );
-  assert.equal(tokens.revision, overview.package.revision);
-  assert.ok(Array.isArray(tokens.tokens));
-  for (const removed of ["catalog", "design-system", "requirements", "canvas"]) {
+  for (const removed of ["overview", "design", "compare", "tokens", "repair", "evidence", "catalog", "design-system", "requirements", "canvas"]) {
     const response = await fetch(`${service.url}/v1/ui/${removed}`);
     assert.equal(response.status, 404, removed);
   }
 
   const operationResponse = await fetch(`${service.url}/v1/operations`, {
     body: JSON.stringify({
-      baseRevision: overview.package.revision,
+      baseRevision: workspace.revision,
       batchId: "workspace-view-canonical-operation",
       operations: [
         {

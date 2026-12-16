@@ -11,6 +11,13 @@ import { serveLocalPackage } from "@smallpen/background";
 import { openPackage } from "@smallpen/local-package";
 import { servePenpotFrontend } from "@smallpen/web";
 
+import {
+  pageHtml,
+  screenOf,
+  presentationOf,
+  nodeOf,
+} from "../test/helpers/named.mjs";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const repositoryRoot = join(root, "..");
@@ -28,67 +35,17 @@ async function runCli(args) {
   return JSON.parse(stdout);
 }
 
-async function waitForNodeField(screenPath, nodeId, field, expected) {
-  const deadline = Date.now() + 10_000;
+async function waitForPage(screenPath, expected) {
+  const deadline = Date.now() + 12000;
   while (Date.now() < deadline) {
-    const screen = JSON.parse(await readFile(screenPath, "utf8"));
-    if (screen.presentations[0].nodes[nodeId]?.[field] === expected) return;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert.fail(
-    `Penpot ${nodeId}.${field} edit was not written to ${screenPath}`,
-  );
-}
-
-async function waitForNavigateInteraction(screenPath, nodeId) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const screen = JSON.parse(await readFile(screenPath, "utf8"));
-    const interaction =
-      screen.presentations[0].nodes[nodeId]?.interactions?.[0];
-    if (
-      interaction?.["action-type"] === "navigate" &&
-      interaction.destination
-    ) {
-      return interaction;
+    try {
+      if (expected.test(await readFile(screenPath, "utf8"))) return;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  assert.fail(`Penpot navigate interaction was not written to ${screenPath}`);
-}
-
-async function waitForPrototypeFlow(screenPath) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const screen = JSON.parse(await readFile(screenPath, "utf8"));
-    const flow = screen.presentations[0].prototypeFlows?.[0];
-    if (flow?.name === "Flow 1" && flow.startingNodeId === "node_canvas") {
-      return flow;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert.fail(`Penpot Flow start was not written to ${screenPath}`);
-}
-
-async function waitForThemeNames(packagePath, expected) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const manifest = JSON.parse(
-      await readFile(join(packagePath, "manifest.json"), "utf8"),
-    );
-    const entry = manifest.entries.tokens[0];
-    if (entry) {
-      const library = JSON.parse(
-        await readFile(join(packagePath, entry), "utf8"),
-      );
-      const names = library.themes.map(({ group }) => group);
-      if (expected.every((name) => names.includes(name))) return library;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert.fail(
-    `Theme names were not written to ${packagePath}: ${expected.join(", ")}`,
-  );
+  assert.fail(`Expected ${expected} in ${screenPath}`);
 }
 
 async function waitForRenderer(backgroundUrl, expected) {
@@ -130,68 +87,23 @@ async function expandCanvas(page) {
 async function main() {
   const parent = await mkdtemp(join(tmpdir(), "smallpen-penpot-e2e-"));
   const packagePath = join(parent, "roundtrip.smallpen");
-  const screenPath = join(packagePath, "screens", "roundtrip.json");
-  const flowIntentPath = join(parent, "flow-intent.json");
-  const modifyBatchPath = join(parent, "modify-batch.json");
+  const screenPath = join(packagePath, "pages", "Round Trip.html");
   await cp(fixture, packagePath, { recursive: true });
-  const screen = JSON.parse(await readFile(screenPath, "utf8"));
-  const presentation = screen.presentations[0];
-  presentation.rootIds = [presentation.rootId, "node_destination"];
-  presentation.nodes.node_canvas.children.push("node_viewer_text");
-  presentation.nodes.node_rectangle.visible = true;
-  presentation.nodes.node_viewer_text = {
-    children: [],
-    fills: [{ color: "#111827", type: "solid" }],
-    height: 32,
-    id: "node_viewer_text",
-    name: "Viewer Text",
-    text: "Viewer text without cached layout",
-    textStyle: {
-      fontFamily: "Inter",
-      fontId: "gfont-inter",
-      fontSize: 20,
-      fontVariantId: "regular",
-      fontWeight: 400,
-      lineHeight: 1.2,
-    },
-    type: "TEXT",
-    width: 360,
-    x: 80,
-    y: 248,
-  };
-  presentation.nodes.node_destination = {
-    children: ["node_destination_text"],
-    fills: [{ color: "#0f766e", type: "solid" }],
-    height: 600,
-    id: "node_destination",
-    interactions: [],
-    name: "Destination",
-    type: "FRAME",
-    width: 800,
-    x: 960,
-    y: 0,
-  };
-  presentation.nodes.node_destination_text = {
-    children: [],
-    fills: [{ color: "#ffffff", type: "solid" }],
-    height: 40,
-    id: "node_destination_text",
-    name: "Destination label",
-    text: "Destination screen",
-    textStyle: {
-      fontFamily: "Inter",
-      fontId: "gfont-inter",
-      fontSize: 28,
-      fontVariantId: "600",
-      fontWeight: 600,
-      lineHeight: 1.2,
-    },
-    type: "TEXT",
-    width: 320,
-    x: 80,
-    y: 80,
-  };
-  await writeFile(screenPath, JSON.stringify(screen, null, 2));
+  const initial = await readFile(screenPath, "utf8");
+  await writeFile(
+    screenPath,
+    initial.replace(
+      "</body>",
+      '<p data-name="Viewer Text" class="left-[80px] top-[248px] w-[360px] h-[32px] text-[20px] text-[#111827]">Viewer text without cached layout</p></body>',
+    ),
+  );
+  await writeFile(
+    join(packagePath, "pages", "Destination.html"),
+    pageHtml(
+      '<body data-name="Destination" class="w-[800px] h-[600px] bg-[#0f766e]"><p data-name="Destination label" class="left-[80px] top-[80px] w-[360px] h-[40px] text-white text-[28px]">Destination screen</p></body>',
+      { title: "Destination" },
+    ),
+  );
 
   const background = await serveLocalPackage({ packagePath, port: 0 });
   const web = await servePenpotFrontend({
@@ -204,6 +116,7 @@ async function main() {
     const page = await browser.newPage({
       viewport: { height: 900, width: 1440 },
     });
+    page.setDefaultTimeout(12000);
     const pageErrors = [];
     const pageConsoleErrors = [];
     const failedResponses = [];
@@ -279,28 +192,12 @@ async function main() {
       .click();
     await page.getByRole("tab", { name: "Prototype" }).click();
     await page.getByRole("button", { name: "Add interaction" }).click();
-    await page.getByRole("button", { name: "Options" }).click();
-    await page.getByRole("searchbox", { name: "Destination" }).click();
-    await page
-      .getByRole("option", { name: "Destination", exact: true })
-      .click();
-    let interaction;
-    try {
-      interaction = await waitForNavigateInteraction(
-        screenPath,
-        "node_rectangle",
-      );
-    } catch (error) {
-      throw new Error(
-        `${error.message}\n` +
-          `page errors: ${pageErrors.map(String).join("\n")}\n` +
-          `console errors: ${pageConsoleErrors.join("\n")}\n` +
-          `failed responses: ${JSON.stringify(failedResponses)}`,
-        { cause: error },
-      );
-    }
-    const flow = await waitForPrototypeFlow(screenPath);
-    assert.equal(flow.name, "Flow 1");
+    const panel = page.getByTestId("right-sidebar");
+    await panel.getByPlaceholder("Destination").click();
+    await page.getByText("Pages / Destination", { exact: true }).click();
+    await panel.getByRole("button", { name: "Save", exact: true }).click();
+    await waitForPage(screenPath, /data-click="Destination"/);
+    await waitForPage(screenPath, /data-flow="Flow 1"/);
 
     // Exercise Penpot's unchanged page-level Prototype UI: with no selected
     // shape it lists every Flow start and previews from the Flow's play button.
@@ -355,92 +252,48 @@ async function main() {
     const workspaceSnapshot = await fetch(
       `${background.url}/v1/workspace`,
     ).then((response) => response.json());
-    const rectangleId =
-      workspaceSnapshot.runtime.nodes.scr_roundtrip.pres_desktop.node_rectangle;
-    const viewerTextId =
-      workspaceSnapshot.runtime.nodes.scr_roundtrip.pres_desktop
-        .node_viewer_text;
+    const model = await openPackage(packagePath);
+    const source = screenOf(model, "Round Trip");
+    const presentation = presentationOf(source);
+    const ids = workspaceSnapshot.runtime.nodes[source.id][presentation.id];
+    const rectangle = nodeOf(presentation, "Editable Rectangle");
+    const rectangleId = ids[rectangle.id];
+    const viewerTextId = ids[nodeOf(presentation, "Viewer Text").id];
+    const destination = screenOf(model, "Destination");
+    const target = presentationOf(destination);
     const destinationId =
-      workspaceSnapshot.runtime.nodes.scr_roundtrip.pres_desktop
-        .node_destination;
-    assert.equal(interaction.destination, destinationId);
-    const viewerText = viewer.locator(`#shape-${viewerTextId}:visible`).first();
+      workspaceSnapshot.runtime.nodes[destination.id][target.id][target.rootId];
+    assert.equal(rectangle.interactions[0].destination, destinationId);
+    const player = viewer.locator("#viewer-section");
+    const viewerText = player.locator(`#shape-${viewerTextId}:visible`).first();
     await viewerText.getByText("Viewer text without cached layout").waitFor();
     assert.equal(await viewerText.locator("foreignObject").count(), 1);
     await viewer.screenshot({
       path: "/tmp/smallpen-penpot-viewer-dashboard.png",
     });
-    await viewer.locator(`#shape-${rectangleId}:visible`).first().click();
-    await viewer.locator(`#shape-${destinationId}:visible`).first().waitFor({
+    await player.locator(`#shape-${rectangleId}:visible`).first().click();
+    await player.locator(`#shape-${destinationId}:visible`).first().waitFor({
       timeout: 10_000,
     });
-    await viewer.getByText("Destination screen", { exact: true }).waitFor();
+    await player.getByText("Destination screen", { exact: true }).waitFor();
     await viewer.screenshot({
       path: "/tmp/smallpen-penpot-viewer-destination.png",
     });
     await viewer.close();
 
     await page.getByRole("tab", { name: "Tokens" }).click();
-    await page.getByTestId("smallpen-tokens-toolbar-button").click();
-    const matrix = page.getByTestId("smallpen-token-matrix");
-    await matrix.waitFor();
-    await matrix.getByRole("button", { exact: true, name: "Theme" }).waitFor();
-    await matrix.getByText("Default", { exact: true }).waitFor();
-    const addTheme = matrix.getByRole("button", { name: "Add mode" });
-    await addTheme.click();
-    await matrix
-      .getByRole("button", { exact: true, name: "Theme-1" })
-      .waitFor();
-    await addTheme.click();
-    await matrix
-      .getByRole("button", { exact: true, name: "Theme-2" })
-      .waitFor();
-    const tokenLibrary = await waitForThemeNames(packagePath, [
-      "Theme",
-      "Theme-1",
-      "Theme-2",
-    ]);
-    assert.deepEqual(
-      tokenLibrary.sets.map(({ name }) => name),
-      ["Theme/Default", "Theme-1/Default", "Theme-2/Default"],
-    );
-    await matrix.getByRole("button", { exact: true, name: "Close" }).click();
+    await page.getByTestId("tokens-sidebar").waitFor();
     await page.getByRole("tab", { name: "Layers" }).click();
 
     await expandCanvas(page);
+    const beforeAdd = await readFile(screenPath, "utf8");
+    const added =
+      '<div data-shape="ellipse" data-name="CLI Live Node" class="left-[420px] top-[180px] w-[160px] h-[64px]"></div>';
     await writeFile(
-      flowIntentPath,
-      JSON.stringify({
-        baseRevision: (await openPackage(packagePath)).revision,
-        batchId: "live-create-1",
-        operations: [
-          {
-            type: "add-presentation-node",
-            screenId: "scr_roundtrip",
-            presentationId: "pres_desktop",
-            parentId: "node_canvas",
-            node: {
-              children: [],
-              height: 64,
-              id: "node_cli_live",
-              name: "CLI Live Node",
-              type: "ELLIPSE",
-              width: 160,
-              x: 420,
-              y: 180,
-            },
-          },
-        ],
-      }),
+      screenPath,
+      beforeAdd.replace("</body>", added + "\n</body>"),
     );
-    const created = await runCli([
-      "advanced",
-      "apply",
-      packagePath,
-      "--batch",
-      flowIntentPath,
-      "--json",
-    ]);
+    assert.equal((await runCli(["check", packagePath, "--json"])).ok, true);
     await page.waitForTimeout(2000);
     await page.getByTestId("viewport").waitFor({ timeout: 30_000 });
     await expandCanvas(page);
@@ -449,35 +302,14 @@ async function main() {
       .filter({ hasText: "CLI Live Node" })
       .waitFor({ timeout: 30_000 });
 
+    const moved =
+      '<div data-shape="ellipse" data-name="CLI Synced Node" class="left-[560px] top-[260px] w-[160px] h-[64px] opacity-[0.42]"></div>';
     await writeFile(
-      modifyBatchPath,
-      JSON.stringify({
-        baseRevision: created.revision,
-        batchId: "live-modify-1",
-        operations: [
-          {
-            changes: {
-              name: "CLI Synced Node",
-              opacity: 0.42,
-              x: 560,
-              y: 260,
-            },
-            nodeId: "node_cli_live",
-            presentationId: "pres_desktop",
-            screenId: "scr_roundtrip",
-            type: "update-presentation-node",
-          },
-        ],
-      }),
+      screenPath,
+      (await readFile(screenPath, "utf8")).replace(added, moved),
     );
-    const modified = await runCli([
-      "advanced",
-      "apply",
-      packagePath,
-      "--batch",
-      modifyBatchPath,
-      "--json",
-    ]);
+    assert.equal((await runCli(["check", packagePath, "--json"])).ok, true);
+    const modified = await openPackage(packagePath);
     await page.waitForTimeout(2000);
     await page.getByTestId("viewport").waitFor({ timeout: 30_000 });
     await expandCanvas(page);
@@ -485,6 +317,7 @@ async function main() {
       .getByTestId("layer-row")
       .filter({ hasText: "CLI Synced Node" });
     await syncedLayer.waitFor({ timeout: 30_000 });
+    await page.getByRole("tab", { name: "Design", exact: true }).click();
     await syncedLayer.click();
     const opacity = page
       .locator('section[aria-label="Layer menu section"] input[type="text"]')
@@ -492,12 +325,16 @@ async function main() {
     assert.equal(await opacity.inputValue(), "42");
     await opacity.fill("77");
     await opacity.press("Enter");
-    await waitForNodeField(screenPath, "node_cli_live", "opacity", 0.77);
+    await waitForPage(
+      screenPath,
+      /data-name="CLI Synced Node"[^>]*opacity-\[0\.77\]/,
+    );
     await page.waitForTimeout(500);
     const readBack = await openPackage(packagePath);
-    const cliNode =
-      readBack.entries["screens/roundtrip.json"].presentations[0].nodes
-        .node_cli_live;
+    const cliNode = nodeOf(
+      presentationOf(readBack, "Round Trip"),
+      "CLI Synced Node",
+    );
     assert.match(readBack.revision, /^[a-f0-9]{64}$/);
     assert.notEqual(readBack.revision, modified.revision);
     assert.deepEqual(

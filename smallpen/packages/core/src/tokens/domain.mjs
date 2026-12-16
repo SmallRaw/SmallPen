@@ -1,171 +1,11 @@
-import { SMALLPEN_FORMAT_CAPABILITIES } from "../capabilities.mjs";
 import { fail } from "../errors.mjs";
-import { isRecord, isReservedKey } from "../internal.mjs";
+import { isRecord } from "../internal.mjs";
 import {
   expectedValue,
   expectedValueText,
-  TOKEN_TYPES,
   tokenAliasPath,
   tokenValueMatchesType,
 } from "./schema.mjs";
-
-const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
-
-function assetReference(value, path) {
-  if (value === undefined) return undefined;
-  if (
-    !isRecord(value) ||
-    Object.keys(value).length !== 2 ||
-    typeof value.assetId !== "string" ||
-    value.assetId.length === 0 ||
-    typeof value.packageId !== "string" ||
-    !value.packageId.startsWith("pkg_") ||
-    !ID_PATTERN.test(value.packageId)
-  ) {
-    fail("invalid_asset_reference", `${path} must contain Package and asset ids`, {
-      path,
-    });
-  }
-  return structuredClone(value);
-}
-
-function extension(value, path) {
-  const extensions = value.$extensions;
-  const smallpen = isRecord(extensions) ? extensions.smallpen : undefined;
-  if (!isRecord(smallpen)) {
-    fail(
-      "missing_token_id",
-      `${path} requires $extensions.smallpen.id`,
-      { path: `${path}.$extensions.smallpen.id` },
-    );
-  }
-  const fields = new Set([
-    "deprecated",
-    "draft",
-    "id",
-    "overrideOf",
-    "replacement",
-    "visibility",
-  ]);
-  const unsupported = Object.keys(smallpen).filter((field) => !fields.has(field));
-  if (unsupported.length > 0) {
-    fail(
-      "unsupported_token_extension",
-      `${path} contains unsupported SmallPen extension field ${unsupported[0]}`,
-      { fields: unsupported, path: `${path}.$extensions.smallpen` },
-    );
-  }
-  if (
-    typeof smallpen.id !== "string" ||
-    !smallpen.id.startsWith("tok_") ||
-    !ID_PATTERN.test(smallpen.id)
-  ) {
-    fail("invalid_token_id", `${path} requires a permanent tok_ id`, {
-      path: `${path}.$extensions.smallpen.id`,
-      value: smallpen.id,
-    });
-  }
-  if (
-    smallpen.visibility !== undefined &&
-    smallpen.visibility !== "private" &&
-    smallpen.visibility !== "public"
-  ) {
-    fail("invalid_token_visibility", `${path} visibility is invalid`, {
-      path: `${path}.$extensions.smallpen.visibility`,
-    });
-  }
-  for (const field of ["deprecated", "draft"]) {
-    if (smallpen[field] !== undefined && typeof smallpen[field] !== "boolean") {
-      fail("invalid_token_extension", `${path} ${field} must be boolean`, {
-        path: `${path}.$extensions.smallpen.${field}`,
-      });
-    }
-  }
-  return {
-    deprecated: smallpen.deprecated === true,
-    draft: smallpen.draft === true,
-    id: smallpen.id,
-    overrideOf: assetReference(
-      smallpen.overrideOf,
-      `${path}.$extensions.smallpen.overrideOf`,
-    ),
-    replacement: assetReference(
-      smallpen.replacement,
-      `${path}.$extensions.smallpen.replacement`,
-    ),
-    visibility: smallpen.visibility === "private" ? "private" : "public",
-  };
-}
-
-function visitDtcgGroup(value, segments, inheritedType, filePath, state) {
-  const declaredType =
-    typeof value.$type === "string" ? value.$type : inheritedType;
-  for (const [name, child] of Object.entries(value)) {
-    if (name.startsWith("$")) continue;
-    if (isReservedKey(name)) {
-      fail(
-        "invalid_token_path",
-        `${filePath}:${[...segments, name].join(".")} uses a reserved name`,
-        { path: `${filePath}:${[...segments, name].join(".")}` },
-      );
-    }
-    if (!isRecord(child)) {
-      fail(
-        "invalid_token_group",
-        `${filePath}:${[...segments, name].join(".")} must contain an object`,
-      );
-    }
-    const pathSegments = [...segments, name];
-    const tokenPath = pathSegments.join(".");
-    const semanticPath = `${filePath}:${tokenPath}`;
-    if (Object.hasOwn(child, "$value")) {
-      const type = typeof child.$type === "string" ? child.$type : declaredType;
-      if (!TOKEN_TYPES.has(type)) {
-        fail(
-          "invalid_token_type",
-          `Unsupported token type ${JSON.stringify(type ?? null)} at ${semanticPath}. ` +
-            `Set $type to one of: ${SMALLPEN_FORMAT_CAPABILITIES.canonicalPackage.tokenTypes.join(", ")}`,
-          {
-            allowedValues: [...SMALLPEN_FORMAT_CAPABILITIES.canonicalPackage.tokenTypes],
-            path: `${semanticPath}.$type`,
-            type,
-          },
-        );
-      }
-      const metadata = extension(child, semanticPath);
-      if (state.tokens.has(metadata.id)) {
-        fail("duplicate_token_id", `Duplicate Token id: ${metadata.id}`, {
-          path: semanticPath,
-          tokenId: metadata.id,
-        });
-      }
-      if (state.byPath.has(tokenPath)) {
-        fail("duplicate_token_path", `Duplicate Token path: ${tokenPath}`, {
-          path: semanticPath,
-        });
-      }
-      const token = {
-        deprecated: metadata.deprecated,
-        description:
-          typeof child.$description === "string" ? child.$description : undefined,
-        draft: metadata.draft,
-        filePath,
-        group: segments.join("."),
-        id: metadata.id,
-        overrideOf: metadata.overrideOf,
-        path: tokenPath,
-        rawValue: structuredClone(child.$value),
-        replacement: metadata.replacement,
-        type,
-        visibility: metadata.visibility,
-      };
-      state.tokens.set(token.id, token);
-      state.byPath.set(token.path, token);
-      continue;
-    }
-    visitDtcgGroup(child, pathSegments, declaredType, filePath, state);
-  }
-}
 
 function addPenpotLibraryTokens(library, filePath, state) {
   for (const tokenSet of library.sets) {
@@ -197,33 +37,16 @@ function addPenpotLibraryTokens(library, filePath, state) {
   }
 }
 
-// Every Token name in a Package's token entries as {id, name, set?,
-// filePath}. It reads the raw entries, so it also sees a DTCG Token nested
-// inside another Token, which loading skips.
 export function listTokenNames(manifest, entries) {
   const names = [];
-  const visit = (value, segments, filePath) => {
-    for (const [key, child] of Object.entries(value)) {
-      if (key.startsWith("$") || !isRecord(child)) continue;
-      const path = [...segments, key];
-      if (Object.hasOwn(child, "$value")) {
-        names.push({ filePath, id: child.$extensions?.smallpen?.id, name: path.join(".") });
-      }
-      visit(child, path, filePath);
-    }
-  };
   for (const filePath of manifest.entries.tokens) {
     const value = entries[filePath];
-    if (!isRecord(value)) continue;
-    if (Array.isArray(value.sets) && Array.isArray(value.themes)) {
-      for (const tokenSet of value.sets) {
-        for (const token of tokenSet?.tokens ?? []) {
-          if (typeof token?.name !== "string") continue;
-          names.push({ filePath, id: token.id, name: token.name, set: tokenSet.name });
-        }
+    if (!isRecord(value) || !Array.isArray(value.sets)) continue;
+    for (const tokenSet of value.sets) {
+      for (const token of tokenSet?.tokens ?? []) {
+        if (typeof token?.name !== "string") continue;
+        names.push({ filePath, id: token.id, name: token.name, set: tokenSet.name });
       }
-    } else {
-      visit(value, [], filePath);
     }
   }
   return names;
@@ -332,14 +155,10 @@ export function parseTokenEntries(manifest, entries) {
   const state = { byPath: new Map(), tokens: new Map() };
   for (const entry of manifest.entries.tokens) {
     const value = entries[entry];
-    if (!isRecord(value)) {
-      fail("invalid_token_file", `${entry} must contain an object`, { entry });
+    if (!isRecord(value) || !Array.isArray(value.sets) || !Array.isArray(value.themes)) {
+      fail("invalid_token_file", `${entry} must contain a Token Library object`, { entry });
     }
-    if (Array.isArray(value.sets) && Array.isArray(value.themes)) {
-      addPenpotLibraryTokens(value, entry, state);
-    } else {
-      visitDtcgGroup(value, [], undefined, entry, state);
-    }
+    addPenpotLibraryTokens(value, entry, state);
   }
   for (const token of state.tokens.values()) {
     if (token.rawValue !== undefined) {

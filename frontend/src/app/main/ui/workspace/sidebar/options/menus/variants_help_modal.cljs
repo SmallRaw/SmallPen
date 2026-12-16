@@ -16,8 +16,11 @@
    [app.main.ui.ds.foundations.typography.heading :refer [heading*]]
    [app.main.ui.ds.foundations.typography.text :refer [text*]]
    [app.util.dom :as dom]
-   [app.util.i18n :as i18n :refer [tr]]
-   [rumext.v2 :as mf]))
+   [app.util.i18n :refer [tr]]
+   [app.util.keyboard :as k]
+   [goog.events :as events]
+   [rumext.v2 :as mf])
+  (:import goog.events.EventType))
 
 (mf/defc variants-help-modal
   {::mf/register modal/components
@@ -33,9 +36,20 @@
            (when (= (dom/get-target event) (dom/get-current-target event))
              (modal/hide!))))]
 
+    (mf/with-effect []
+      (let [handle-keydown (fn [event]
+                             (when (k/esc? event)
+                               (dom/stop-propagation event)
+                               (modal/hide!)))
+            key            (events/listen js/document EventType.KEYDOWN handle-keydown true)]
+        (fn [] (events/unlistenByKey key))))
+
     [:div {:class (stl/css :modal-overlay)
            :on-click close-dialog-outside}
-     [:div {:class (stl/css :modal-dialog)}
+     [:div {:class (stl/css :modal-dialog)
+            :role "dialog"
+            :aria-modal true
+            :aria-label (tr "workspace.options.component.variants-help-modal.title")}
       [:> icon-button* {:on-click on-close
                         :class (stl/css :modal-close-btn)
                         :icon i/close

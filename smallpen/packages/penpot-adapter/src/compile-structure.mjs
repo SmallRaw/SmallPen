@@ -518,10 +518,7 @@ export function withoutLayoutOffset(snapshot, change) {
   const offset = change?.["smallpen-layout-offset"];
   if (offset === undefined || offset === null) return change;
   const pageId = String(change.pageId ?? change["page-id"] ?? "");
-  if (
-    pageId !== String(snapshot.runtime?.componentsPage) &&
-    pageId !== String(snapshot.runtime?.designSystemPage)
-  ) {
+  if (pageId !== String(snapshot.runtime?.componentsPage)) {
     const unshifted = { ...change };
     delete unshifted["smallpen-layout-offset"];
     return unshifted;

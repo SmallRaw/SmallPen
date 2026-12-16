@@ -10,20 +10,18 @@
    [app.main.store :as st]
    [app.main.ui.ds.foundations.assets.icon :as i :refer [icon*]]
    [app.util.dom :as dom]
-   [app.util.i18n :as i18n :refer [tr]]
+   [app.util.i18n :refer [tr]]
    [clojure.string :as str]
    [rumext.v2 :as mf]))
 
-(defn label
-  [zh en]
-  (if (str/starts-with? (i18n/get-current) "zh") zh en))
-
+;; Match English and Chinese user-authored category prefixes (written as escapes
+;; so static i18n checks distinguish package data matching from UI strings).
 (defn- category
   [component]
   (let [prefix (some-> component :category (str/split #"/") first str/trim str/lower-case)]
     (case prefix
-      ("basic" "base" "foundation" "primitive" "基础" "基础组件") :basic
-      ("business" "业务" "业务组件") :business
+      ("basic" "base" "foundation" "primitive" "\u57fa\u7840" "\u57fa\u7840\u7ec4\u4ef6") :basic
+      ("business" "\u4e1a\u52a1" "\u4e1a\u52a1\u7ec4\u4ef6") :business
       :other)))
 
 (defn- variant-label
@@ -32,7 +30,7 @@
                        (when-let [value (get (:selection variant) (keyword id))]
                          (get labels (keyword value) value)))
                      (:axes component))]
-    (if (seq values) (str/join " · " values) (label "默认" "Default"))))
+    (if (seq values) (str/join " · " values) (tr "smallpen.preview.default-variant"))))
 
 (defn- item-key
   [item]
@@ -78,9 +76,9 @@
         variants   (:variants component)
         variant    (or (some #(when (= @variant* (:id %)) %) variants)
                        (first variants))
-        groups     [[(label "基础组件" "Base components") (filter #(= :basic (category %)) (:components catalog))]
-                    [(label "业务组件" "Business components") (filter #(= :business (category %)) (:components catalog))]
-                    [(label "其他组件" "Other components") (filter #(= :other (category %)) (:components catalog))]
+        groups     [[(tr "smallpen.preview.group.base") (filter #(= :basic (category %)) (:components catalog))]
+                    [(tr "smallpen.preview.group.business") (filter #(= :business (category %)) (:components catalog))]
+                    [(tr "smallpen.preview.group.other") (filter #(= :other (category %)) (:components catalog))]
                     ["Token" (:tokens catalog)]]
         query      (str/lower-case (str/trim @search*))]
 
@@ -114,7 +112,7 @@
     [:section {:class (stl/css :preview)
                :data-testid "smallpen-component-preview"}
      [:header {:class (stl/css :header)}
-      [:h1 (label "组件预览" "Component preview")]
+      [:h1 (tr "smallpen.preview.title")]
       [:div {:class (stl/css :themes)}
        (for [[group options] (group-by :group (:themes catalog))
              :let [active (:path (some #(when (:active %) %) options))
@@ -123,18 +121,18 @@
           [:span group]
           [:> choices* {:title group
                         :options (cond-> choices
-                                   (nil? active) (conj ["" (label "项目默认" "Project default")]))
+                                   (nil? active) (conj ["" (tr "smallpen.preview.project-default")]))
                         :value (or (get themes group) active "")
                         :on-change #(if (seq %)
                                       (swap! themes* assoc group %)
                                       (swap! themes* dissoc group))}]])
        (when (seq themes)
          [:button {:type "button" :class (stl/css :reset) :on-click #(reset! themes* {})}
-          (label "重置主题" "Reset themes")])]
+          (tr "smallpen.preview.reset-themes")])]
       [:button {:type "button"
                 :class (stl/css :close)
                 :on-click #(st/emit! (dw/remove-layout-flag :smallpen-component-preview))}
-       (label "返回画布" "Back to canvas")]]
+       (tr "smallpen.preview.back-to-canvas")]]
 
      (when @error* [:p {:role "alert"} @error*])
      (when (and (nil? catalog) (nil? @error*))
@@ -145,11 +143,11 @@
          [:div {:class (stl/css :search)}
           [:> icon* {:icon-id i/search :size "s" :aria-hidden true}]
           [:input {:type "search"
-                   :aria-label (label "搜索" "Search")
-                   :placeholder (label "搜索组件或 Token" "Search components or tokens")
+                   :aria-label (tr "smallpen.preview.search")
+                   :placeholder (tr "smallpen.preview.search-placeholder")
                    :value @search*
                    :on-change #(reset! search* (dom/get-target-val %))}]]
-         [:nav {:aria-label (label "组件和 Token" "Components and tokens")}
+         [:nav {:aria-label (tr "smallpen.preview.catalog-label")}
           (for [[title items] groups
                 :let [matches (filter #(str/includes? (str/lower-case (or (:name %) (:path %))) query) items)]
                 :when (seq matches)]
@@ -166,7 +164,7 @@
                 (or (:name entry) (:path entry))])])]]
         [:article {:class (stl/css :specimen)}
          (if (nil? item)
-           [:p (label "项目里还没有组件或 Token。" "This project has no components or tokens yet.")]
+           [:p (tr "smallpen.preview.empty")]
            [:*
             [:header {:class (stl/css :specimen-heading)}
              [:div
@@ -198,8 +196,8 @@
               [:footer {:class (stl/css :variants)}
                (when (seq variants)
                  [:div {:class (stl/css :variant-control)}
-                  [:span (label "变体" "Variant")]
-                  [:> choices* {:title (label "组件变体" "Component variant")
+                  [:span (tr "smallpen.preview.variant")]
+                  [:> choices* {:title (tr "smallpen.preview.variant-label")
                                 :options (mapv (fn [candidate]
                                                  [(:id candidate) (variant-label component candidate)])
                                                variants)

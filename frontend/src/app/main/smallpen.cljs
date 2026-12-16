@@ -44,10 +44,7 @@
 (def directory-upload-form sp-backend/directory-upload-form)
 (def import-package! sp-backend/import-package!)
 (def open-packages sp-backend/open-packages)
-(def import-tokens! sp-backend/import-tokens!)
 
-(def figma-paste sp-workspace/figma-paste)
-(def workspace-snapshot sp-workspace/workspace-snapshot)
 (def current-revision sp-workspace/current-revision)
 
 (def generated-page? sp-sync/generated-page?)
@@ -81,7 +78,6 @@
        (fn [id]
          (sp-backend/package-endpoint (str "/v1/font/" id))))
       (reset! sp-backend/workspace-promise nil)
-      (when (and (or file-id package-session-id)
-                 (not (sp-runtime/design-system-route?)))
+      (when (or file-id package-session-id)
         (sp-workspace/workspace))
       (sp-sync/start-events!))))

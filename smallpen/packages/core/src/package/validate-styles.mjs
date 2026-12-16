@@ -465,7 +465,17 @@ export const TYPOGRAPHY_OVERRIDE_FIELDS = new Set(["fontFamily", "fontSize", "fo
 export function validateNodeChange(field, value, nodeId) {
   const path = `${nodeId}.${field}`;
   if (value === null && OPTIONAL_NODE_FIELDS.has(field)) return;
-  if (field === "appliedTokens") {
+  if (field === "fillRule") {
+    if (!["evenodd", "nonzero"].includes(value)) fail("invalid_fill_rule", "Expected evenodd or nonzero");
+  } else if (field === "bool-type") {
+    if (!["union", "difference", "intersection", "exclude"].includes(value)) {
+      fail("invalid_boolean_operation", `${path} must be union, difference, intersection or exclude`);
+    }
+  } else if (field === "type") {
+    if (!["GROUP", "PATH", "RECTANGLE", "ELLIPSE", "TEXT", "IMAGE"].includes(value)) {
+      fail("invalid_shape_conversion", `Invalid conversion target at ${path}`);
+    }
+  } else if (field === "appliedTokens") {
     validateAppliedTokens(value, path);
   } else if (field === "typography-overrides") {
     if (!Array.isArray(value) || new Set(value).size !== value.length || !value.every((name) => TYPOGRAPHY_OVERRIDE_FIELDS.has(name))) {

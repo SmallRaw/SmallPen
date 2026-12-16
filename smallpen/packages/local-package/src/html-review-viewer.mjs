@@ -26,22 +26,50 @@ const initial=data.defaultPage||data.starts.find(start=>start.status==="resolved
 el("coverage").textContent=data.coverage.pageCount+" pages · "+data.coverage.versionCount+" versions · "+data.coverage.resolvedLinks+"/"+data.coverage.linkCount+" links · "+data.coverage.unresolvedCount+" unresolved";
 // What a link does, as the App's prototype plays it.
 function act(link){
- if(link.action==="navigate")show(link.targetPage);
+ if(link.outcomes?.length){
+   if(document.querySelector("dialog[open]"))return;
+   const dialog=document.createElement("dialog");
+   dialog.append(text("h2",link.name));
+   for(const item of [{label:link.result||byId.get(link.targetPage).name,targetPage:link.targetPage},...link.outcomes]){
+     const choice=text("button",item.label);
+     choice.onclick=()=>{dialog.close();show(item.targetPage)};
+     dialog.append(choice);
+   }
+   dialog.onclose=()=>dialog.remove();
+   document.body.append(dialog);dialog.showModal();
+ } else if(link.action==="navigate")show(link.targetPage);
  else if(link.action==="prev-screen")move(-1);
  else if(link.action==="open-overlay")openOverlay(link);
  else if(link.action==="toggle-overlay")overlay&&overlay.page.id===link.targetPage?closeOverlay():openOverlay(link);
  else if(link.action==="close-overlay")closeOverlay();
  else if(link.action==="open-url")window.open(link.url,"_blank","noopener");
 }
-// One button per resolved link, placed over its element; the trigger
-// decides which pointer event plays it.
-function hotspot(link,page,holder){
- const button=document.createElement("button"),r=link.region;
- button.style.left=(r.x/page.width*100)+"%";button.style.top=(r.y/page.height*100)+"%";
- button.style.width=(r.width/page.width*100)+"%";button.style.height=(r.height/page.height*100)+"%";
- const to=link.targetPage?byId.get(link.targetPage).name:link.action==="prev-screen"?"Back":link.action==="close-overlay"?"Close overlay":link.url||link.action;
- button.title=link.name+" · "+link.trigger+" → "+to;button.setAttribute("aria-label",button.title);
- if(link.trigger==="after-delay"){timers.push(setTimeout(()=>act(link),link.delay||600));button.style.pointerEvents="none";}
+// Each source element has one hit area for all its pointer events.
+function hotspots(page,holder){
+ const groups=new Map();
+ for(const link of page.links){
+  if(link.status!=="resolved")continue;
+  const source=link.sourceIndex??link.element;
+  if(!groups.has(source))groups.set(source,[]);
+  groups.get(source).push(link);
+ }
+ for(const links of groups.values()){
+  const pointer=links.find(link=>link.trigger!=="after-delay");
+  const button=document.createElement("button"),r=(pointer||links[0]).region;
+  button.style.left=(r.x/page.width*100)+"%";button.style.top=(r.y/page.height*100)+"%";
+  button.style.width=(r.width/page.width*100)+"%";button.style.height=(r.height/page.height*100)+"%";
+  if(!pointer){button.style.pointerEvents="none";button.tabIndex=-1}
+  button.title=links.map(link=>{
+   const to=link.targetPage?byId.get(link.targetPage).name:link.action==="prev-screen"?"Back":link.action==="close-overlay"?"Close overlay":link.url||link.action;
+   return link.name+" · "+link.trigger+" → "+to;
+  }).join(" / ");
+  button.setAttribute("aria-label",button.title);
+  for(const link of links)bindTrigger(button,link);
+  holder.append(button);
+ }
+}
+function bindTrigger(button,link){
+ if(link.trigger==="after-delay")timers.push(setTimeout(()=>act(link),link.delay||600));
  else if(link.trigger==="mouse-over"){
   // While hovering: the overlay stays while the pointer is on the element
   // or on the overlay itself.
@@ -53,7 +81,6 @@ function hotspot(link,page,holder){
  else if(link.trigger==="mouse-leave")button.addEventListener("mouseleave",()=>act(link));
  else if(link.trigger==="mouse-press")button.addEventListener("pointerdown",()=>act(link));
  else button.addEventListener("click",()=>act(link));
- holder.append(button);
 }
 function closeOverlay(){el("overlay").replaceChildren();el("overlay").hidden=true;el("overlay").className="";overlay=null}
 function openOverlay(link){
@@ -69,7 +96,7 @@ function openOverlay(link){
  if(place==="manual"){x=bx+(link.overlay.x||0)/base.width*100;y=by+(link.overlay.y||0)/base.height*100}
  sheet.className="sheet";sheet.style.left=x+"%";sheet.style.top=y+"%";sheet.style.width=w+"%";sheet.style.height=h+"%";
  image.src=page.artifacts.image;image.alt=page.name;sheet.append(image);
- for(const inner of page.links.filter(item=>item.status==="resolved"))hotspot(inner,page,sheet);
+ hotspots(page,sheet);
  box.append(sheet);box.hidden=false;box.className=link.overlay?.backdrop?"backdrop":link.overlay?.closeOutside?"catch":"";
  box.onclick=event=>{if(event.target===box&&link.overlay?.closeOutside)closeOverlay()};
  if(link.trigger==="mouse-over")sheet.addEventListener("mouseleave",event=>{if(!(event.relatedTarget&&event.relatedTarget.hoverLink===link))closeOverlay()});
@@ -77,6 +104,7 @@ function openOverlay(link){
 }
 function show(id,remember=true){
  const page=byId.get(id);if(!page)return;
+ document.querySelector("dialog[open]")?.close();
  for(const timer of timers)clearTimeout(timer);timers=[];closeOverlay();
  if(remember){history=history.slice(0,cursor+1);history.push(id);cursor=history.length-1}
  el("back").disabled=cursor<=0;el("forward").disabled=cursor>=history.length-1;
@@ -85,7 +113,7 @@ function show(id,remember=true){
  el("screen").style.width=(page.viewport?.width||page.width)+"px";el("artifacts").replaceChildren();
  for(const [kind,path] of Object.entries(page.artifacts)){const a=text("a",kind);a.href=path;el("artifacts").append(a)}
  el("hotspots").replaceChildren();
- for(const link of page.links.filter(link=>link.status==="resolved"))hotspot(link,page,el("hotspots"));
+ hotspots(page,el("hotspots"));
  const unresolved=data.unresolved.filter(issue=>issue.page===id);
  el("status").textContent=unresolved.length?unresolved.length+" unresolved: "+[...new Set(unresolved.map(issue=>issue.reason))].join(", "):"";
  for(const button of el("pages").querySelectorAll("button"))button.classList.toggle("active",button.dataset.page===id);

@@ -14,7 +14,7 @@
                                                 runtime-id
                                                 screen-plugin-data]]
    [app.main.smallpen.projection.geometry :refer [absolute-origins]]
-   [app.main.smallpen.projection.shapes :refer [project-node]]))
+   [app.main.smallpen.projection.shapes :refer [project-node resolve-booleans]]))
 
 (defn- project-prototype-flows
   [snapshot screen-id presentation-id flows]
@@ -79,11 +79,8 @@
                                                   node)))
                              (map (juxt :id identity))
                              (into {})
+                             resolve-booleans
                              (show-interaction-destinations nodes))
-        root-shape      (-> (get-in ctp/empty-page-data [:objects uuid/zero])
-                            (assoc :shapes
-                                   (mapv #(node-runtime-id snapshot node-path %)
-                                         root-ids)))
         flows           (project-prototype-flows snapshot
                                                  screen-id
                                                  presentation-id

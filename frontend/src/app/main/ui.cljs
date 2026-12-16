@@ -14,7 +14,6 @@
    [app.main.refs :as refs]
    [app.main.router :as rt]
    [app.main.smallpen :as smallpen]
-   [app.main.smallpen.routing :as sprt]
    [app.main.store :as st]
    [app.main.ui.context :as ctx]
    [app.main.ui.debug.icons-preview :refer [icons-preview*]]
@@ -131,10 +130,6 @@
        :smallpen-home
        (when (smallpen/enabled?)
          [:? [:> smallpen-home-page*]])
-
-       :smallpen-design-system
-       (when (smallpen/enabled?)
-         [:> sprt/design-system-entry* {:file-id (get-in params [:query :file-id])}])
 
        (:settings-profile
         :settings-password

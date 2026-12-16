@@ -5,11 +5,11 @@ import { renderHtmlReviewPage } from "../html-render.mjs";
 import { flag, numberOption, option } from "../lib/args.mjs";
 import { designCommand, sheetDesign } from "../lib/design.mjs";
 import { terminalProgress } from "../lib/output.mjs";
-import { findLocatedComponent, nameTargetArgs, storedNodesOf, tokenWorkspace } from "../lib/workspace.mjs";
+import { nameTargetArgs, storedNodesOf, tokenWorkspace } from "../lib/workspace.mjs";
 import { draftArgs, withDraft } from "./check.mjs";
 
 async function htmlExportCommand(packagePath, args) {
-  const unsupported = ["--component", "--variant", "--element", "--design-system", "--base64", "--evidence", "--locale"]
+  const unsupported = ["--component", "--variant", "--element", "--base64", "--evidence", "--locale"]
     .filter(name => args.includes(name));
   if (unsupported.length)
     throw new SmallPenError("unsupported_html_export_option", "HTML exports whole page versions; remove incompatible selectors/output flags", { options: unsupported });
@@ -50,20 +50,18 @@ export async function exportCommand(packagePath, args) {
       option(args, "--variant") === undefined && option(args, "--element") === undefined &&
       ["png", "wireframe"].includes(option(args, "--format") ?? "wireframe")) {
     const workspace = await tokenWorkspace(packagePath, args);
-    if (!findLocatedComponent(workspace, option(args, "--component"))) {
-      const { set } = findComponent(workspace.product, option(args, "--component"), workspace);
-      if (set.variants.length > 1) {
-        const design = await sheetDesign(args, workspace, {
-          only: "components", componentSetIds: [set.id], allVariants: true,
-        }, {
-          component: set.name, variants: set.variants.length,
-          ...(set.visibility && set.visibility !== "public" ? { visibility: set.visibility } : {}),
-          ...(set.deprecated ? { deprecated: set.deprecated } : {}),
-        });
-        if (flag(args, "--evidence") && option(args, "--format") !== "png")
-          throw new SmallPenError("missing_png_format", "--evidence requires --format png");
-        return designCommand(packagePath, args, design, workspace);
-      }
+    const { set } = findComponent(workspace.product, option(args, "--component"), workspace);
+    if (set.variants.length > 1) {
+      const design = await sheetDesign(args, workspace, {
+        only: "components", componentSetIds: [set.id], allVariants: true,
+      }, {
+        component: set.name, variants: set.variants.length,
+        ...(set.visibility && set.visibility !== "public" ? { visibility: set.visibility } : {}),
+        ...(set.deprecated ? { deprecated: set.deprecated } : {}),
+      });
+      if (flag(args, "--evidence") && option(args, "--format") !== "png")
+        throw new SmallPenError("missing_png_format", "--evidence requires --format png");
+      return designCommand(packagePath, args, design, workspace);
     }
   }
   args = [...args, ...namedTargets];
@@ -80,7 +78,6 @@ export async function exportCommand(packagePath, args) {
       .map(([key, name]) => [key, option(args, name)])
       .filter(([, value]) => value !== undefined),
   );
-  if (flag(args, "--design-system")) target.designSystem = true;
   const exported = await designCommand(packagePath, args);
   return withDraft(Object.keys(target).length ? { target, ...exported } : exported, draft);
 }

@@ -1,4 +1,3 @@
-import { combineContextAxes, resolveContext } from "../contexts.mjs";
 import { fail } from "../errors.mjs";
 import { compareStrings } from "../internal.mjs";
 import {
@@ -113,7 +112,7 @@ function copyResolution(result) {
 
 // Follows the alias chain with a loop so a long chain cannot exhaust the
 // stack, and remembers each resolved link for the rest of the call.
-function contextualTokenValue(token, owner, context, axes, byPath, cache) {
+function contextualTokenValue(token, owner, byPath, cache) {
   const memoKey = (link) => `${owner.manifest.packageId}\0${link.id}`;
   const chain = [];
   const visiting = new Set();
@@ -135,7 +134,7 @@ function contextualTokenValue(token, owner, context, axes, byPath, cache) {
       });
     }
     visiting.add(current.id);
-    const definition = contextualDefinition(current, context, axes);
+    const definition = contextualDefinition(current);
     chain.push({ definition, link: current });
     if (!definition.found) break;
     const alias = tokenAliasPath(definition.value);
@@ -263,8 +262,7 @@ function resolveInternal(
         ownerTokensByPath,
       )
     : undefined;
-  const axes = combineContextAxes(product, foundation);
-  const context = resolveContext(product, foundation, options.context ?? {});
+  const context = {};
   if (
     !owner ||
     !targetToken ||
@@ -292,8 +290,6 @@ function resolveInternal(
       const contextual = contextualTokenValue(
         override,
         product,
-        context,
-        axes,
         cachedPathIndex(product, cache),
         cache,
       );
@@ -342,8 +338,6 @@ function resolveInternal(
   const contextual = contextualTokenValue(
     targetToken,
     owner,
-    context,
-    axes,
     ownerTokensByPath,
     cache,
   );
@@ -418,9 +412,6 @@ export function resolveEffectiveToken(product, reference, options = {}) {
 export function listEffectiveTokens(product, options = {}) {
   const foundation = foundationTokenView(product, options.foundation);
   const libraries = options.libraries ?? [];
-  // Validate the selection even when no Token would resolve it, so an unknown
-  // Axis fails here as it does for every other read.
-  resolveContext(product, foundation, options.context ?? {});
   const cache = createResolutionCache();
   const visibleTargets = (snapshot, publicOnly) => {
     const entry = penpotTokenEntry(snapshot);

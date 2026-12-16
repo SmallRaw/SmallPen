@@ -15,7 +15,6 @@ import { basename, dirname, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { copyRuntimeDependencies } from "./copy-runtime-dependencies.mjs";
 import { prepareRenderer } from "./prepare-renderer.mjs";
-import { buildSkills } from "./build-skills.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const smallpenRoot = resolve(here, "..");
@@ -62,7 +61,7 @@ async function build(output) {
     throw new Error("CLI output cannot be a filesystem root");
   }
   await assertReplaceable(output);
-  await buildSkills();
+  await cp(join(smallpenRoot, "skills/smallpen-ui-design"), join(smallpenRoot, "apps/cli/skills/smallpen-ui-design"), { recursive: true });
   await prepareRenderer();
   await mkdir(dirname(output), { recursive: true });
   const transaction = await mkdtemp(

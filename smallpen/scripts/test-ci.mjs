@@ -14,13 +14,14 @@ const files = (await readdir(directory, { recursive: true }))
     const name = basename(file);
     return (
       name.endsWith(".test.mjs") &&
-      (!name.startsWith("cli-") || name === "cli-workflow.test.mjs") &&
+      !name.startsWith("cli-") &&
       name !== "release.test.mjs"
     );
   })
   .sort()
   .map((file) => join(directory, file));
-if (!files.length) throw new Error("No CI regression tests found");
+// Pass this path explicitly so a missing workflow fails the run.
+files.push(join(directory, "cli-workflow.test.mjs"));
 await prepareRenderer();
 console.log(
   `${files.length} test files; npm run test:full runs the full CLI command matrix`,

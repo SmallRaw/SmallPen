@@ -30,6 +30,7 @@ const repoRoot = path.resolve(
 );
 const baseArgIndex = process.argv.indexOf("--base");
 const base = baseArgIndex !== -1 ? process.argv[baseArgIndex + 1] : "upstream/develop";
+const allowMissingBase = process.argv.includes("--allow-missing-base");
 
 const OWNED_PREFIXES = [
   "smallpen/",
@@ -61,6 +62,24 @@ function git(args) {
     encoding: "utf-8",
     maxBuffer: 32 * 1024 * 1024,
   });
+}
+
+function hasRef(ref) {
+  try {
+    git(["rev-parse", "--verify", "--quiet", ref]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+if (!hasRef(base)) {
+  if (allowMissingBase) {
+    console.log(`Upstream base ref '${base}' is not present in this checkout; skipping diff footprint check.`);
+    process.exit(0);
+  }
+  console.error(`Upstream base ref '${base}' not found.`);
+  process.exit(1);
 }
 
 const statusLines = git(["diff", "--name-status", base])

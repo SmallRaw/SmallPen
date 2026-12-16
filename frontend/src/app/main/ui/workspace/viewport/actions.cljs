@@ -10,6 +10,7 @@
    [app.common.files.helpers :as cfh]
    [app.common.geom.point :as gpt]
    [app.common.math :as mth]
+   [app.common.types.shape-tree :as ctt]
    [app.common.types.shape.layout :as ctl]
    [app.common.uuid :as uuid]
    [app.config :as cfg]
@@ -20,9 +21,10 @@
    [app.main.data.workspace.path :as dwdp]
    [app.main.data.workspace.specialized-panel :as-alias dwsp]
    [app.main.refs :as refs]
+   [app.main.smallpen :as smallpen]
+   [app.main.smallpen.ui.assets.media :as wsam]
    [app.main.store :as st]
    [app.main.ui.workspace.sidebar.assets.components :as wsac]
-   [app.main.smallpen.ui.assets.media :as wsam]
    [app.main.ui.workspace.viewport.viewport-ref :as uwvv]
    [app.util.dom :as dom]
    [app.util.dom.dnd :as dnd]
@@ -200,7 +202,7 @@
   [hover hover-ids selected hover-top-frame-id drawing-path? objects edition drawing-tool z? read-only?]
 
   (mf/use-callback
-   (mf/deps @hover @hover-ids selected @hover-top-frame-id drawing-path? edition drawing-tool @z? read-only?)
+   (mf/deps @hover @hover-ids selected @hover-top-frame-id drawing-path? objects edition drawing-tool @z? read-only?)
    (fn [event]
      (dom/stop-propagation event)
      (when-not @z?
@@ -225,15 +227,31 @@
              hover-shape (->> @hover-ids (filter (partial cfh/is-child? objects id)) first)
              selected-shape (get objects hover-shape)
 
-             grid-layout-id (->> @hover-ids reverse (d/seek (partial ctl/grid-layout? objects)))]
+             grid-layout-id (->> @hover-ids reverse (d/seek (partial ctl/grid-layout? objects)))
+
+             ;; Populated root frames are filtered out of normal hover.
+             ;; Resolve the actual click rather than the debounced frame id.
+             board-id
+             (when (and (smallpen/enabled?)
+                        (not (or drawing-path? drawing-tool edition read-only?
+                                 ctrl? shift? alt? meta? selected-shape))
+                        (or (nil? shape) (cfh/root-frame? shape)))
+               (when-let [point (uwvv/point->viewport (dom/get-client-position event))]
+                 (let [frame-id (ctt/top-nested-frame objects point)]
+                   (when (and (cfh/root-frame? objects frame-id)
+                              (or (nil? id) (= id frame-id)))
+                     frame-id))))]
 
          (st/emit! (mse/->MouseEvent :double-click ctrl? shift? alt? meta?))
 
          ;; Emit asynchronously so the double click to exit shapes won't break
          (ts/schedule
           (fn []
-            (when (and (not drawing-path?) shape)
+            (when (and (not drawing-path?) (or shape board-id))
               (cond
+                board-id
+                (st/emit! (dw/select-shape board-id))
+
                 (and editable? (not= id edition) (not read-only?))
                 (do
                   (st/emit! (dw/select-shape id)

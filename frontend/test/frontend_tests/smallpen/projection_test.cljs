@@ -21,8 +21,7 @@
    [app.main.smallpen.projection.tokens :as sp-tokens]
    [app.main.smallpen.session :as session]
    [app.main.smallpen.token-state :as spts]
-   [cljs.test :as t]
-   [frontend-tests.smallpen.ds-tree :as ds]))
+   [cljs.test :as t]))
 
 (def cos30 (/ (js/Math.sqrt 3) 2))
 
@@ -65,8 +64,6 @@
 (def color-token-id #uuid "aaaaaaaa-1111-4111-8111-111111111111")
 (def sizing-token-id #uuid "bbbbbbbb-2222-4222-8222-222222222222")
 (def token-theme-id #uuid "cccccccc-3333-4333-8333-333333333333")
-(def dtcg-token-set-id #uuid "20202020-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
-(def dtcg-token-id #uuid "21212121-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
 (def library-color-id #uuid "dddddddd-4444-4444-8444-444444444444")
 (def library-typography-id #uuid "eeeeeeee-5555-4555-8555-555555555555")
 (def library-media-id #uuid "ffffffff-6666-4666-8666-666666666666")
@@ -82,8 +79,7 @@
 (def snapshot
   {:formatCapabilities
    {:webProjection
-    (merge
-     {:appliedTokenAttributes ["column-gap"
+    {:appliedTokenAttributes ["column-gap"
                                "fill"
                                "font-family"
                                "font-size"
@@ -173,8 +169,7 @@
                       "stroke-group"
                       "text-display-group"
                       "text-font-group"
-                      "visibility-group"]}
-     projection/format-capabilities)}
+                      "visibility-group"]}}
    :entries
    {"screens/roundtrip.json"
     {:basePresentationId "pres_desktop"
@@ -351,8 +346,6 @@
     (t/is (= :frame (:type canvas)))
     (t/is (= canvas-id (:parent-id rectangle)))
     (t/is (= canvas-id (:frame-id rectangle)))
-    (t/is (= (set (:nodeFields projection/format-capabilities))
-             (set (keys projected-fields))))
     (doseq [[field expected] expected-fields]
       (t/is (= expected (get projected-fields field))
             (str "projected SmallPen node field: " field)))
@@ -423,16 +416,6 @@
                            :hide-in-viewer
                            :masked-group
                            :show-content])))))
-
-(t/deftest project-snapshot-rejects-a-capability-contract-mismatch
-  (t/is (thrown-with-msg?
-         js/Error
-         #"capabilit"
-         (projection/project-snapshot
-          (assoc-in snapshot
-                    [:formatCapabilities :webProjection :nodeTypes]
-                    ["FRAME" "RECTANGLE" "TEXT" "ELLIPSE"])
-          {:file-id file-id :project-id project-id}))))
 
 (t/deftest project-snapshot-materializes-components-and-copy-source-chains
   (let [component-stable-id "cmp_button"
@@ -889,122 +872,6 @@
     (t/is (thrown-with-msg? js/Error #"unsupported SmallPen shadow"
                             (shadow-of [{:blur "wide" :color "#000000"}])))))
 
-;; A Product's token manager holds its Foundation's sets and themes first,
-;; then its own, with the Product's selection of the Foundation's themes
-;; (docs/TOKEN-THEMES.md 5); a name in a later active set wins.
-(defn- foundation-themes-fixture
-  [dependency]
-  (let [foundation
-        {:manifest {:packageId "pkg_fnd"
-                    :entries {:tokens ["tokens/fnd.json"]}}
-         :entries {"tokens/fnd.json"
-                   {:activeSetIds ["tset_base"]
-                    :activeThemeIds ["theme_light"]
-                    :sets [{:id "tset_base" :name "base"
-                            :tokens [{:id "tok_brand" :name "color.brand"
-                                      :type "color" :value "#6750a4"}]}
-                           {:id "tset_light" :name "theme/light" :tokens []}
-                           {:id "tset_dark" :name "theme/dark"
-                            :tokens [{:id "tok_brand_dark" :name "color.brand"
-                                      :type "color" :value "#d0bcff"}]}]
-                    :themes [{:group "Theme" :id "theme_light" :name "Light"
-                              :setIds ["tset_base" "tset_light"]}
-                             {:group "Theme" :id "theme_dark" :name "Dark"
-                              :setIds ["tset_base" "tset_dark"]}]}}
-         :runtime {:file (str (uuid/next))
-                   :tokenSets {"tset_base" (str (uuid/next))
-                               "tset_light" (str (uuid/next))
-                               "tset_dark" (str (uuid/next))}
-                   :tokenThemes {"theme_light" (str (uuid/next))
-                                 "theme_dark" (str (uuid/next))}
-                   :tokens {"tok_brand" (str (uuid/next))
-                            "tok_brand_dark" (str (uuid/next))}}}
-        product
-        (-> snapshot
-            (assoc-in [:manifest :dependencies] [dependency])
-            (assoc-in [:manifest :entries :tokens] ["tokens/product.json"])
-            (assoc-in [:entries "tokens/product.json"]
-                      {:activeSetIds ["tset_product"]
-                       :activeThemeIds []
-                       :sets [{:id "tset_product" :name "product"
-                               :tokens [{:id "tok_gap" :name "spacing.gap"
-                                         :type "spacing" :value 8}]}]
-                       :themes []})
-            (assoc-in [:runtime :tokenSets "tset_product"] (str token-set-id))
-            (assoc-in [:runtime :tokens "tok_gap"] (str (uuid/next))))]
-    [product foundation]))
-
-(defn- projected-token-library
-  [product foundation]
-  (get-in (projection/project-snapshot
-           product
-           {:file-id file-id :libraries [foundation] :project-id project-id})
-          [:file :data :tokens-lib]))
-
-(defn- active-token-values
-  [lib]
-  (into {}
-        (map (fn [[token-name token]] [token-name (:value token)]))
-        (spts/get-tokens-in-active-sets lib)))
-
-(t/deftest product-token-library-holds-the-foundation-sets-and-themes
-  (let [[product foundation] (foundation-themes-fixture
-                              {:packageId "pkg_fnd"
-                               :path "fnd.smallpen"
-                               :activeThemeIds ["theme_dark"]})
-        lib (projected-token-library product foundation)]
-    (t/is (= ["base" "theme/light" "theme/dark" "product"]
-             (mapv ctob/get-name (ctob/get-sets lib))))
-    (t/is (= #{"Theme/Light" "Theme/Dark"}
-             (into #{} (comp (remove ctob/hidden-theme?) (map ctob/get-theme-path))
-                   (ctob/get-themes lib))))
-    ;; The Product's stored selection decides, and its own active set stays
-    ;; on through the hidden theme.
-    (t/is (= #{"Theme/Dark" ctob/hidden-theme-path}
-             (spts/get-active-theme-paths lib)))
-    (t/is (= {"color.brand" "#d0bcff" "spacing.gap" 8}
-             (active-token-values lib)))
-    (t/is (= (uuid/parse (get-in foundation [:runtime :tokenThemes "theme_dark"]))
-             (ctob/get-id (ctob/get-theme-by-path lib "Theme/Dark"))))
-    ;; edit_policy refuses edits of these in the Product.
-    (t/is (= {:ids (into #{}
-                         (map str)
-                         (concat (vals (get-in foundation [:runtime :tokenSets]))
-                                 (vals (get-in foundation [:runtime :tokenThemes]))
-                                 (vals (get-in foundation [:runtime :tokens]))))
-              :sets ["base" "theme/light" "theme/dark"]}
-             (-> (projection/project-snapshot
-                  product
-                  {:file-id file-id :libraries [foundation] :project-id project-id})
-                 (get-in [:file :data :plugin-data :smallpen "foundation-tokens"])
-                 (js/JSON.parse)
-                 (js->clj :keywordize-keys true)
-                 (update :ids set))))))
-
-(t/deftest product-token-selection-falls-back-to-the-foundation
-  (let [[product foundation] (foundation-themes-fixture
-                              {:packageId "pkg_fnd" :path "fnd.smallpen"})]
-    ;; No stored selection: the Foundation's own active themes apply.
-    (t/is (= "#6750a4"
-             (get (active-token-values (projected-token-library product foundation))
-                  "color.brand")))
-    ;; The Background's rows (core listTokenThemes) win when present.
-    (t/is (= "#d0bcff"
-             (get (active-token-values
-                   (projected-token-library
-                    (assoc product :tokenThemes
-                           [{:active false :id "theme_light" :owner "foundation"
-                             :packageId "pkg_fnd" :path "Theme/Light"}
-                            {:active true :id "theme_dark" :owner "foundation"
-                             :packageId "pkg_fnd" :path "Theme/Dark"}])
-                    foundation))
-                  "color.brand")))
-    (t/is (thrown-with-msg?
-           js/Error #"collide"
-           (projected-token-library
-            (assoc-in product [:entries "tokens/product.json" :sets 0 :name] "base")
-            foundation)))))
-
 ;; Penpot resolves a shadow Token only in its own form (a vector of shadows
 ;; with string lengths); a bound shadow resolves to the DTCG object, which a
 ;; Penpot shape holds as a native shadow record.
@@ -1062,34 +929,6 @@
     (t/is (= 1 (count (:shadow rectangle))))
     (t/is (ctss/valid-shadow? record))
     (t/is (= 2 (:offset-y record)))))
-
-(t/deftest project-snapshot-materializes-dtcg-tokens-in-one-active-set
-  (let [candidate
-        (-> snapshot
-            (assoc-in [:manifest :entries :tokens]
-                      ["tokens/foundation.json"])
-            (assoc-in [:entries "tokens/foundation.json"]
-                      {:color
-                       {:brand
-                        {:$extensions {:smallpen {:id "tok_brand"
-                                                  :visibility "public"}}
-                         :$type "color"
-                         :$value "#6750a4"}}})
-            (assoc-in [:runtime :dtcgTokenSet] (str dtcg-token-set-id))
-            (assoc-in [:runtime :tokenSets "smallpen:dtcg"]
-                      (str dtcg-token-set-id))
-            (assoc-in [:runtime :tokens "tok_brand"]
-                      (str dtcg-token-id)))
-        file       (:file (projection/project-snapshot
-                           candidate
-                           {:file-id file-id :project-id project-id}))
-        tokens-lib (get-in file [:data :tokens-lib])
-        active     (spts/get-tokens-in-active-sets tokens-lib)
-        token      (get active "color.brand")]
-    (t/is (= 1 (count (ctob/get-sets tokens-lib))))
-    (t/is (= :color (:type token)))
-    (t/is (= "#6750a4" (:value token)))
-    (t/is (= dtcg-token-id (:id token)))))
 
 (t/deftest project-snapshot-materializes-local-assets-and-shape-references
   (let [color-stable-id "color_primary"
@@ -1940,80 +1779,12 @@
             candidate
             {:file-id file-id :project-id project-id})))))
 
-;; ---------------------------------------------------------------------------
-;; DSE-R01/R02 rework (2026-09-15): the generated Design System page must keep
-;; one consistent parent/child tree and its specimen grid must not lose
-;; specimens on line wrap. Fixtures below mirror the backend's
-;; runtime.designSystemRefs payload (package.mjs buildRuntime).
-;; ---------------------------------------------------------------------------
-
-(def ds-page-id    #uuid "d5e00000-0000-4000-8000-000000000001")
-(def ds-board-id   #uuid "d5e00000-0000-4000-8000-000000000002")
-(def ds-label-id   #uuid "d5e00000-0000-4000-8000-000000000003")
-(def ds-swatch-id  #uuid "d5e00000-0000-4000-8000-000000000004")
-(def ds-sample-id  #uuid "d5e00000-0000-4000-8000-000000000005")
 (def components-page-id #uuid "d5e00000-0000-4000-8000-000000000006")
 (def variant-cmp-id #uuid "d5e00000-0000-4000-8000-000000000010")
 (def sample-root-id #uuid "d5e00000-0000-4000-8000-000000000011")
 (def sample-body-id #uuid "d5e00000-0000-4000-8000-000000000012")
 (def sample-text-id #uuid "d5e00000-0000-4000-8000-000000000013")
-(def specimen-child-a-id #uuid "d5e00000-0000-4000-8000-000000000014")
-(def specimen-child-b-id #uuid "d5e00000-0000-4000-8000-000000000015")
-(def token-caption-a-id #uuid "d5e00000-0000-4000-8000-000000000016")
-(def token-caption-b-id #uuid "d5e00000-0000-4000-8000-000000000017")
-(def token-caption-c-id #uuid "d5e00000-0000-4000-8000-000000000018")
-(def token-caption-d-id #uuid "d5e00000-0000-4000-8000-000000000019")
-(def token-group-a-id #uuid "d5e00000-0000-4000-8000-000000000020")
-(def token-group-b-id #uuid "d5e00000-0000-4000-8000-000000000021")
-(def page-caption-a-id #uuid "d5e00000-0000-4000-8000-000000000022")
-(def page-caption-b-id #uuid "d5e00000-0000-4000-8000-000000000023")
-(def located-caption-id #uuid "d5e00000-0000-4000-8000-000000000024")
-(def second-page-id #uuid "d5e00000-0000-4000-8000-000000000025")
-(def second-canvas-id #uuid "d5e00000-0000-4000-8000-000000000026")
-(def second-rectangle-id #uuid "d5e00000-0000-4000-8000-000000000027")
 (def located-component-id #uuid "d5e00000-0000-4000-8000-000000000028")
-(def tokens-section-id #uuid "d5e00000-0000-4000-8000-000000000029")
-(def components-section-id #uuid "d5e00000-0000-4000-8000-000000000030")
-(def pages-section-id #uuid "d5e00000-0000-4000-8000-000000000031")
-(def token-group-c-id #uuid "d5e00000-0000-4000-8000-000000000032")
-(def tokens-empty-id #uuid "d5e00000-0000-4000-8000-000000000033")
-(def components-empty-id #uuid "d5e00000-0000-4000-8000-000000000034")
-(def pages-empty-id #uuid "d5e00000-0000-4000-8000-000000000035")
-(def third-page-id #uuid "d5e00000-0000-4000-8000-000000000036")
-(def page-caption-c-id #uuid "d5e00000-0000-4000-8000-000000000037")
-(def orphan-root-id #uuid "d5e00000-0000-4000-8000-000000000038")
-(def orphan-child-id #uuid "d5e00000-0000-4000-8000-000000000039")
-(def token-caption-e-id #uuid "d5e00000-0000-4000-8000-000000000040")
-(def token-caption-f-id #uuid "d5e00000-0000-4000-8000-000000000041")
-
-(defn- specimen-shape-id
-  "Deterministic runtime id for the n-th fill specimen, mirroring the
-  backend's stableRuntimeUuid output slots. Distinct prefix from the
-  d5e0... fixture constants above so generated ids never collide."
-  [n]
-  (let [digits (str n)
-        pad    (apply str (repeat (- 12 (count digits)) "0"))]
-    (uuid/parse (str "7e57a100-0000-4000-8000-" pad digits))))
-
-(defn- specimen-caption-id
-  [n]
-  (let [digits (str n)
-        pad    (apply str (repeat (- 12 (count digits)) "0"))]
-    (str "7e57ca00-0000-4000-8000-" pad digits)))
-
-(defn- fill-specimen-ref
-  [n]
-  {:attribute "fill"
-   :caption (specimen-caption-id n)
-   :ownerPackageId "pkg_roundtrip"
-   :path (str "color.swatch" n)
-   :raw "#2563eb"
-   :setId "tset_core"
-   :setName "core"
-   :shape (str (specimen-shape-id n))
-   :tokenId (str "tok_color_swatch" n)
-   :type "color"
-   :value "#2563eb"})
 
 (def card-set-entry
   {:componentSets
@@ -2056,10 +1827,10 @@
          :x 24
          :y 24}}}]}]})
 
-(defn- design-system-snapshot
-  "Base snapshot with one Component Set variant (a two-level nested tree) and
-  the given token specimens, wired the way the Background runtime does."
-  [specimens]
+(defn- components-page-snapshot
+  "Base snapshot with one Component Set variant (a two-level nested tree),
+  wired the way the Background runtime does."
+  []
   (-> snapshot
       (assoc-in [:manifest :entries :components] ["components/card.json"])
       (assoc-in [:entries "components/card.json"] card-set-entry)
@@ -2071,74 +1842,7 @@
                 {:node_card_root (str sample-root-id)
                  :node_card_body (str sample-body-id)
                  :node_card_text (str sample-text-id)})
-      (assoc-in [:runtime :componentsPage] (str components-page-id))
-      (assoc-in [:runtime :designSystemPage] (str ds-page-id))
-      (assoc-in [:runtime :designSystem]
-                {:board (str ds-board-id)
-                 :componentSample (str ds-sample-id)
-                 :componentsEmpty (str components-empty-id)
-                 :componentsSection (str components-section-id)
-                 :pagesEmpty (str pages-empty-id)
-                 :pagesSection (str pages-section-id)
-                 :tokenLabel (str ds-label-id)
-                 :tokenSwatch (str ds-swatch-id)
-                 :tokensEmpty (str tokens-empty-id)
-                 :tokensSection (str tokens-section-id)})
-      (assoc-in [:runtime :designSystemRefs]
-                {:componentSample
-                 {:componentSetId "cmp_set_card"
-                  :kind "component-definition"
-                  :ownerPackageId "pkg_roundtrip"
-                  :sourceNodeId "node_card_root"
-                  :variantId "var_default"}
-                 :families
-                 [{:caption (str ds-sample-id)
-                   :componentSetId "cmp_set_card"
-                   :kind "variant"
-                   :label "Card"
-                   :rootId "node_card_root"
-                   :variantId "var_default"}]
-                 :specimens specimens})))
-
-(defn- card-sample
-  "The Card variant as a core component sample, read from the entries so a
-  test's edits to the variant reach it."
-  [candidate]
-  (let [variant (get-in candidate [:entries "components/card.json" :componentSets 0 :variants 0])]
-    {:axes []
-     :caption (str ds-sample-id)
-     :classification "Composite"
-     :componentSetId "cmp_set_card"
-     :familyName "Card"
-     :kind "variant"
-     :nodes (:nodes variant)
-     :rootId (:rootId variant)
-     :runtimeNodes {:node_card_root (str sample-root-id)
-                    :node_card_body (str sample-body-id)
-                    :node_card_text (str sample-text-id)}
-     :selection {}
-     :sources {}
-     :variantId (:id variant)
-     :variantIndex 0}))
-
-(defn- with-ds-tree
-  "The candidate with the page tree the Background serves beside its refs
-  (one Card sample unless the refs bring their own)."
-  [candidate]
-  (let [refs    (get-in candidate [:runtime :designSystemRefs])
-        samples (or (:componentSamples refs) [(card-sample candidate)])
-        refs    (assoc refs :componentSamples samples)]
-    (-> candidate
-        (assoc-in [:runtime :designSystemRefs] refs)
-        (assoc-in [:runtime :designSystemTree]
-                  (ds/ds-tree (str ds-board-id) (:specimens refs) (count samples) (:families refs))))))
-
-(defn- design-system-page
-  [candidate]
-  (-> (projection/project-snapshot
-       (with-ds-tree candidate)
-       {:file-id file-id :project-id project-id})
-      (get-in [:file :data :pages-index ds-page-id])))
+      (assoc-in [:runtime :componentsPage] (str components-page-id))))
 
 (defn- assert-consistent-shape-tree
   "Every :shapes entry exists, agrees with the child's :parent-id, and each
@@ -2166,360 +1870,12 @@
 ;; Penpot's white board default either (its copies would differ from it).
 (t/deftest variant-roots-without-fills-project-without-a-white-board
   (let [objects (-> (projection/project-snapshot
-                     (design-system-snapshot [])
+                     (components-page-snapshot)
                      {:file-id file-id :project-id project-id})
                     (get-in [:file :data :pages-index components-page-id
                              :objects]))]
     (t/is (= [] (:fills (get objects sample-root-id))))
     (t/is (nil? (:hide-in-viewer (get objects sample-root-id))))))
-
-(t/deftest design-system-page-keeps-one-consistent-parent-child-tree
-  (let [specimen-id (specimen-shape-id 1)
-        page   (design-system-page
-                (design-system-snapshot {"tok_color_primary"
-                                         (fill-specimen-ref 1)}))
-        objects (:objects page)
-        board   (get objects ds-board-id)]
-    (t/is (= :frame (:type board)))
-    ;; The board lists direct children only, never a sample's descendants,
-    ;; so both traversal directions describe the same tree.
-    (t/is (some? (get objects specimen-id)))
-    (t/is (not-any? #{sample-body-id sample-text-id} (:shapes board)))
-    (t/is (= ds-board-id (:parent-id (get objects sample-root-id))))
-    (t/is (= sample-root-id (:parent-id (get objects sample-body-id))))
-    (t/is (= [sample-body-id] (:shapes (get objects sample-root-id))))
-    (t/is (= sample-body-id (:parent-id (get objects sample-text-id))))
-    (t/is (= [sample-text-id] (:shapes (get objects sample-body-id))))
-    (assert-consistent-shape-tree objects)))
-
-(t/deftest design-system-gap-specimen-children-are-listed-once
-  (let [ref (assoc (fill-specimen-ref 1)
-                   :attribute "gap"
-                   :raw 16
-                   :type "spacing"
-                   :value 16
-                   :children [(str specimen-child-a-id)
-                              (str specimen-child-b-id)])
-        page    (design-system-page
-                 (design-system-snapshot {"tok_space_gap" ref}))
-        objects (:objects page)
-        board   (get objects ds-board-id)
-        frame   (get objects (specimen-shape-id 1))]
-    (t/is (= :frame (:type frame)))
-    (t/is (= {:row-gap 16 :column-gap 16} (:layout-gap frame)))
-    ;; The gap frame lists its two fillers exactly once.
-    (t/is (= #{specimen-child-a-id specimen-child-b-id} (set (:shapes frame))))
-    (t/is (= 2 (count (:shapes frame))))
-    (t/is (= (specimen-shape-id 1)
-             (:parent-id (get objects specimen-child-a-id))))
-    (t/is (= (specimen-shape-id 1)
-             (:parent-id (get objects specimen-child-b-id))))
-    ;; Fillers belong to their frame, not to the board.
-    (t/is (not-any? #{specimen-child-a-id specimen-child-b-id} (:shapes board)))
-    (assert-consistent-shape-tree objects)))
-
-;; A page node whose Cell or sample is missing from the refs (a stale tree)
-;; draws as a plain decoration or not at all, never failing the file load.
-(t/deftest design-system-page-survives-a-stale-tree
-  (let [good      (fill-specimen-ref 2)
-        candidate (with-ds-tree (design-system-snapshot {"tok_color_swatch2" good}))
-        tree      (get-in candidate [:runtime :designSystemTree])
-        root      (get-in tree [:nodes (keyword (:rootId tree))])
-        stale     (assoc candidate :runtime
-                         (-> (:runtime candidate)
-                             (assoc-in [:designSystemTree :nodes :node_stale]
-                                       {:id "node_stale" :type "RECTANGLE" :name "Stale" :x 0 :y 0
-                                        :width 10 :height 10 :children []
-                                        :designSystem {:role "token-cell" :specimen "gone"}})
-                             (assoc-in [:designSystemTree :nodes :node_lost]
-                                       {:id "node_lost" :type "FRAME" :name "Lost" :x 0 :y 0
-                                        :width 10 :height 10 :children []
-                                        :designSystem {:role "component-sample" :sample 99}})
-                             (assoc-in [:designSystemTree :runtimeIds :node_stale] (str (specimen-shape-id 1)))
-                             (assoc-in [:designSystemTree :runtimeIds :node_lost] (str (specimen-shape-id 3)))
-                             (assoc-in [:designSystemTree :nodes (keyword (:rootId tree)) :children]
-                                       (into (:children root) ["node_stale" "node_lost"]))))
-        objects   (:objects (get-in (projection/project-snapshot stale {:file-id file-id :project-id project-id})
-                                    [:file :data :pages-index ds-page-id]))]
-    (t/is (= "decoration" (get-in objects [(specimen-shape-id 1) :plugin-data :smallpen "design-system"])))
-    (t/is (nil? (get objects (specimen-shape-id 3))))
-    (t/is (= "source" (get-in objects [(specimen-shape-id 2) :plugin-data :smallpen "design-system"])))
-    (assert-consistent-shape-tree objects)))
-
-;; The tree carries canonical paints and text; the projection turns them
-;; into native ones and marks each specimen with its Cell.
-(t/deftest design-system-token-cells-project-canonical-visuals-natively
-  (let [alpha-ref      (assoc (fill-specimen-ref 5)
-                              :node {:fills [{:color "#336699" :opacity 0.5 :type "solid"}]
-                                     :strokes [{:alignment "inner" :color "#64748b" :style "dashed"
-                                                :type "solid" :width 1}]})
-        typography-ref (assoc (fill-specimen-ref 3)
-                              :attribute "typography"
-                              :path "heading"
-                              :type "typography"
-                              :value {:fontFamily "Inter" :fontId "gfont-inter" :fontSize 28
-                                      :fontWeight 600 :lineHeight 1.2})
-        objects        (:objects (design-system-page
-                                  (design-system-snapshot {"alpha" alpha-ref
-                                                           "typography" typography-ref})))
-        alpha          (get objects (specimen-shape-id 5))
-        typography     (get objects (specimen-shape-id 3))
-        ref            (js/JSON.parse (get-in alpha [:plugin-data :smallpen "design-system-ref"]))]
-    (t/is (= {:fill-color "#336699" :fill-opacity 0.5} (get-in alpha [:fills 0])))
-    (t/is (= :dashed (get-in alpha [:strokes 0 :stroke-style])))
-    (t/is (= "tok_color_swatch5" (.-tokenId ref)))
-    (t/is (= :text (:type typography)))
-    (t/is (= "28" (get-in typography [:content :children 0 :children 0 :children 0 :font-size])))
-    (assert-consistent-shape-tree objects)))
-
-(t/deftest design-system-keeps-located-components-but-excludes-page-previews
-  (let [second-presentation
-        {:id "pres_mobile"
-         :name "Mobile"
-         :rootIds ["node_canvas" "node_orphan_root"]
-         :nodes
-         {:node_canvas {:children ["node_rectangle"]
-                        :height 400 :id "node_canvas" :name "Mobile root"
-                        :type "FRAME" :width 320 :x 0 :y 0}
-          :node_rectangle {:children []
-                           :fills [{:color "#22c55e" :type "solid"}]
-                           :height 40 :id "node_rectangle" :name "Repeated id"
-                           :type "RECTANGLE" :width 100 :x 10 :y 10}
-          :node_orphan_root {:children ["node_orphan_child"]
-                             :height 80 :id "node_orphan_root" :name "Loose group"
-                             :type "GROUP" :width 120 :x 400 :y 0}
-          :node_orphan_child {:children []
-                              :height 20 :id "node_orphan_child" :name "Loose child"
-                              :type "RECTANGLE" :width 40 :x 10 :y 10}}}
-        empty-presentation {:id "pres_empty" :name "Empty" :nodes {} :rootIds []}
-        located-entry
-        {:id "cmp_located"
-         :mainNodeId "node_rectangle"
-         :name "Located rectangle"
-         :presentationId "pres_desktop"
-         :screenId "scr_roundtrip"}
-        candidate
-        (-> (design-system-snapshot {})
-            (update-in [:manifest :entries :components] conj "components/located.json")
-            (assoc-in [:entries "components/located.json"] located-entry)
-            (update-in [:entries "screens/roundtrip.json" :presentations]
-                       into [second-presentation empty-presentation])
-            (assoc-in [:runtime :components :cmp_located] (str located-component-id))
-            (assoc-in [:runtime :pages :scr_roundtrip :pres_mobile] (str second-page-id))
-            (assoc-in [:runtime :pages :scr_roundtrip :pres_empty] (str third-page-id))
-            (update-in [:runtime :canvases] into
-                       [{:id "cnv_mobile" :name "Round Trip · Mobile" :pageId (str second-page-id)
-                         :boards [{:screenId "scr_roundtrip" :presentationId "pres_mobile"}]}
-                        {:id "cnv_empty" :name "Round Trip · Empty" :pageId (str third-page-id)
-                         :boards [{:screenId "scr_roundtrip" :presentationId "pres_empty"}]}])
-            (assoc-in [:runtime :nodes :scr_roundtrip :pres_mobile]
-                      {:node_canvas (str second-canvas-id)
-                       :node_rectangle (str second-rectangle-id)
-                       :node_orphan_root (str orphan-root-id)
-                       :node_orphan_child (str orphan-child-id)})
-            (assoc-in [:runtime :nodes :scr_roundtrip :pres_empty] {})
-            (assoc-in [:runtime :designSystemRefs]
-                      {:families [{:caption (str located-caption-id)
-                                   :componentId "cmp_located"
-                                   :kind "located"
-                                   :label "Located rectangle with a deliberately very long component family caption"
-                                   :mainNodeId "node_rectangle"
-                                   :nodeCount 1
-                                   :presentationId "pres_desktop"
-                                   :screenId "scr_roundtrip"}]
-                       :pages [{:caption (str page-caption-a-id)
-                                :kind "page" :label "Round Trip · Desktop"
-                                :nodeCount 2 :presentationId "pres_desktop"
-                                :rootId "node_canvas" :screenId "scr_roundtrip"}
-                               {:caption (str page-caption-b-id)
-                                :kind "page"
-                                :label "Round Trip · Mobile presentation with a deliberately very long page caption"
-                                :nodeCount 4 :presentationId "pres_mobile"
-                                :rootIds ["node_canvas" "node_orphan_root"]
-                                :screenId "scr_roundtrip"}
-                               {:caption (str page-caption-c-id)
-                                :kind "page" :label "Round Trip · Empty"
-                                :nodeCount 0 :presentationId "pres_empty"
-                                :rootIds [] :screenId "scr_roundtrip"}]
-                       :specimens {}}))
-        result (projection/project-snapshot (with-ds-tree candidate) {:file-id file-id :project-id project-id})
-        pages (get-in result [:file :data :pages-index])
-        objects (get-in pages [ds-page-id :objects])]
-    (t/is (some? (get objects rectangle-id)) "located component remains in DS")
-    (t/is (some? (get objects located-caption-id)))
-    (doseq [id [canvas-id second-canvas-id second-rectangle-id orphan-root-id
-                orphan-child-id page-caption-a-id page-caption-b-id page-caption-c-id]]
-      (t/is (nil? (get objects id)) "page previews are absent from DS"))
-    (t/is (= [second-rectangle-id] (get-in pages [second-page-id :objects second-canvas-id :shapes])))
-    (t/is (some? (get-in pages [second-page-id :objects orphan-root-id])))
-    (t/is (some? (get pages third-page-id)) "empty real pages are preserved")
-    (assert-consistent-shape-tree objects)))
-
-(defn- layout-offset
-  [shape]
-  (some->> (get-in shape [:plugin-data :smallpen "layout-offset"])
-           (re-matches #"(\S+) (\S+)")
-           (rest)
-           (mapv js/Number)))
-
-;; Generated pages draw copies of source trees elsewhere on the page. Each
-;; copy records the shift from its source placement, which a commit sends
-;; along so the adapter maps page-absolute geometry back to the source.
-(t/deftest generated-page-copies-record-their-layout-offset
-  (let [located-entry  {:id "cmp_located"
-                        :mainNodeId "node_rectangle"
-                        :name "Located rectangle"
-                        :presentationId "pres_desktop"
-                        :screenId "scr_roundtrip"}
-        located-family {:caption (str located-caption-id)
-                        :componentId "cmp_located"
-                        :kind "located"
-                        :label "Located rectangle"
-                        :mainNodeId "node_rectangle"
-                        :nodeCount 1
-                        :presentationId "pres_desktop"
-                        :screenId "scr_roundtrip"}
-        source-nodes   [:entries "screens/roundtrip.json" :presentations 0 :nodes]
-        card-root      [:entries "components/card.json" :componentSets 0
-                        :variants 0 :nodes :node_card_root]
-        candidate      (-> (design-system-snapshot {})
-                           ;; The source node sits inside a moved canvas, so
-                           ;; its page placement is not its own x/y.
-                           (assoc-in (conj source-nodes :node_canvas :x) 30)
-                           (assoc-in (conj source-nodes :node_canvas :y) 50)
-                           (assoc-in (conj card-root :x) 7)
-                           (assoc-in (conj card-root :y) 9)
-                           (update-in [:manifest :entries :components] conj "components/located.json")
-                           (assoc-in [:entries "components/located.json"] located-entry)
-                           (assoc-in [:runtime :components :cmp_located] (str located-component-id))
-                           (update-in [:runtime :designSystemRefs :families] conj located-family))
-        pages          (get-in (projection/project-snapshot
-                                (with-ds-tree candidate)
-                                {:file-id file-id :project-id project-id})
-                               [:file :data :pages-index])
-        source         (get-in pages [page-id :objects rectangle-id])
-        copy           (get-in pages [ds-page-id :objects rectangle-id])]
-    (t/is (= [110 146] [(:x source) (:y source)]))
-    (t/is (nil? (layout-offset source)) "source pages are not shifted")
-    (t/is (= [(- (:x copy) 110) (- (:y copy) 146)] (layout-offset copy)))
-    (t/is (not= [0 0] (layout-offset copy)))
-    (doseq [page [ds-page-id components-page-id]]
-      (let [root (get-in pages [page :objects sample-root-id])
-            body (get-in pages [page :objects sample-body-id])]
-        (t/is (= [(- (:x root) 7) (- (:y root) 9)] (layout-offset root)))
-        (t/is (= (layout-offset root) (layout-offset body))
-              "one offset shifts the whole variant tree")))))
-
-(t/deftest design-system-excludes-pages-without-changing-source-geometry
-  (doseq [show-content [nil false true]
-          panorama? [false true]]
-    (let [nodes {:node_canvas
-                 (cond-> {:id "node_canvas" :type "FRAME" :name "Canvas"
-                          :x 0 :y 0 :width 400 :height 400
-                          :children ["node_rectangle"]}
-                   (some? show-content) (assoc :show-content show-content))
-                 :node_rectangle
-                 {:id "node_rectangle" :type "FRAME" :name "Overflow card"
-                  :x 200 :y 330 :width 200 :height 120
-                  :show-content false :children ["node_nested"]}
-                 :node_nested
-                 {:id "node_nested" :type "RECTANGLE" :name "Clipped inside card"
-                  :x 10 :y 100 :width 40 :height 40 :children []}}
-          candidate (-> (design-system-snapshot {})
-                        (assoc-in [:entries "screens/roundtrip.json" :presentations 0 :nodes] nodes)
-                        (assoc-in [:runtime :nodes :scr_roundtrip :pres_desktop :node_nested]
-                                  (str component-child-id))
-                        (assoc-in [:runtime :designSystemRefs]
-                                  (cond-> {:families [] :specimens {}
-                                           :pages [{:caption (str page-caption-a-id)
-                                                    :label "Round Trip · Desktop"
-                                                    :screenId "scr_roundtrip"
-                                                    :presentationId "pres_desktop"
-                                                    :rootId "node_canvas"}]}
-                                    panorama? (assoc :combinations []))))
-          result (projection/project-snapshot (with-ds-tree candidate) {:file-id file-id :project-id project-id})
-          pages (get-in result [:file :data :pages-index])
-          objects (get-in pages [ds-page-id :objects])
-          source-root (get-in pages [page-id :objects canvas-id])
-          source-card (get-in pages [page-id :objects rectangle-id])]
-      (doseq [id [canvas-id rectangle-id component-child-id page-caption-a-id]]
-        (t/is (nil? (get objects id)) "neither legacy nor panorama DS copies pages"))
-      (t/is (= [400 400] ((juxt :width :height) source-root)))
-      (t/is (= [200 120] ((juxt :width :height) source-card)))
-      (t/is (false? (:show-content source-card)))
-      (t/is (= (boolean show-content) (boolean (:show-content source-root)))
-            "the ordinary screen retains its own clipping policy")
-      (t/is (= nodes (get-in candidate [:entries "screens/roundtrip.json" :presentations 0 :nodes])))
-      (assert-consistent-shape-tree objects))))
-
-(defn- shadow-specimen-ref
-  [color-value]
-  {:attribute "shadow"
-   :caption (specimen-caption-id 8)
-   :ownerPackageId "pkg_roundtrip"
-   :path "effect/md.elevation-1"
-   :raw {:blur 4
-         :color color-value
-         :offsetX 0
-         :offsetY 2
-         :spread 0}
-   :setId "tset_canvas_effect"
-   :setName "effect"
-   :shape (str (specimen-shape-id 8))
-   :tokenId "tok_canvas_effect_elevation"
-   :type "shadow"
-   :value {:blur 4
-           :color color-value
-           :offsetX 0
-           :offsetY 2
-           :spread 0}})
-
-(t/deftest design-system-shadow-specimen-projects-a-valid-native-shadow
-  ;; The native effects panel edits the :shadow VECTOR and re-validates each
-  ;; record against the common Shadow schema (ctss/check-shadow); the
-  ;; projection must emit records that already satisfy it (DSE-R04).
-  (let [page   (design-system-page
-                (design-system-snapshot
-                 {"tok_canvas_effect_elevation"
-                  (shadow-specimen-ref "rgba(0, 0, 0, 0.24)")}))
-        shape  (get (:objects page) (specimen-shape-id 8))
-        shadow (:shadow shape)]
-    (t/is (vector? shadow))
-    (t/is (= 1 (count shadow)))
-    (let [record (first shadow)]
-      (t/is (ctss/valid-shadow? record))
-      (t/is (= :drop-shadow (:style record)))
-      (t/is (false? (:hidden record)))
-      (t/is (= 4 (:blur record)))
-      (t/is (= 2 (:offset-y record)))
-      (t/is (= 0 (:offset-x record)))
-      (t/is (= 0 (:spread record)))
-      (t/is (= {:color "#000000" :opacity 0.24} (:color record))))))
-
-(t/deftest design-system-shadow-specimen-parses-hex-colors
-  (let [page   (design-system-page
-                (design-system-snapshot
-                 {"tok_canvas_effect_elevation"
-                  (shadow-specimen-ref "#ff8800")}))
-        record (-> (get (:objects page) (specimen-shape-id 8))
-                   (:shadow)
-                   (first))]
-    (t/is (ctss/valid-shadow? record))
-    (t/is (= {:color "#ff8800" :opacity 1} (:color record)))))
-
-;; A shadow Cell may hold a list of shadows (Tokens Studio and Penpot both
-;; write one); the specimen shows every one of them.
-(t/deftest design-system-shadow-specimen-takes-a-list-of-shadows
-  (let [shadows [{:blur 2 :color "#1018281a" :offsetX 0 :offsetY 1 :spread 0}
-                 {:blur 8 :color "#ff0000" :offsetX 4 :offsetY 0 :spread 0}]
-        ref     (assoc (shadow-specimen-ref "#000000")
-                       :raw shadows :value shadows :resolved shadows)
-        page    (design-system-page
-                 (design-system-snapshot {"tok_canvas_effect_elevation" ref}))
-        records (:shadow (get (:objects page) (specimen-shape-id 8)))]
-    (t/is (= 2 (count records)))
-    (t/is (every? ctss/valid-shadow? records))
-    (t/is (= [1 0] (mapv :offset-y records)))))
 
 (def chip-container-id #uuid "d5e00000-0000-4000-8000-000000000042")
 (def chip-neutral-cmp-id #uuid "d5e00000-0000-4000-8000-000000000043")
@@ -2546,7 +1902,7 @@
   "Base snapshot plus a Component Set with one axis (two variants) next to
   the plain Card set of the design-system fixture."
   []
-  (-> (design-system-snapshot [])
+  (-> (components-page-snapshot)
       (update-in [:manifest :entries :components] conj "components/chip.json")
       (assoc-in [:entries "components/chip.json"]
                 {:componentSets
@@ -2748,16 +2104,7 @@
 (t/deftest components-page-labels-are-locked-decoration-outside-containers
   (let [candidate (-> (chip-snapshot)
                       (assoc-in [:entries "components/chip.json" :componentSets 0 :category]
-                                "Status")
-                      (update-in [:manifest :entries :components] conj "components/located.json")
-                      (assoc-in [:entries "components/located.json"]
-                                {:id "cmp_located"
-                                 :mainNodeId "node_rectangle"
-                                 :name "Located rectangle"
-                                 :path ""
-                                 :presentationId "pres_desktop"
-                                 :screenId "scr_roundtrip"})
-                      (assoc-in [:runtime :components :cmp_located] (str located-component-id)))
+                                "Status"))
         project   #(:file (projection/project-snapshot
                            candidate
                            {:file-id file-id :project-id project-id}))
@@ -2775,7 +2122,7 @@
     (t/is (not-any? #(= chip-container-id (:parent-id %)) labels))
     (t/is (= [chip-brand-root-id chip-neutral-root-id] (:shapes (get objects chip-container-id)))
           "the container holds only its variant mains")
-    (doseq [text ["Status" "neutral" "brand" "Located rectangle"]]
+    (doseq [text ["Status" "neutral" "brand"]]
       (t/is (contains? texts text) text))
     (t/is (= "Status" (get-in data [:components chip-neutral-cmp-id :path]))
           "the category is the Assets folder")

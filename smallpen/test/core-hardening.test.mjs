@@ -7,13 +7,10 @@ import test from "node:test";
 
 import {
   canonicalJSON,
-  findTokenLibrary,
-  importTokens,
   listEffectiveTokens,
   listPackageEntries,
   loadPackageFromValues,
   prepareOperationBatch,
-  pruneUnresolvableTokens,
 } from "@smallpen/core";
 import { readModelEntry } from "./helpers/named.mjs";
 
@@ -43,13 +40,23 @@ function presentationOf(values, entry = "screens/roundtrip.json") {
   return values.get(entry).presentations[0];
 }
 
-function withDtcg(values, document, entry = "tokens/dtcg.json") {
-  values.get("manifest.json").entries.tokens.push(entry);
-  values.set(entry, document);
+function withTokens(values, tokens) {
+  const entry = values.get("manifest.json").entries.tokens[0] ?? "tokens/tokens.json";
+  if (!values.get("manifest.json").entries.tokens.includes(entry)) {
+    values.get("manifest.json").entries.tokens.push(entry);
+  }
+  const library = values.get(entry) ?? {
+    activeSetIds: ["tset_extra"],
+    activeThemeIds: [],
+    id: "tlib_extra",
+    sets: [],
+    themes: [],
+  };
+  library.sets.push({ description: "", id: "tset_extra", name: "extra", tokens });
+  if (!library.activeSetIds.includes("tset_extra")) library.activeSetIds.push("tset_extra");
+  values.set(entry, library);
   return values;
 }
-
-const tokenExt = (id, extra = {}) => ({ smallpen: { id, ...extra } });
 
 function assertPrototypeClean() {
   for (const key of ["children", "name", "polluted", "tokenBindings", "x"]) {
@@ -130,12 +137,9 @@ test("the loader never resolves node ids through Object.prototype", async () => 
 });
 
 test("operations with prototype ids fail without touching Object.prototype", async () => {
-  const values = withDtcg(await fixtureValues(), {
-    color: {
-      $type: "color",
-      brand: { $extensions: tokenExt("tok_brand"), $value: "#ffffff" },
-    },
-  });
+  const values = withTokens(await fixtureValues(), [
+    { description: "", id: "tok_brand", name: "color.brand", type: "color", value: "#ffffff" },
+  ]);
   const snapshot = await load(values);
   const cases = [
     [
@@ -254,15 +258,7 @@ test("operations with prototype ids fail without touching Object.prototype", asy
   assertPrototypeClean();
 });
 
-test("reserved names are rejected in token paths and entries", async () => {
-  const group = withDtcg(
-    await fixtureValues(),
-    JSON.parse(
-      '{"__proto__": {"$type": "color", "x": {"$value": "#ffffff", "$extensions": {"smallpen": {"id": "tok_p"}}}}}',
-    ),
-  );
-  await rejectsWith(load(group), "invalid_token_path");
-
+test("reserved names are rejected in entries", async () => {
   for (const entry of [
     "__proto__",
     "screens/constructor/a.json",
@@ -288,112 +284,13 @@ test("reserved names are rejected in token paths and entries", async () => {
   await rejectsWith(load(collision), "entry_case_collision");
 });
 
-test("a moved token with a partial selection keeps unique ids", async () => {
-  let snapshot = await load(await fixtureValues());
-  const first = importTokens(snapshot, {
-    $metadata: { tokenSetOrder: ["A"] },
-    A: { c: { $type: "color", $value: "#ffffff" } },
-  });
-  snapshot = (await apply(snapshot, first.operations, "i1")).snapshot;
-  const moved = {
-    $metadata: { tokenSetOrder: ["B"] },
-    B: { c: { $type: "color", $value: "#000000" } },
-  };
-
-  const all = importTokens(snapshot, moved);
-  assert.deepEqual(
-    all.library.sets.flatMap((set) => set.tokens.map(({ id }) => id)),
-    ["tok_c"],
-    "a plain move keeps the token id",
-  );
-
-  const partial = importTokens(snapshot, moved, { selection: ["B/c"] });
-  const ids = partial.library.sets.flatMap((set) =>
-    set.tokens.map(({ id }) => id),
-  );
-  assert.equal(new Set(ids).size, ids.length);
-  const kept = partial.library.sets.find(({ name }) => name === "A");
-  assert.equal(kept.tokens[0].id, "tok_c", "the kept row owns its id");
-  await apply(snapshot, partial.operations, "i2");
-});
-
-test("token pruning resolves aliases the way the loader does", async () => {
-  // The loader resolves a name shared by two sets to the first set.
-  const snapshot = await load(await fixtureValues());
-  const result = importTokens(snapshot, {
-    $metadata: { tokenSetOrder: ["S1", "S2"] },
-    S1: { x: { $type: "color", $value: "#ffffff" } },
-    S2: {
-      x: { $type: "spacing", $value: 4 },
-      y: { $type: "spacing", $value: "{x}" },
-    },
-  });
-  assert.deepEqual(
-    result.warnings.map(({ code, name }) => [name, code]),
-    [["y", "token_alias_type_mismatch"]],
-  );
-  await apply(snapshot, result.operations, "i3");
-
-  // Aliases may target DTCG tokens of other files; a later DTCG path cannot
-  // also name a library token.
-  const library = {
-    activeSetIds: [],
-    activeThemeIds: [],
-    id: "tlib_default",
-    sets: [
-      {
-        description: "",
-        id: "tset_a",
-        name: "a",
-        tokens: [
-          { description: "", id: "tok_u", name: "uses", type: "color", value: "{ext.c}" },
-          { description: "", id: "tok_l", name: "late", type: "color", value: "#000000" },
-        ],
-      },
-    ],
-    themes: [],
-  };
-  const pruned = pruneUnresolvableTokens(library, {
-    externalTokens: [
-      { name: "ext.c", precedesLibrary: true, type: "color", value: "#ffffff" },
-      { name: "late", precedesLibrary: false, type: "color", value: "#ffffff" },
-    ],
-  });
-  assert.deepEqual(
-    pruned.library.sets[0].tokens.map(({ name }) => name),
-    ["uses"],
-  );
-  assert.deepEqual(
-    pruned.warnings.map(({ code, name }) => [name, code]),
-    [["late", "duplicate_token_path"]],
-  );
-
-  const withExternal = withDtcg(
-    await fixtureValues(),
-    { ext: { $type: "color", c: { $extensions: tokenExt("tok_ext"), $value: "#ffffff" } } },
-    "tokens/a-ext.json",
-  );
-  withExternal.get("manifest.json").entries.tokens.reverse();
-  const external = await load(withExternal);
-  const imported = importTokens(external, {
-    $metadata: { tokenSetOrder: ["S"] },
-    S: { uses: { $type: "color", $value: "{ext.c}" } },
-  });
-  assert.deepEqual(imported.warnings, []);
-  await apply(external, imported.operations, "i4");
-  assert.ok(findTokenLibrary(external));
-});
-
 // Every Operation type, applied and then undone with its inverse batch, must
 // return the package to its original revision.
 test("every operation's inverse batch restores the original revision", async () => {
   const roundtrip = async () =>
-    withDtcg(await fixtureValues(), {
-      color: {
-        $type: "color",
-        brand: { $extensions: tokenExt("tok_brand"), $value: "#7c3aed" },
-      },
-    });
+    withTokens(await fixtureValues(), [
+      { description: "", id: "tok_brand", name: "color.brand", type: "color", value: "#7c3aed" },
+    ]);
   const design = () => fixtureValues("design-system.smallpen");
   const twoScreens = async () => {
     const values = await roundtrip();
@@ -507,23 +404,6 @@ test("every operation's inverse batch restores the original revision", async () 
     ["repair-reference", roundtrip, () => [], () => [
       { action: "remove-dependent-usage", referencePath: "screens/roundtrip.json.presentations[0].nodes.node_rectangle", type: "repair-reference" },
     ]],
-    ["add-component", roundtrip, () => [
-      { ...at, node: { ...node("node_frame"), type: "FRAME" }, parentId: "node_canvas", type: "add-presentation-node" },
-    ], () => [
-      { component: { id: "cmp_frame", mainNodeId: "node_frame", name: "Frame", path: "", presentationId: "pres_desktop", screenId: "scr_roundtrip" }, type: "add-component" },
-    ]],
-    ["update-component", roundtrip, () => [
-      { ...at, node: { ...node("node_frame"), type: "FRAME" }, parentId: "node_canvas", type: "add-presentation-node" },
-      { component: { id: "cmp_frame", mainNodeId: "node_frame", name: "Frame", path: "", presentationId: "pres_desktop", screenId: "scr_roundtrip" }, type: "add-component" },
-    ], () => [
-      { changes: { name: "Renamed", path: "Group" }, componentId: "cmp_frame", type: "update-component" },
-    ]],
-    ["delete-component", roundtrip, () => [
-      { ...at, node: { ...node("node_frame"), type: "FRAME" }, parentId: "node_canvas", type: "add-presentation-node" },
-      { component: { id: "cmp_frame", mainNodeId: "node_frame", name: "Frame", path: "", presentationId: "pres_desktop", screenId: "scr_roundtrip" }, type: "add-component" },
-    ], () => [
-      { componentId: "cmp_frame", type: "delete-component" },
-    ]],
     ["update-component-node", design, () => [], () => [
       { changes: { name: "Caption" }, componentId: "cmp_card_set", nodeId: "node_card_idle_label", type: "update-component-node", unset: ["fills"], variantId: "var_card_idle" },
     ]],
@@ -542,9 +422,6 @@ test("every operation's inverse batch restores the original revision", async () 
       { componentSet: extraSet(values), type: "put-component-set" },
     ], () => [
       { componentId: "cmp_extra_set", type: "delete-component-set" },
-    ]],
-    ["set-foundation-dependency", product, () => [], () => [
-      { dependency: { packageId: "pkg_other_base", path: "other" }, type: "set-foundation-dependency" },
     ]],
   ];
   const failures = [];
@@ -621,14 +498,25 @@ test("deep trees fail validation and large subtrees delete in linear time", asyn
 
 test("long alias chains load and list without quadratic work", async () => {
   const values = await fixtureValues();
-  const color = { $type: "color" };
+  values.get("manifest.json").entries.tokens = ["tokens/tokens.json"];
+  const tokens = [];
   for (let index = 0; index < 20000; index += 1) {
-    color[`t${index}`] = {
-      $extensions: tokenExt(`tok_${index}`),
-      $value: index === 0 ? "#123456" : `{color.t${index - 1}}`,
-    };
+    tokens.push({
+      description: "",
+      id: `tok_${index}`,
+      name: `color.t${index}`,
+      type: "color",
+      value: index === 0 ? "#123456" : `{color.t${index - 1}}`,
+    });
   }
-  const snapshot = await load(withDtcg(values, { color }));
+  values.set("tokens/tokens.json", {
+    activeSetIds: ["tset_chain"],
+    activeThemeIds: [],
+    id: "tlib_chain",
+    sets: [{ description: "", id: "tset_chain", name: "chain", tokens }],
+    themes: [],
+  });
+  const snapshot = await load(values);
   const started = performance.now();
   const listed = listEffectiveTokens(snapshot);
   assert.ok(performance.now() - started < 5000);

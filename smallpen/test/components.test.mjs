@@ -627,165 +627,6 @@ function componentCreationCommit(snapshot) {
   };
 }
 
-test("Penpot Component creation updates its node, entry, manifest, and inverse", async () => {
-  const snapshot = await loadPackageFromValues(
-    "memory://create-component.smallpen",
-    await fixtureValues(),
-  );
-  const batch = compilePenpotChanges(
-    snapshot,
-    componentCreationCommit(snapshot),
-  );
-  assert.deepEqual(batch.operations, [
-    {
-      component: {
-        id: componentId,
-        mainNodeId: "node_canvas",
-        name: "Canvas Component",
-        path: "Layouts",
-        presentationId: "pres_desktop",
-        screenId: "scr_roundtrip",
-      },
-      type: "add-component",
-    },
-  ]);
-
-  const prepared = await prepareOperationBatch(snapshot, batch);
-  const componentEntry = `components/${componentId}.json`;
-  assert.deepEqual(prepared.result.changedFiles, [
-    componentEntry,
-    "manifest.json",
-    "screens/roundtrip.json",
-  ]);
-  assert.deepEqual(prepared.result.deletedFiles, []);
-  assert.equal(
-    prepared.snapshot.runtime.components[componentId],
-    componentRuntimeId,
-  );
-  assert.equal(
-    onlyScreen(prepared.snapshot).presentations[0].nodes
-      .node_canvas.type,
-    "COMPONENT",
-  );
-  assert.deepEqual(prepared.snapshot.entries[componentEntry], {
-    id: componentId,
-    mainNodeId: "node_canvas",
-    name: "Canvas Component",
-    path: "Layouts",
-    presentationId: "pres_desktop",
-    screenId: "scr_roundtrip",
-  });
-
-  const reversed = await prepareOperationBatch(
-    prepared.snapshot,
-    prepared.result.inverseBatch,
-  );
-  assert.equal(reversed.snapshot.revision, snapshot.revision);
-  assert.deepEqual(reversed.result.deletedFiles, [componentEntry]);
-});
-
-test("Penpot Component metadata updates and unused deletion reverse exactly", async () => {
-  const before = await loadPackageFromValues(
-    "memory://component-lifecycle.smallpen",
-    await fixtureValues(),
-  );
-  const created = await prepareOperationBatch(
-    before,
-    compilePenpotChanges(before, componentCreationCommit(before)),
-  );
-  const updated = await prepareOperationBatch(
-    created.snapshot,
-    compilePenpotChanges(created.snapshot, {
-      changes: [
-        {
-          annotation: null,
-          id: componentRuntimeId,
-          name: "Application Canvas",
-          objects: null,
-          path: "Screens",
-          type: "mod-component",
-        },
-      ],
-      commitId: "update-component",
-    }),
-  );
-  const componentEntry = `components/${componentId}.json`;
-  assert.deepEqual(
-    {
-      name: updated.snapshot.entries[componentEntry].name,
-      path: updated.snapshot.entries[componentEntry].path,
-    },
-    { name: "Application Canvas", path: "Screens" },
-  );
-
-  const pageId = updated.snapshot.runtime.pages.scr_roundtrip.pres_desktop;
-  const mainId =
-    updated.snapshot.runtime.nodes.scr_roundtrip.pres_desktop.node_canvas;
-  const removed = await prepareOperationBatch(
-    updated.snapshot,
-    compilePenpotChanges(updated.snapshot, {
-      changes: [
-        { id: componentRuntimeId, type: "del-component" },
-        { id: mainId, "page-id": pageId, type: "del-obj" },
-      ],
-      commitId: "delete-component",
-    }),
-  );
-  assert.deepEqual(removed.result.deletedFiles, [componentEntry]);
-  assert.equal(
-    removed.snapshot.manifest.entries.components.includes(componentEntry),
-    false,
-  );
-  assert.deepEqual(
-    onlyScreen(removed.snapshot).presentations[0].rootIds,
-    [],
-  );
-
-  const restored = await prepareOperationBatch(
-    removed.snapshot,
-    removed.result.inverseBatch,
-  );
-  assert.equal(restored.snapshot.revision, updated.snapshot.revision);
-});
-
-test("unchanged Component metadata and registered bounds are accepted as a no-op", async () => {
-  const before = await loadPackageFromValues(
-    "memory://component-no-op.smallpen",
-    await fixtureValues(),
-  );
-  const created = await prepareOperationBatch(
-    before,
-    compilePenpotChanges(before, componentCreationCommit(before)),
-  );
-  const batch = compilePenpotChanges(created.snapshot, {
-    changes: [
-      {
-        annotation: null,
-        id: componentRuntimeId,
-        name: "Canvas Component",
-        objects: null,
-        path: "Layouts",
-        type: "mod-component",
-      },
-      {
-        "page-id":
-          created.snapshot.runtime.pages.scr_roundtrip.pres_desktop,
-        shapes: [
-          created.snapshot.runtime.nodes.scr_roundtrip.pres_desktop.node_canvas,
-          "00000000-0000-0000-0000-000000000000",
-        ],
-        type: "reg-objects",
-      },
-    ],
-    commitId: "unchanged-component-metadata",
-  });
-
-  assert.deepEqual(batch.operations, []);
-  const prepared = await prepareOperationBatch(created.snapshot, batch);
-  assert.equal(prepared.snapshot.revision, created.snapshot.revision);
-  assert.deepEqual(prepared.result.changedFiles, []);
-});
-
 test("generated Components page bounds registration is a validated no-op", async () => {
   const snapshot = await openPackage(join(here, "fixtures", "design-system.smallpen"));
   const nodeId = Object.keys(snapshot.runtime.reverseComponentNodes)[0];
@@ -830,26 +671,6 @@ test("expanded component text measurements do not require a source-page mapping"
   }), /runtime page is not mapped/);
 });
 
-test("deleting a Component with live instances is rejected atomically", async () => {
-  const snapshot = await loadPackageFromValues(
-    "memory://component-in-use.smallpen",
-    await componentValues(),
-  );
-  await assert.rejects(
-    prepareOperationBatch(snapshot, {
-      baseRevision: snapshot.revision,
-      batchId: "delete-used-component",
-      operations: [{ componentId, type: "delete-component" }],
-    }),
-    (error) => error?.code === "component_in_use",
-  );
-  assert.equal(
-    onlyScreen(snapshot).presentations[0].nodes[masterId]
-      .type,
-    "COMPONENT",
-  );
-});
-
 test("a page element made a Component in the App is refused before anything is written", async (context) => {
   const parent = await mkdtemp(join(tmpdir(), "smallpen-component-delete-"));
   const packagePath = join(parent, "component.smallpen");
@@ -860,8 +681,8 @@ test("a page element made a Component in the App is refused before anything is w
   const before = await openPackage(packagePath);
   const pageFile = join(packagePath, "pages", "Round Trip.html");
   const pageBefore = await readFile(pageFile, "utf8");
-  await assert.rejects(
-    applyOperationBatch(packagePath, compilePenpotChanges(before, componentCreationCommit(before))),
+  assert.throws(
+    () => compilePenpotChanges(before, componentCreationCommit(before)),
     (error) => error.code === "unsupported_in_html_format" && /components\/\*\.html/.test(error.message),
   );
   assert.equal(await readFile(pageFile, "utf8"), pageBefore);

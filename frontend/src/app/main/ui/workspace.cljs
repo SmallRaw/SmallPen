@@ -19,7 +19,6 @@
    [app.main.router :as-alias rt]
    [app.main.smallpen :as smallpen]
    [app.main.smallpen.component-preview :refer [component-preview*]]
-   [app.main.smallpen.token-import]
    [app.main.store :as st]
    [app.main.ui.context :as ctx]
    [app.main.ui.ds.product.loader :refer [loader*]]
@@ -76,7 +75,6 @@
         colorpalette?  (:colorpalette layout)
         textpalette?   (:textpalette layout)
         hide-ui?       (:hide-ui layout)
-        preview?       (and (smallpen/enabled?) (:smallpen-component-preview layout))
 
         on-resize
         (mf/use-fn
@@ -93,38 +91,35 @@
 
         node-ref (use-resize-observer on-resize)]
     [:*
-     (when-not (or hide-ui? preview?)
+     (when (not ^boolean hide-ui?)
        [:> palette* {:layout layout
                      :on-change-size on-resize-palette}])
 
      [:section
       {:key (dm/str "workspace-" page-id)
-       :class (stl/css-case :workspace-content true
-                            :component-preview-content preview?)
+       :class (stl/css :workspace-content)
        :ref node-ref}
 
-      (if preview?
-        [:> component-preview* {:file-id (:id file)}]
-        [:section {:class (stl/css :workspace-viewport)}
-         (when (dbg/enabled? :coordinates)
-           [:> coordinates/coordinates* {:is-colorpalette colorpalette?}])
+      [:section {:class (stl/css :workspace-viewport)}
+       (when (dbg/enabled? :coordinates)
+         [:> coordinates/coordinates* {:is-colorpalette colorpalette?}])
 
-         (when (dbg/enabled? :history-overlay)
-           [:div {:class (stl/css :history-debug-overlay)}
-            [:button {:on-click #(st/emit! dw/reinitialize-undo)} "CLEAR"]
-            [:> history-toolbox*]])
+       (when (dbg/enabled? :history-overlay)
+         [:div {:class (stl/css :history-debug-overlay)}
+          [:button {:on-click #(st/emit! dw/reinitialize-undo)} "CLEAR"]
+          [:> history-toolbox*]])
 
-         [:> viewport*
-          {:file file
-           :page page
-           :wglobal wglobal
-           :selected selected
-           :layout layout
-           :palete-size
-           (when (and (or colorpalette? textpalette?) (not hide-ui?))
-             @palete-size)}]])]
+       [:> viewport*
+        {:file file
+         :page page
+         :wglobal wglobal
+         :selected selected
+         :layout layout
+         :palete-size
+         (when (and (or colorpalette? textpalette?) (not hide-ui?))
+           @palete-size)}]]]
 
-     (when-not (or hide-ui? preview?)
+     (when-not hide-ui?
        [:> sidebar* {:layout layout
                      ;; FIXME
                      :file-id (get file :id)
@@ -194,11 +189,17 @@
       (fn []
         (st/emit! (dw/finalize-page file-id page-id))))
 
-    (if (some? page)
+    (cond
+      (and (smallpen/enabled?) (:smallpen-component-preview layout))
+      [:> component-preview* {:file-id (:id file)}]
+
+      (some? page)
       [:> workspace-content* {:file file
                               :page page
                               :wglobal wglobal
                               :layout layout}]
+
+      :else
       [:> workspace-loader*])))
 
 (mf/defc workspace*

@@ -109,9 +109,12 @@ export async function changesCommand(packagePath, args) {
       },
     );
   const changes = designChanges(productThen, product);
-  const edits = histories[0].filter((entry) => entry.baseRevision === since || entry.revision !== since);
-  const by = {};
-  for (const edit of edits) by[edit.source] = (by[edit.source] ?? 0) + 1;
+  // Direct file edits produce snapshots but no batch record. Only attribute
+  // saves when the retained ledger contains a boundary for this baseline.
+  const history = histories[0];
+  const boundary = history.findLastIndex((entry) => entry.baseRevision === since || entry.revision === since);
+  const later = boundary < 0 ? [] : history.slice(history[boundary].revision === since ? boundary + 1 : boundary);
+  const appSaves = later.filter((entry) => entry.source === "app").length;
   const firstPage = changes.find((change) => change.kind === "page" && change.change !== "removed");
   const firstComponent = changes.find((change) => change.kind === "component" && change.change !== "removed");
   return {
@@ -119,7 +122,7 @@ export async function changesCommand(packagePath, args) {
     since,
     // How many of these changes people saved in the App (the rest are file
     // edits).
-    ...(by.app ? { appSaves: by.app } : {}),
+    ...(appSaves ? { appSaves } : {}),
     changeCount: changes.length,
     text: designChangesText(changes),
     ...(flag(args, "--full") ? { changes } : {}),

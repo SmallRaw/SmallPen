@@ -29,7 +29,8 @@
 (def type->options
   {:multiple [:fill :stroke :text :shadow :blur :layout-element]
    :frame    [:visibility :geometry :fill :stroke :shadow :blur :layout :layout-element]
-   :group    [:visibility :geometry :svg :layout-element]
+   :group    [:visibility :geometry :shadow :blur :svg :layout-element]
+   :image    [:visibility :geometry :shadow :blur :layout-element]
    :rect     [:visibility :geometry :fill :stroke :shadow :blur :svg :layout-element]
    :circle   [:visibility :geometry :fill :stroke :shadow :blur :svg :layout-element]
    :path     [:visibility :geometry :fill :stroke :shadow :blur :svg :layout-element]

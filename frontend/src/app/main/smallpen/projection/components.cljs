@@ -15,7 +15,7 @@
                                                   root-origin
                                                   shift-origins
                                                   with-layout-offset]]
-   [app.main.smallpen.projection.shapes :refer [project-node]]))
+   [app.main.smallpen.projection.shapes :refer [project-node resolve-booleans]]))
 
 (defn- component-plugin-data
   [component-id variant-id node-id]
@@ -154,7 +154,8 @@
                          :component-root true
                          :main-instance true))))
          (map (juxt :id identity))
-         (into {}))))
+         (into {})
+         resolve-booleans)))
 
 (defn project-component-sets
   "One Penpot component per variant, named after its Component Set. The

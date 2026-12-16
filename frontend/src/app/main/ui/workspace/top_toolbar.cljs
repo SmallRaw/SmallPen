@@ -21,7 +21,6 @@
    [app.main.features :as features]
    [app.main.refs :as refs]
    [app.main.smallpen :as smallpen]
-   [app.main.smallpen.ui.refs :as sp-refs]
    [app.main.smallpen.ui.toolbar :as sp-toolbar]
    [app.main.store :as st]
    [app.main.ui.components.file-uploader :as file-uploader]
@@ -304,8 +303,6 @@
         rulers-enabled        (mf/deref refs/rulers?)
         toolbar-hidden        (mf/deref toolbar-hidden-ref)
         mcp                   (mf/deref refs/mcp)
-        ;; The generated SmallPen Design System page takes no new shapes.
-        ds-page?              (mf/deref sp-refs/design-system-page?)
 
         plugins-enabled? (and (smallpen/capability-enabled? :plugins) (features/active-feature? @st/state "plugins/runtime"))
         read-only?       (mf/use-ctx ctx/workspace-read-only?)
@@ -337,7 +334,6 @@
              (when is-sidebar-closed
                (st/emit! (dw/toggle-layout-flag :collapse-left-sidebar)))
              (st/emit! (dw/remove-layout-flag :shortcuts)
-                       (dw/remove-layout-flag :tokens-panel)
                        (-> (dw/toggle-layout-flag :debug-panel)
                            (vary-meta assoc ::ev/origin "workspace-left-toolbar"))))))
 
@@ -382,7 +378,7 @@
                            :icon i/move
                            :on-click on-interrupt}]]
 
-        [:li {:class (stl/css :toolbar-option) :hidden ds-page?}
+        [:li {:class (stl/css :toolbar-option)}
          [:> icon-button* {:variant "ghost"
                            :tooltip-placement "bottom"
                            :aria-pressed (= selected-drawing-tool :frame)
@@ -391,13 +387,12 @@
                            :on-click on-select-tool
                            :data-tool "frame"}]]
 
-        (when-not ds-page?
-          [:> group-tool* {:key :shapes
-                           :group (get grouped-tools :shapes)
-                           :drawtool selected-drawing-tool
-                           :on-select-tool on-select-tool}])
+        [:> group-tool* {:key :shapes
+                         :group (get grouped-tools :shapes)
+                         :drawtool selected-drawing-tool
+                         :on-select-tool on-select-tool}]
 
-        [:li {:class (stl/css :toolbar-option) :hidden ds-page?}
+        [:li {:class (stl/css :toolbar-option)}
          [:> icon-button* {:variant "ghost"
                            :tooltip-placement "bottom"
                            :aria-pressed (= selected-drawing-tool :text)
@@ -406,14 +401,13 @@
                            :on-click on-select-tool
                            :data-tool "text"}]]
 
-        [:li {:class (stl/css :toolbar-option) :hidden ds-page?}
+        [:li {:class (stl/css :toolbar-option)}
          [:> image-upload-tool*]]
 
-        (when-not ds-page?
-          [:> group-tool* {:key :free-draw
-                           :group (get grouped-tools :free-draw)
-                           :drawtool selected-drawing-tool
-                           :on-select-tool on-select-tool}])
+        [:> group-tool* {:key :free-draw
+                         :group (get grouped-tools :free-draw)
+                         :drawtool selected-drawing-tool
+                         :on-select-tool on-select-tool}]
 
         (when separator?
           [:div {:class (stl/css :toolbar-separator)}])
@@ -436,8 +430,6 @@
                              :icon i/bug
                              :on-click on-toggle-debug-panel}]])
 
-        [:> sp-toolbar/tokens-panel-button* {:layout layout
-                                             :class (stl/css :toolbar-option)}]
         [:> sp-toolbar/component-preview-button* {:class (stl/css :toolbar-option)}]
 
         (when mcp-show?

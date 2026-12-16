@@ -19,8 +19,7 @@
    [app.main.data.workspace.path.state :as path.state]
    [app.main.features :as features]
    [app.main.refs :as refs]
-   [app.main.smallpen.ui.options :as sp-options]
-   [app.main.smallpen.ui.refs :as sp-refs]
+   [app.main.smallpen :as smallpen]
    [app.main.store :as st]
    [app.main.ui.context :as ctx]
    [app.main.ui.ds.layout.tab-switcher :refer [tab-switcher*]]
@@ -71,6 +70,8 @@
       :frame   [:> frame/options* props]
       :group   [:> group/options* props]
       :text    [:> text/options* {:shape shape :file-id file-id :page-id page-id :libraries libraries}]
+      :image   (when (smallpen/enabled?)
+                 [:> rect/options* {:shape shape :file-id file-id :page-id page-id}])
       :rect    [:> rect/options* {:shape shape :file-id file-id :page-id page-id}]
       :circle  [:> circle/options* {:shape shape :file-id file-id :page-id page-id}]
       :path    [:> path/options* {:shape shape :file-id file-id :page-id page-id}]
@@ -84,7 +85,8 @@
   [{:keys [shapes shapes-with-children selected page-id file-id libraries]}]
   (if (= 1 (count selected))
     [:> single-shape-options*
-     {:page-id page-id
+     {:key (when (smallpen/enabled?) (:id (first shapes)))
+      :page-id page-id
       :file-id file-id
       :libraries libraries
       :shape (first shapes)
@@ -123,7 +125,6 @@
   (let [sp-panel (mf/deref refs/specialized-panel)
         drawing  (mf/deref refs/workspace-drawing)
         edition  (mf/deref refs/selected-edition)
-        ds-page? (mf/deref sp-refs/design-system-page?)
 
         edit-path
         (mf/deref refs/workspace-edit-path)
@@ -178,24 +179,16 @@
         (count selected)]
 
     [:div {:class (stl/css :element-options :design-options)}
-     (when-not ds-page?
-       [:> align-options* {:shapes shapes
-                           :objects objects
-                           :path-edit? path-editing?
-                           :node-count path-node-count}])
-     (when-not (or path-editing? ds-page?)
+     [:> align-options* {:shapes shapes
+                         :objects objects
+                         :path-edit? path-editing?
+                         :node-count path-node-count}]
+     (when-not path-editing?
        [:> bool-options* {:total-selected total-selected
                           :shapes shapes
                           :shapes-with-children shapes-with-children}])
 
-     [:> sp-options/design-system-sections* {:shapes shapes
-                                             :file-id file-id
-                                             :page-id page-id}]
-
      (cond
-       (sp-options/properties-locked? ds-page? shapes)
-       nil
-
        ;; Show path-specific options during node editing.
        path-editing?
        [:> path/path-edition-options*

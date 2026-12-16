@@ -121,11 +121,3 @@
          (seq backend) (assoc :backend-url backend)
          (seq package) (assoc :package-session-id package)
          (seq file-id) (assoc :file-id file-id))))))
-
-(defn design-system-route?
-  "The Workbench page reuses the SmallPen runtime (backend URL, events) but
-  must not trigger the editor workspace projection."
-  []
-  (or (= "smallpen-design-system"
-         (.get (js/URLSearchParams. (.-search js/location)) "screen"))
-      (str/starts-with? (.-hash js/location) "#/design-system")))

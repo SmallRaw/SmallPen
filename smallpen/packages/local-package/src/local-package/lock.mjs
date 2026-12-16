@@ -131,17 +131,17 @@ export async function acquireWriteLock(packagePath) {
     // A releasing writer removes the empty directory; if that happens between
     // mkdir and the claim, make it again.
     for (let attempt = 0; ; attempt += 1) {
-      await mkdir(lockPath, { recursive: true });
-      // Claims are read, written and removed by name inside the lock directory:
-      // a symlink there (an archive can carry one) would aim that at any folder.
-      if ((await lstat(lockPath)).isSymbolicLink()) {
-        fail(
-          "invalid_write_lock",
-          "Package write lock must be a directory, not a symlink",
-          { lockPath, packagePath },
-        );
-      }
       try {
+        await mkdir(lockPath, { recursive: true });
+        // Claims are read, written and removed by name inside the lock directory:
+        // a symlink there (an archive can carry one) would aim that at any folder.
+        if ((await lstat(lockPath)).isSymbolicLink()) {
+          fail(
+            "invalid_write_lock",
+            "Package write lock must be a directory, not a symlink",
+            { lockPath, packagePath },
+          );
+        }
         await writeFile(
           claimPath,
           JSON.stringify({
@@ -228,17 +228,28 @@ export async function lockTarget(locator) {
   }
 }
 
+const rememberedRevisions = new Set();
+
 // Each revision a caller reads is kept, so `changes --since` can compare
 // it with a later one, however the files changed in between.
 async function rememberSnapshot(snapshot) {
+  const key = `${snapshot.locator}\0${snapshot.revision}`;
+  if (rememberedRevisions.has(key)) return;
   try {
     await rememberRevision(snapshot.locator, snapshot.manifest.packageId, snapshot.revision, snapshot.files, snapshot.assets);
+    if (rememberedRevisions.size > 1024) rememberedRevisions.clear();
+    rememberedRevisions.add(key);
   } catch (error) {
     process.emitWarning(`Revision cache unavailable: ${error.message}`, { code: "SMALLPEN_HISTORY_CACHE_UNAVAILABLE" });
   }
 }
 
-export async function openPackage(locator) {
+function writeLockPath(packagePath) {
+  return join(dirname(packagePath), `.${basename(packagePath)}.write-lock`);
+}
+
+// Only the locked callback may publish a rollback baseline or change the package.
+export async function withPackageWriteLock(locator, work, { onReadOnly } = {}) {
   const target = await lockTarget(locator);
   // A missing Package without a commit journal fails without creating a
   // lock directory (or its missing parents) for a mistyped path.
@@ -246,29 +257,43 @@ export async function openPackage(locator) {
     !(await pathExists(target)) &&
     !(await pathExists(commitJournalPath(target)))
   ) {
-    return openPackageUnlocked(target);
+    await resolvePackageRoot(target);
   }
   let release;
   try {
     release = await acquireWriteLock(target);
   } catch (error) {
-    // This process cannot write here, so it cannot commit here either: read
-    // the Package as is. An interrupted commit still needs a writable owner.
-    if (
-      error?.code !== "package_not_writable" ||
-      (await pathExists(commitJournalPath(target)))
-    ) {
+    // An interrupted commit still needs a writable owner to recover it.
+    if (!onReadOnly || error?.code !== "package_not_writable" || await pathExists(commitJournalPath(target))) {
       throw error;
     }
-    return openPackageUnlocked(target);
+    return onReadOnly(await resolvePackageRoot(target));
   }
   try {
     await recoverInterruptedCommit(target);
-    const snapshot = await openPackageUnlocked(target);
-    // A read with a draft laid over it is not a revision of the package.
-    if (!draftOverlay(target)) await rememberSnapshot(snapshot);
-    return snapshot;
+    return await work(await resolvePackageRoot(target));
   } finally {
     await release();
   }
+}
+
+export async function openPackage(locator) {
+  const target = await lockTarget(locator);
+  // Fast lock-free read when no writer or crash-recovery journal is present.
+  if (
+    await pathExists(target) &&
+    !(await pathExists(commitJournalPath(target))) &&
+    !(await pathExists(writeLockPath(target)))
+  ) {
+    const root = await resolvePackageRoot(target);
+    const snapshot = await openSnapshot(root);
+    if (!draftOverlay(root)) await rememberSnapshot(snapshot);
+    return snapshot;
+  }
+  return withPackageWriteLock(locator, async (root) => {
+    const snapshot = await openSnapshot(root);
+    // A read with a draft laid over it is not a revision of the package.
+    if (!draftOverlay(root)) await rememberSnapshot(snapshot);
+    return snapshot;
+  }, { onReadOnly: openSnapshot });
 }

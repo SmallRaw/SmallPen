@@ -5,6 +5,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -17,11 +18,13 @@ export const OUTPUT_LIMIT_BYTES = 8192;
 export const RESULT_RETENTION_MS = 30 * 60 * 1000;
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 const role =
-  "(?:result|render(?:-matrix-\\d{2})?|outline|spec|wireframe|text|undo|changes|evidence|matrix|validation|flow-connections|flow-verification|preview-batch)";
+  "(?:result|render(?:-matrix-\\d{2}|-page-\\d+)?|outline|spec|wireframe|text|undo|changes|evidence|matrix|validation|flow-connections|flow-verification|preview-batch)";
 const managedName = new RegExp(
   `^(smallpen-\\d{13}-${uuid})-(${role}|owner-(\\d+))\\.(?:png|json|txt)(?:\\.smallpen-(\\d+)-${uuid}\\.tmp)?$`,
 );
 const artifactName = new RegExp(`^${role}\\.(?:png|json|txt)$`);
+const tokenDirectoryName = new RegExp(`^(?:(smallpen-\\d{13}-${uuid})-tokens|tokens-${uuid})$`);
+const tokenFileName = new RegExp(`^[a-z0-9][a-z0-9-]*\\.(?:json|css)(?:\\.smallpen-\\d+-${uuid}\\.tmp)?$`);
 let prefix = `smallpen-${Date.now()}-${randomUUID()}`;
 let activeMarker;
 let windowsSecured = false;
@@ -86,7 +89,7 @@ function realDestination(path) {
   let ancestor = path;
   while (true) {
     try {
-      return join(realpathSync(ancestor), relative(ancestor, path));
+      return join(realpathSync.native(ancestor), relative(ancestor, path));
     } catch (error) {
       if (
         !["ENOENT", "ENOTDIR"].includes(error.code) ||
@@ -96,6 +99,11 @@ function realDestination(path) {
       ancestor = dirname(ancestor);
     }
   }
+}
+export function relativeDestination(directory, path) {
+  const child = relative(realDestination(directory), realDestination(path));
+  if (!isAbsolute(child) && child !== ".." && !child.startsWith(`..${sep}`))
+    return child.split(sep).join("/");
 }
 function ownerAlive(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -107,7 +115,8 @@ function ownerAlive(pid) {
   }
 }
 function cleanupExpired(directory) {
-  const entries = readdirSync(directory).flatMap((name) => {
+  const names = readdirSync(directory);
+  const entries = names.flatMap((name) => {
     const match = name.match(managedName);
     if (!match) return [];
     const path = join(directory, name);
@@ -126,6 +135,10 @@ function cleanupExpired(directory) {
       .map(({ match }) => match[1]),
   );
   const cutoff = Date.now() - RESULT_RETENTION_MS;
+  for (const name of names) {
+    const match = name.match(tokenDirectoryName);
+    if (match && !active.has(match[1])) cleanupTokenDirectory(join(directory, name), cutoff);
+  }
   for (const { path, match, stat } of entries) {
     if (
       stat.mtimeMs >= cutoff ||
@@ -146,21 +159,36 @@ function cleanupExpired(directory) {
   }
 }
 
+function cleanupTokenDirectory(directory, cutoff) {
+  try {
+    const stat = lstatSync(directory);
+    if (!stat.isDirectory() || stat.mtimeMs >= cutoff) return;
+    const files = readdirSync(directory, { withFileTypes: true });
+    if (files.some(file => !file.isFile() || !tokenFileName.test(file.name))) return;
+    const paths = files.map(file => join(directory, file.name));
+    if (paths.some(path => lstatSync(path).mtimeMs >= cutoff)) return;
+    for (const path of paths) rmSync(path, { force: true });
+    rmdirSync(directory);
+  } catch (error) {
+    // Another invocation can collect the same directory or finish a file.
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code))
+      throw new SmallPenError("artifact_cleanup_failed", "An expired Token export could not be removed", {
+        path: directory, reason: error.code,
+      });
+  }
+}
+
 // Every invocation has unique names in one folder. Only expired recognized CLI
 // files are cleaned; caller-owned paths and unrelated files are never removed.
 export function beginArtifacts(_command, args = []) {
   prefix = `smallpen-${Date.now()}-${randomUUID()}`;
-  const root = realDestination(directories()[0]);
+  const root = directories()[0];
   for (const option of ["--output", "--inverse-out"]) {
     const index = args.indexOf(option);
     if (index < 0 || !args[index + 1] || args[index + 1].startsWith("--"))
       continue;
     const path = resolve(args[index + 1]);
-    const child = relative(root, realDestination(path));
-    if (
-      !child ||
-      (!isAbsolute(child) && child !== ".." && !child.startsWith(`..${sep}`))
-    ) {
+    if (relativeDestination(root, path) !== undefined) {
       throw new SmallPenError(
         "reserved_output_path",
         "Choose a retained output path outside the CLI-managed temporary tree",
@@ -177,15 +205,23 @@ export function beginArtifacts(_command, args = []) {
   }
   cleanupExpired(directory);
 }
-export function artifactPath(kind, extension) {
-  if (!artifactName.test(`${kind}.${extension}`))
-    throw new Error(`Unknown CLI artifact: ${kind}.${extension}`);
+function artifactPrefix() {
   const directory = artifactDirectory({ create: true });
   if (!activeMarker) {
     activeMarker = join(directory, `${prefix}-owner-${process.pid}.json`);
     writeFileSync(activeMarker, "", { mode: 0o600, flag: "wx" });
   }
-  return join(directory, `${prefix}-${kind}.${extension}`);
+  return join(directory, prefix);
+}
+export function artifactPath(kind, extension) {
+  if (!artifactName.test(`${kind}.${extension}`))
+    throw new Error(`Unknown CLI artifact: ${kind}.${extension}`);
+  return `${artifactPrefix()}-${kind}.${extension}`;
+}
+export function tokenArtifactDirectory() {
+  const directory = `${artifactPrefix()}-tokens`;
+  mkdirSync(directory, { mode: 0o700 });
+  return directory;
 }
 export function releaseArtifacts() {
   if (!activeMarker) return;
@@ -217,10 +253,10 @@ export function saveResult(bytes, extension = "json") {
     expiresAt: new Date(Date.now() + RESULT_RETENTION_MS).toISOString(),
   };
 }
-export function printText(text) {
+export function printText(text, args = []) {
   if (
     Buffer.byteLength(text) <= OUTPUT_LIMIT_BYTES ||
-    process.argv.includes("--stdout")
+    args.includes("--stdout")
   ) {
     process.stdout.write(text);
     return;

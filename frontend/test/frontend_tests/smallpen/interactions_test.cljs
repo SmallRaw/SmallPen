@@ -10,6 +10,7 @@
    [app.common.test-helpers.shapes :as cths]
    [app.common.types.shape.interactions :as ctsi]
    [app.main.data.workspace.interactions :as dwi]
+   [app.main.smallpen.preview :as preview]
    [cljs.test :as t :include-macros true]
    [frontend-tests.helpers.state :as ths]))
 
@@ -49,3 +50,30 @@
            (t/is (= 1 (count flows))
                  "SmallPen keeps the Flow preview entry")
            (t/is (= board1-id (:starting-frame (first flows))))))))))
+
+(t/deftest preview-route-receipts
+  (let [start    (preview/arrive {} :a)
+        pending  (assoc start :pending {:to :b :edge [:submit :b "Success"]})
+        arrived  (preview/arrive pending :b)
+        previous (preview/arrive (assoc arrived :pending {:to :a :cursor 0}) :a)]
+    (t/is (empty? (:visited (preview/arrive pending :c))) "A fallback is not a played edge")
+    (t/is (= #{[:submit :b "Success"]} (:visited arrived)))
+    (t/is (= [:a :b] (:history previous)))
+    (t/is (= 0 (:cursor previous)))
+    (t/is (= [:a :c] (:history (preview/arrive previous :c))))
+    (t/is (= (:visited arrived) (:visited (preview/arrive previous :c))))
+    (t/is (= [] (vec (:visited (preview/arrive (assoc previous :pending {:to :a :reset true}) :a)))))))
+
+(t/deftest preview-layout-loops-and-joins
+  (let [ids    [:a :b :c :d :unreachable]
+        graph  {:by-id (zipmap ids ids)
+                :boards (mapv #(hash-map :id %) ids)
+                :outgoing {:a [{:to :b} {:to :c} {:to :missing}]
+                           :b [{:to :d}]
+                           :c [{:to :d}]
+                           :d [{:to :a}]}}
+        result (preview/layout graph :a)]
+    (t/is (= (set ids) (set (keys result))))
+    (t/is (= (count ids) (count (set (vals result)))))
+    (t/is (= (first (:b result)) (first (:c result))))
+    (t/is (< (first (:a result)) (first (:b result)) (first (:d result))))))

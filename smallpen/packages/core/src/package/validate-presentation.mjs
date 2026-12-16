@@ -270,6 +270,19 @@ function validateNodeAttributes(node, nodeId, nodePath) {
   if (node.visible !== undefined) {
     validateNodeVisibility(node.visible, `${nodePath}.visible`);
   }
+  if (node.fillRule !== undefined) {
+    if (node.type !== "PATH") fail("invalid_fill_rule", "Only paths have an SVG fill rule");
+    validateNodeChange("fillRule", node.fillRule, nodeId);
+  }
+  if (node.type === "PATH" && node.children?.length) {
+    fail("invalid_path_children", "Flattening a group must also remove its child nodes");
+  }
+  if (node["bool-type"] !== undefined) {
+    if (node.type !== "GROUP" || node["masked-group"] || !node.children?.length) {
+      fail("invalid_boolean_group", `${nodePath} needs a nonempty, unmasked group for a boolean operation`);
+    }
+    validateNodeChange("bool-type", node["bool-type"], nodeId);
+  }
   for (const field of ["locked", "proportionLock"]) {
     if (node[field] !== undefined && typeof node[field] !== "boolean") {
       fail("invalid_node_boolean", `${nodePath}.${field} must be boolean; ${received(node[field])}`);
@@ -331,7 +344,7 @@ function validateNodeAttributes(node, nodeId, nodePath) {
 }
 
 export const TEXT_ATTRIBUTES = new Set(["growType", "text", "textBlocks", "textStyle"]);
-export const COMPONENT_NODE_CHANGE_FIELDS = new Set([...NODE_CHANGE_FIELDS, "instance"]);
+export const COMPONENT_NODE_CHANGE_FIELDS = new Set([...NODE_CHANGE_FIELDS].filter((field) => field !== "type").concat("instance"));
 
 // Variant nodes predate attribute validation: update-component-node stored
 // null for a cleared field, and text attributes on non-TEXT nodes are

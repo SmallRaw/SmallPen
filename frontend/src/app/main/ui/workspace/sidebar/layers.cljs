@@ -237,7 +237,7 @@
              (or (empty? filters)
                  (and (contains? filters :component) (contains? shape :component-id))
                  (and (contains? filters :image) (some? (cts/has-images? shape)))
-                 (let [direct-filters (into #{} (filter #{:frame :rect :circle :path :bool :text}) filters)]
+                 (let [direct-filters (into #{} (filter #{:frame :rect :circle :path :bool :text :image}) filters)]
                    (contains? direct-filters (:type shape)))
                  (and (contains? filters :group)
                       (cfh/group-shape? shape)

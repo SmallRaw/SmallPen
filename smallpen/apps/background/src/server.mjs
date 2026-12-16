@@ -1,11 +1,9 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
 
-import { SmallPenError, SMALLPEN_FORMAT_CAPABILITIES, stableRuntimeUuid } from "@smallpen/core";
+import { SmallPenError, stableRuntimeUuid } from "@smallpen/core";
 import { LocalWorkspaceSession } from "@smallpen/local-package";
 import { LocalApplicationState } from "./application-state.mjs";
-import { createWebLibrarySnapshot } from "./web-projection.mjs";
 import { guardRequest, loopbackHost, originFor } from "./http-guard.mjs";
 import { writeError, writeJson } from "./http-io.mjs";
 import { handleCommitRoute } from "./routes/commits.mjs";
@@ -32,12 +30,7 @@ export async function serveLocalPackage({
   const application = await LocalApplicationState.open({
     statePath: applicationStatePath,
   });
-  const libraryCacheRoot = applicationStatePath
-    ? join(dirname(applicationStatePath), "library-cache")
-    : undefined;
-  const workspace = new LocalWorkspaceSession({
-    libraryCacheRoot,
-  });
+  const workspace = new LocalWorkspaceSession();
   const opened = packagePath ? await workspace.open(packagePath) : undefined;
   if (opened) {
     await application.recordPackage({
@@ -52,9 +45,6 @@ export async function serveLocalPackage({
   const locators = new Map();
   const eventStreams = new Set();
   const uploadSessions = new Map();
-  // The generated page data per Package revision (and Foundation revision),
-  // serialized once: /v1/workspace leaves it out, the page fetches it.
-  const designSystemRefsMemo = [];
   const sessionPath = `/${randomUUID()}`;
   // Per package: Penpot runtime ids a commit gave canonical meaning
   // (compilePenpotChanges projectedRuntimeIds): copy children of new or
@@ -79,31 +69,6 @@ export async function serveLocalPackage({
       ...summary,
       sessionId: packageSessionId(locator),
     };
-  }
-
-  function librarySnapshots(description) {
-    const values = [
-      description.workspace?.foundation,
-      ...(description.workspace?.libraries ?? []),
-    ].filter(Boolean);
-    return values.map((value) => {
-      const { blobs: _blobs, ...snapshot } = value;
-      return {
-        ...snapshot,
-        formatCapabilities: SMALLPEN_FORMAT_CAPABILITIES,
-        packageStatus: { readOnly: true, state: "ready" },
-      };
-    });
-  }
-
-  // The Libraries as the Web loads them as library files: their component
-  // trees expanded (web-projection.mjs createWebLibrarySnapshot).
-  async function webLibrarySnapshots(description) {
-    return Promise.all(
-      librarySnapshots(description).map((library) =>
-        createWebLibrarySnapshot(library),
-      ),
-    );
   }
 
   async function packageByFileId(fileId) {
@@ -194,9 +159,7 @@ export async function serveLocalPackage({
   const ctx = {
     application,
     applicationStatePath,
-    designSystemRefsMemo,
     eventStreams,
-    librarySnapshots,
     locators,
     packageIds,
     packageSessionId,
@@ -204,7 +167,6 @@ export async function serveLocalPackage({
     projectedRuntimeIds,
     revisionNumber: 0,
     uploadSessions,
-    webLibrarySnapshots,
     workspace,
   };
   const unsubscribe = publishWorkspaceEvents(ctx);

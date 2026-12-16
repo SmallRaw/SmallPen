@@ -16,6 +16,9 @@
    [app.main.data.workspace :as dw]
    [app.main.refs :as refs]
    [app.main.render :as render]
+   [app.main.smallpen :as smallpen]
+   [app.main.smallpen.ui.result-links :refer [link-ports* result-links* return-lanes]]
+   [app.main.smallpen.ui.route-rows :as rr]
    [app.main.store :as st]
    [app.main.ui.context :as muc]
    [app.main.ui.shapes.embed :as embed]
@@ -300,6 +303,12 @@
                 move-overlay-index]} (mf/deref interactions-ref)
 
         first-selected (first selected-shapes)
+        local?         (smallpen/enabled?)
+        bands          (mf/with-memo [local? objects] (when local? (rr/rows objects)))
+        lanes          (when local? (return-lanes objects active-shapes))
+        focus-links?   (and local? (some #(and (= :navigate (:action-type %))
+                                               (get objects (:destination %)))
+                                         (:interactions first-selected)))
 
         calc-level (fn [index interactions]
                      (->> (subvec interactions 0 index)
@@ -308,22 +317,27 @@
 
     [:g.interactions
      [:g.non-selected
-      (for [shape active-shapes]
+      (for [shape active-shapes :when (not focus-links?)]
         (for [[index interaction] (d/enumerate (:interactions shape))]
           (let [dest-shape (when (ctsi/destination? interaction)
                              (get objects (:destination interaction)))
                 selected? (contains? selected (:id shape))
                 level (calc-level index (:interactions shape))]
             (when-not selected?
-              [:> interaction-path* {:key (dm/str "non-selected-" (:id shape) "-" index)
-                                     :index index
-                                     :level level
-                                     :orig-shape shape
-                                     :dest-shape dest-shape
-                                     :selected selected
-                                     :is-selected false
-                                     :action-type (:action-type interaction)
-                                     :zoom zoom}]))))]
+              (if (and local? (or (seq (:outcomes interaction)) (and dest-shape (= :navigate (:action-type interaction)))))
+                [:> result-links* {:key (dm/str "results-" (:id shape) "-" index)
+                                   :shape shape :interaction interaction :objects objects
+                                   :zoom zoom :selected selected :index index
+                                   :bands bands :level (get lanes [(:id shape) index])}]
+                [:> interaction-path* {:key (dm/str "non-selected-" (:id shape) "-" index)
+                                       :index index
+                                       :level level
+                                       :orig-shape shape
+                                       :dest-shape dest-shape
+                                       :selected selected
+                                       :is-selected false
+                                       :action-type (:action-type interaction)
+                                       :zoom zoom}])))))]
 
      [:g.selected
       (when (and draw-interaction-to first-selected)
@@ -343,14 +357,18 @@
                                  (get objects (:destination interaction)))
                     level (calc-level index (:interactions shape))]
                 [:g {:key (dm/str "interaction-path-" (:id shape) "-" index)}
-                 [:> interaction-path* {:index index
-                                        :level level
-                                        :orig-shape shape
-                                        :dest-shape dest-shape
-                                        :selected selected
-                                        :is-selected true
-                                        :action-type (:action-type interaction)
-                                        :zoom zoom}]
+                 (if (and local? (or (seq (:outcomes interaction)) (and dest-shape (= :navigate (:action-type interaction)))))
+                   [:> result-links* {:shape shape :interaction interaction :objects objects
+                                      :zoom zoom :selected selected :index index
+                                      :bands bands :level (get lanes [(:id shape) index])}]
+                   [:> interaction-path* {:index index
+                                          :level level
+                                          :orig-shape shape
+                                          :dest-shape dest-shape
+                                          :selected selected
+                                          :is-selected true
+                                          :action-type (:action-type interaction)
+                                          :zoom zoom}])
                  (when (and (or (= (:action-type interaction) :open-overlay)
                                 (= (:action-type interaction) :toggle-overlay))
                             (= (:overlay-pos-type interaction) :manual))
@@ -370,11 +388,16 @@
                                           :position (:overlay-position interaction)
                                           :objects objects
                                           :is-hover-disabled is-hover-disabled}]))])))
-          (when (and shape
+          (when (and (not local?) shape
                      (not (cfh/unframed-shape? shape))
                      (not (#{:move :rotate} current-transform)))
             [:> interaction-handle* {:key (:id shape)
                                      :index nil
                                      :shape shape
                                      :selected selected
-                                     :zoom zoom}])))]]))
+                                     :zoom zoom}])))
+      (when (and local? (= 1 (count selected)) first-selected
+                 (not (cfh/unframed-shape? first-selected))
+                 (not (#{:move :rotate} current-transform)))
+        [:> link-ports* {:key (:id first-selected) :shape first-selected
+                         :objects objects :zoom zoom}])]]))

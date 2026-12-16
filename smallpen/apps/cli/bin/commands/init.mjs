@@ -1,4 +1,4 @@
-import { acceptPackageFiles, initializeBlankWorkspace, openPackage } from "@smallpen/local-package";
+import { acceptPackageFiles, initializeBlankWorkspace, openPackage, withPackageWriteLock } from "@smallpen/local-package";
 import { option } from "../lib/args.mjs";
 import { trackedWrite } from "../lib/output.mjs";
 
@@ -13,7 +13,7 @@ export async function initCommand(workspacePath, args) {
   );
   // A new package is the first accepted version: an agent's first broken
   // edit can be reverted.
-  await acceptPackageFiles(initialized.packagePath);
+  await withPackageWriteLock(initialized.packagePath, acceptPackageFiles);
   const snapshot = await openPackage(initialized.packagePath);
   return {
     ...initialized,

@@ -1,6 +1,6 @@
 import { pipeline } from "node:stream";
 import { SmallPenError } from "@smallpen/core";
-import { compressBuffer, createCompressor, MIN_COMPRESSED_BYTES } from "./compression.mjs";
+import { createCompressor, MIN_COMPRESSED_BYTES } from "./compression.mjs";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
@@ -43,31 +43,8 @@ function writeJsonText(response, status, body) {
   compressor.end(body);
 }
 
-// A body that is served many times unchanged keeps its compressed forms.
-export async function writeCachedJson(response, status, cached) {
-  const encoding = responseEncodings.get(response);
-  if (!encoding || Buffer.byteLength(cached.body) < MIN_COMPRESSED_BYTES) {
-    writeJsonText(response, status, cached.body);
-    return;
-  }
-  cached.encoded ??= {};
-  cached.encoded[encoding] ??= compressBuffer(
-    Buffer.from(cached.body),
-    encoding,
-  );
-  const body = await cached.encoded[encoding];
-  response.writeHead(status, {
-    ...JSON_HEADERS,
-    "content-encoding": encoding,
-    "content-length": body.byteLength,
-    vary: "accept-encoding, origin",
-  });
-  response.end(body);
-}
-
 const ERROR_STATUS = {
   file_not_found: 404,
-  unknown_design_system_combination: 404,
   stale_revision: 409,
   package_upload_too_large: 413,
   unsupported_media_type: 415,
@@ -108,23 +85,6 @@ export function writeBinary(response, snapshot, descriptor, kind) {
     "x-content-type-options": "nosniff",
   });
   response.end(body);
-}
-
-// The HTML a Figma copy puts on the clipboard: it can hold megabytes of
-// layers, more than a JSON request may.
-export async function readClipboardHtml(request) {
-  const type = String(request.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase();
-  if (type !== "text/html") {
-    throw new SmallPenError("unsupported_media_type", "Send the clipboard as text/html");
-  }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > MAX_MEDIA_BYTES) throw new SmallPenError("request_too_large", "The clipboard is too large");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
 }
 
 export async function readJson(request) {
@@ -190,30 +150,4 @@ export async function readBytes(
     throw new SmallPenError(emptyCode, `Uploaded ${label} is empty`);
   }
   return new Uint8Array(Buffer.concat(chunks));
-}
-
-export function designSelector(url) {
-  const selector = {};
-  const fields = {
-    "context-profile": "contextProfileId",
-    presentation: "presentationId",
-    screen: "screenId",
-  };
-  for (const [query, field] of Object.entries(fields)) {
-    const value = url.searchParams.get(query);
-    if (value) selector[field] = value;
-  }
-  const context = {};
-  for (const value of url.searchParams.getAll("context")) {
-    const separator = value.indexOf("=");
-    if (separator <= 0 || separator === value.length - 1) {
-      throw new SmallPenError(
-        "invalid_context_selector",
-        `Context selector must use axis=value: ${value}`,
-      );
-    }
-    context[value.slice(0, separator)] = value.slice(separator + 1);
-  }
-  if (Object.keys(context).length > 0) selector.context = context;
-  return selector;
 }

@@ -21,7 +21,7 @@
 
 (defn can-get-border-radius?
   [shape]
-  (contains? #{:rect :frame} (:type shape)))
+  (contains? #{:rect :frame :image} (:type shape)))
 
 (defn has-radius?
   [shape]

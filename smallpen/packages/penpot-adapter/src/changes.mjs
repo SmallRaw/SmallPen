@@ -9,13 +9,8 @@ import {
   PENPOT_WRITE,
 } from "./compile-common.mjs";
 import {
-  compileAddedComponent,
-  compileDeletedComponent,
-  compileUpdatedComponent,
-  componentMetadataNodes,
   componentNodeUpdate,
   validateRegisteredObjects,
-  withoutComponentMetadata,
 } from "./compile-components.mjs";
 import {
   addedShapeBoards,
@@ -30,6 +25,7 @@ import {
 } from "./compile-descriptors.mjs";
 import { penpotGeometryContext } from "./compile-geometry.mjs";
 import {
+  compileInstanceLinks,
   compileInstanceOverrides,
   domainInstanceAdds,
   withoutProjectedCopyChanges,
@@ -57,15 +53,7 @@ import {
   isEmptyMove,
   withoutLayoutOffset,
 } from "./compile-structure.mjs";
-import {
-  foundationTokenReadOnly,
-  tokenCellUpdate,
-} from "./compile-token-cells.mjs";
-import {
-  compileProductTokenChanges,
-  compileTokenLibraryChanges,
-  productTokenFoundation,
-} from "./compile-token-library.mjs";
+import { compileTokenLibraryChanges } from "./compile-token-library.mjs";
 import {
   compileComponentSetState,
   compileInstanceVariantSwitches,
@@ -95,6 +83,41 @@ const ASSET_CHANGE_TYPES = new Set([
   "mod-typography",
 ]);
 
+const COMPONENT_METADATA_ATTRIBUTES = new Set([
+  "component-file",
+  "component-id",
+  "component-root",
+  "main-instance",
+  "shape-ref",
+  "touched",
+]);
+
+function stripClearedComponentMetadata(change) {
+  const ops = Array.isArray(change.operations) ? change.operations : [];
+  const metadataOps = ops.filter((op) =>
+    COMPONENT_METADATA_ATTRIBUTES.has(normalizeType(op?.attr)),
+  );
+  if (
+    metadataOps.length === 0 ||
+    !metadataOps.every(
+      (op) =>
+        normalizeType(op?.type) === "set" &&
+        (op.val === null || op.val === undefined || op.val === false),
+    )
+  ) {
+    return { change, stripped: false };
+  }
+  return {
+    change: {
+      ...change,
+      operations: ops.filter(
+        (op) => !COMPONENT_METADATA_ATTRIBUTES.has(normalizeType(op?.attr)),
+      ),
+    },
+    stripped: true,
+  };
+}
+
 export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   let snapshot = {
     ...snapshotValue,
@@ -122,7 +145,8 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
     options,
   );
   snapshot = componentSetState.snapshot;
-  const unshiftedChanges = componentSetState.changes;
+  const links = compileInstanceLinks(snapshot, componentSetState.changes);
+  const unshiftedChanges = links.changes;
   const domainInstances = domainInstanceAdds(snapshot, unshiftedChanges);
   snapshot.addedNodeIds = domainInstances.nodeIds;
   snapshot.addedBoards = addedShapeBoards(snapshot, unshiftedChanges);
@@ -150,6 +174,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   const operations = [
     ...switches.operations,
     ...componentSetState.operations,
+    ...links.operations,
   ];
   const movedChildIds = new Set();
   for (const change of commitChanges) {
@@ -166,43 +191,16 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   const childOrderSpecs = new Map();
   let acceptedNoOp =
     switches.operations.length > 0 || componentSetState.accepted === true;
-  // DSE-004/005: split the commit into generated-page changes (translated or
-  // rejected) and everything else. Structural mutations of the generated
-  // Design System page never reach the canonical Package.
-  const designSystemPageId = snapshot.runtime?.designSystemPage;
-  const reverseDesignSystem = snapshot.runtime?.reverseDesignSystem ?? {};
   const reverseComponentNodes = snapshot.runtime?.reverseComponentNodes ?? {};
-  const isDesignSystemPageChange = (change) =>
-    designSystemPageId !== undefined &&
-    String(change?.pageId ?? change?.["page-id"] ?? "") ===
-      String(designSystemPageId);
-  const sourceChanges = [];
-  for (const change of commitChanges) {
-    const type = normalizeType(change?.type);
-    if (isEmptyMove(change)) continue;
-    if (isDesignSystemPageChange(change) && type !== "mod-obj") {
-      if (type === "reg-objects") {
-        // The text editor registers the edited objects in the SAME commit
-        // as the actual mod-obj edits. The registration itself creates and
-        // changes nothing on the generated page; dropping it keeps the real
-        // edit alive instead of failing the batch (DSE-R10).
-        acceptedNoOp = true;
-        continue;
-      }
-      fail(
-        "design_system_structure_locked",
-        `The generated Design System page cannot be structurally changed (${type}); edit the source pages or Token Cells instead`,
-        { changeType: type },
-      );
-    }
-    sourceChanges.push(change);
-  }
-  const metadataNodes = componentMetadataNodes(snapshot, sourceChanges);
+  const sourceChanges = commitChanges.filter((change) => !isEmptyMove(change));
   const geometry = penpotGeometryContext(sourceChanges);
   for (const change of sourceChanges) {
     const type = normalizeType(change?.type);
-    if (type === "add-component") {
-      operations.push(compileAddedComponent(snapshot, change));
+    if (type === "add-component" || type === "del-component") {
+      fail(
+        "unsupported_in_html_format",
+        "A page element cannot be a component; define components in components/*.html",
+      );
     } else if (type === "mod-component") {
       // Component metadata sync rides along on unrelated commits with an
       // empty operations list and no component fields; skip that instead of
@@ -220,32 +218,21 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
         // of variant naming is the Component Set itself.
         acceptedNoOp = true;
       } else {
-        const operation = compileUpdatedComponent(snapshot, change);
-        if (operation) {
-          operations.push(operation);
-        } else {
-          acceptedNoOp = true;
-        }
+        fail(
+          "unsupported_in_html_format",
+          "A page element cannot be a component; define components in components/*.html",
+        );
       }
     } else if (type === "reg-objects") {
       validateRegisteredObjects(snapshot, change);
       acceptedNoOp = true;
-    } else if (type === "del-component") {
-      operations.push(compileDeletedComponent(snapshot, change));
     }
   }
   const tokenChanges = commitChanges.filter((change) =>
     TOKEN_CHANGE_TYPES.has(normalizeType(change?.type)),
   );
   if (tokenChanges.length > 0) {
-    const foundation = productTokenFoundation(snapshot);
-    if (foundation) {
-      const compiled = compileProductTokenChanges(snapshot, foundation, tokenChanges);
-      operations.push(...compiled);
-      if (compiled.length === 0) acceptedNoOp = true;
-    } else {
-      operations.push(compileTokenLibraryChanges(snapshot, tokenChanges));
-    }
+    operations.push(compileTokenLibraryChanges(snapshot, tokenChanges));
   }
   const assetChanges = commitChanges.filter((change) =>
     ASSET_CHANGE_TYPES.has(normalizeType(change?.type)),
@@ -270,10 +257,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
     ) {
       continue;
     }
-    const metadata = metadataNodes.get(String(originalChange?.id));
-    const change = metadata
-      ? withoutComponentMetadata(originalChange, metadata, snapshot)
-      : originalChange;
+    const change = originalChange;
     const type = normalizeType(change?.type);
     if (!isRecord(change) || !PENPOT_CHANGE_TYPES.has(type)) {
       fail(
@@ -312,15 +296,11 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
     } else if (type === "set-flow") {
       operations.push(compilePrototypeFlow(snapshot, change));
     } else if (type === "mod-obj") {
-      if (
-        metadata &&
-        originalChange.operations?.length > 0 &&
-        change.operations.length === 0
-      ) {
-        // Only validated Component metadata (an undo clearing it): the
-        // canonical node has nothing to change.
+      const { change: cleaned, stripped } = stripClearedComponentMetadata(change);
+      if (stripped && cleaned.operations.length === 0) {
         acceptedNoOp = true;
-      } else if (change.operations?.length > 0) {
+      } else if (cleaned.operations?.length > 0) {
+        const change = cleaned;
         if (
           snapshot.runtime.componentsPage &&
           String(change.pageId ?? change["page-id"]) === String(snapshot.runtime.componentsPage) &&
@@ -338,126 +318,10 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
         }
         const targetId = String(change.id);
         const componentRef = reverseComponentNodes[targetId];
-        const designRef = reverseDesignSystem[targetId];
-        if (designRef?.kind === "component-sample" && designRef.readOnly === true) {
-          // A Product's page shows its Foundation's components read-only.
-          fail(
-            "foundation_components_read_only",
-            `Component ${designRef.familyName ?? designRef.componentId} belongs to the Foundation and is read-only in this Product; edit it in the Foundation`,
-            { componentId: designRef.componentId, foundationPackageId: designRef.ownerPackageId },
-          );
-        }
-        if (componentRef || designRef?.kind === "component-sample") {
-          // DSE-004: a component variant node projected on the Components
-          // page or the Design System board writes its definition.
-          componentNodeUpdate(snapshot, componentRef ?? designRef, change, operations, operationsByNode, operationsByToken);
-        } else if (designRef?.kind === "token-cell") {
-          // DSE-R10: projected typography displays are native TEXT shapes,
-          // so the renderer's measure pass emits pure `position-data` syncs
-          // for them. That is render bookkeeping on the generated page, not
-          // a user edit: it must neither fail the whole commit (it rides in
-          // the same batch as real edits, e.g. a component creation) nor
-          // trip the alias/typography readonly guard.
-          const cellOps = (Array.isArray(change.operations) ? change.operations : []).filter(isRecord);
-          const renderBookkeepingOnly =
-            cellOps.length > 0 &&
-            cellOps.every(
-              (item) =>
-                normalizeType(item.type) === "set" &&
-                normalizeType(item.attr) === "position-data",
-            );
-          if (renderBookkeepingOnly) {
-            acceptedNoOp = true;
-          } else if (designRef.readOnly === true) {
-            foundationTokenReadOnly(snapshot, designRef);
-          } else if (
-            designRef.writable === false &&
-            !cellOps.some(
-              (item) =>
-                isRecord(item) &&
-                normalizeType(item.type) === "set" &&
-                normalizeType(item.attr) === "token-value",
-            )
-          ) {
-            // DSE-011: alias displays are visible but their bound shape
-            // attributes are not direct-edit targets: overwriting an alias
-            // expression from a shape attribute would silently destroy it.
-            // The explicit token-value path (Token inspector) is the ONE
-            // legal way to rewrite the expression (DSE-R26).
-            fail(
-              "design_system_token_readonly",
-              `This Token Cell display is not directly editable (alias Cells change via the Token tooling): ${designRef.tokenId}`,
-              { tokenId: designRef.tokenId },
-            );
-          } else {
-            tokenCellUpdate(snapshot, designRef, change, operationsByToken);
-          }
-        } else if (
-          (designRef?.kind === "located-component-node" ||
-            designRef?.kind === "page-node") &&
-          isDesignSystemPageChange(change)
-        ) {
-          // DSE-R11: a board copy of a located component's main tree shares
-          // the source node's runtime id, so the edit translates to that
-          // node on its own screen page. x/y stay locked to the source
-          // layout, exactly like variant nodes: board placement is
-          // projection-only.
-          const movesSourceLayout = (change.operations ?? []).some(
-            (item) =>
-              isRecord(item) &&
-              normalizeType(item.type) === "set" &&
-              ["x", "y"].includes(normalizeType(item.attr)),
-          );
-          if (movesSourceLayout) {
-            fail(
-              "design_system_layout_locked",
-              "Component definition layout is edited on its own screen; board positions are presentation-only",
-            );
-          }
-          // A path's box is its page-absolute selrect: without the board's
-          // layout offset it would move the source node to the board spot.
-          const sourceNode = presentationNodes(snapshot, designRef)?.[
-            designRef.nodeId
-          ];
-          if (
-            sourceNode?.type === "PATH" &&
-            change["smallpen-layout-offset"] === undefined &&
-            (change.operations ?? []).some(
-              (item) =>
-                isRecord(item) &&
-                normalizeType(item.type) === "set" &&
-                ["content", "selrect"].includes(normalizeType(item.attr)),
-            )
-          ) {
-            fail(
-              "design_system_layout_offset_missing",
-              "A path edit on the Design System board needs the board layout offset to map back to its source screen",
-              { nodeId: designRef.nodeId },
-            );
-          }
-          compileNodeUpdate(
-            snapshot,
-            {
-              ...change,
-              "page-id":
-                snapshot.runtime.pages[designRef.screenId]?.[
-                  designRef.presentationId
-                ],
-            },
-            operations,
-            operationsByNode,
-            updateStatesByNode,
-            projections,
-            geometry,
-          );
-        } else if (isDesignSystemPageChange(change)) {
-          // Everything else on the generated page is presentation state:
-          // decorations (board, labels, captions, fillers) and unmapped
-          // shapes alike. Renderer syncs may target shapes of an older
-          // board generation, and users cannot create shapes here at all
-          // (the structural gate rejects add-obj), so these edits drop
-          // instead of failing the batch or leaking into the Package.
-          acceptedNoOp = true;
+        if (componentRef) {
+          // A component variant node projected on the Components page writes
+          // its definition.
+          componentNodeUpdate(snapshot, componentRef, change, operations, operationsByNode, operationsByToken);
         } else {
           compileNodeUpdate(
             snapshot,
@@ -607,21 +471,6 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
     operations,
     operationsByNode,
   );
-  // Components are compiled in an earlier loop than node changes, but the
-  // Package requires a component's main node to exist when add-component
-  // applies: run node additions first (stable order inside each group).
-  {
-    const nodeAdds = [];
-    const componentAdds = [];
-    const rest = [];
-    for (const operation of operations) {
-      if (operation.type === "add-presentation-node") nodeAdds.push(operation);
-      else if (operation.type === "add-component") componentAdds.push(operation);
-      else rest.push(operation);
-    }
-    operations.length = 0;
-    operations.push(...nodeAdds, ...componentAdds, ...rest);
-  }
   compileChildOrder(snapshot, sourceChanges, operations, childOrderSpecs);
   for (const tokenOperation of operationsByToken.values()) {
     if (tokenOperation.value !== undefined) {

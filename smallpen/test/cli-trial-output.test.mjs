@@ -3,10 +3,15 @@
 // Found by blind trials where the output hid or repeated what mattered.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { tokenListCommand } from "../apps/cli/bin/commands/token.mjs";
+import { forgetPackage } from "../packages/local-package/src/html-store.mjs";
+import { pageHtml } from "./helpers/named.mjs";
 
 const cli = new URL("../apps/cli/bin/smallpen.mjs", import.meta.url).pathname;
 const example = new URL("../examples/common-components.smallpen", import.meta.url).pathname;
@@ -100,6 +105,35 @@ test("token list shows each definition as tokens.css writes it", async (context)
   ]);
   const ink = JSON.parse((await run(["token", "list", path, "--definitions", "--token", "color-demo-ink"])).stdout);
   assert.deepEqual(ink.items.map((item) => item.block), [':root[data-color="light"]', ':root[data-color="dark"]']);
+});
+
+test("token list reports one revision even if themes change after it opens the package", async (context) => {
+  const path = await copy(context);
+  const args = ["tokens", path, "--token", "color-demo-ink"];
+  const before = await tokenListCommand(path, args);
+  const root = await fs.realpath(path);
+  forgetPackage(root);
+  const read = fs.readFile;
+  let edited = false;
+  // An uncontended read is lock-free. Change the file after this snapshot
+  // has read its bytes but before the command computes the other theme values.
+  const hook = context.mock.method(fs, "readFile", async (file, ...options) => {
+    const result = await read(file, ...options);
+    if (!edited && file === join(root, "tokens.css")) {
+      edited = true;
+      await edit(path, "tokens.css", "#f2eef7", "#abcdef");
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  context.after(() => { hook.mock.restore(); syncBuiltinESMExports(); });
+  const during = await tokenListCommand(path, args);
+  assert.equal(edited, true);
+  assert.equal(during.revision, before.revision);
+  assert.deepEqual(during.items, before.items);
+  const after = await tokenListCommand(path, args);
+  assert.notEqual(after.revision, before.revision);
+  assert.notDeepEqual(after.items[0].values, before.items[0].values);
 });
 
 test("changes reads a rename as a rename and a Token change once", async (context) => {
@@ -285,6 +319,41 @@ test("check --render --all-themes checks every combination and names it", async 
   assert.match(stdout, /rendering problems? under 2 theme combinations/);
   const plain = await run(["check", path, "--render", "--page", "Showcase/Composition example"]);
   assert.match(plain.stdout, /under color\/light \(defaults; --all-themes checks every combination\)/);
+});
+
+test("all-theme checks aggregate coverage and paginate issues across combinations", async (context) => {
+  const path = await copy(context);
+  await writeFile(join(path, "pages/Probe.html"), pageHtml(
+    '<body class="flex flex-col w-[240px] h-[140px] bg-surface"><p data-name="Label" class="w-[200px] h-[60px] text-demo-ink">Sample</p></body>'));
+  await edit(path, "tokens.css", "--color-demo-ink: #f2eef7;", "--color-demo-ink: #222222;");
+  const check = async (...options) => JSON.parse((await run([
+    "check", path, "--render", "--page", "Probe", "--all-themes", "--json", "--stdout", ...options,
+  ])).stdout).render;
+
+  const darkOnly = await check();
+  assert.equal(darkOnly.visualStatus, "issues");
+  assert.equal(darkOnly.issueCount, 1);
+  assert.equal(darkOnly.issues[0].themes, "color/dark");
+  assert.equal(darkOnly.coverage.completedTargetCount, 2);
+  assert.equal(darkOnly.coverage.totalTargetCount, 2);
+  assert.equal(darkOnly.coverage.targetCount, 2);
+  assert.deepEqual(darkOnly.combinations, ["color/light", "color/dark"]);
+  assert.equal(darkOnly.selection?.themes, undefined, "no single combination represents the whole check");
+
+  await edit(path, "tokens.css", "--color-demo-ink: #25232c;", "--color-demo-ink: #eeeeee;");
+  const first = await check("--limit", "1");
+  assert.deepEqual(first.issues.map(issue => issue.themes), ["color/light"]);
+  assert.deepEqual(first.page, { offset: 0, limit: 1, total: 2, hasMore: true });
+  const second = await check("--offset", "1", "--limit", "1");
+  assert.deepEqual(second.issues.map(issue => issue.themes), ["color/dark"]);
+  assert.deepEqual(second.page, { offset: 1, limit: 1, total: 2, hasMore: false });
+  const full = await check("--full", "--limit", "1");
+  assert.deepEqual(full.issues.map(issue => issue.themes), ["color/light", "color/dark"]);
+  assert.equal(full.coverage.targets.length, 2);
+  const timeout = await check("--target-timeout", "1");
+  assert.equal(timeout.status, "partial");
+  assert.equal(timeout.coverage.failedTargetCount, 2);
+  assert.equal(timeout.coverage.complete, false);
 });
 
 test("a component spec lists what each variant changes, with values and Tokens", async (context) => {

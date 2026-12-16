@@ -52,27 +52,23 @@ async function fixtureValues(fixture) {
 async function strokeValues() {
   const values = await fixtureValues(ROUNDTRIP);
   const manifest = values.get("manifest.json");
-  manifest.entries.tokens = ["tokens/dtcg.json"];
-  values.set("tokens/dtcg.json", {
-    color: {
-      border: {
-        $extensions: {
-          smallpen: {
-            id: "tok_border",
-            visibility: "public",
-          },
-        },
-        $type: "color",
-        $value: "#0000ff",
+  manifest.entries.tokens = ["tokens/tokens.json"];
+  values.set("tokens/tokens.json", {
+    activeSetIds: ["tset_core"],
+    activeThemeIds: [],
+    id: "tlib_stroke",
+    sets: [
+      {
+        description: "",
+        id: "tset_core",
+        name: "core",
+        tokens: [
+          { description: "", id: "tok_border", name: "color.border", type: "color", value: "#0000ff" },
+          { description: "", id: "tok_card", name: "size.card", type: "sizing", value: 240 },
+        ],
       },
-    },
-    size: {
-      card: {
-        $extensions: { smallpen: { id: "tok_card", visibility: "public" } },
-        $type: "sizing",
-        $value: 240,
-      },
-    },
+    ],
+    themes: [],
   });
   const rectangle = values.get("screens/roundtrip.json").presentations[0].nodes
     .node_rectangle;

@@ -12,7 +12,6 @@ import {
   applyPutComponentSet,
   applyRestoreCanonicalEntry,
   applySetDefaultScreen,
-  applySetFoundationDependency,
   applySetTokenValue,
   applyUpdateComponentNode,
   compactInverseOperations,
@@ -24,12 +23,9 @@ import {
   applySetInstanceOverride,
 } from "./apply-instances.mjs";
 import {
-  applyAddComponent,
-  applyDeleteComponent,
   applyReplaceAssetLibrary,
   applyReplaceTokenLibrary,
   applySetActiveTokenThemes,
-  applyUpdateComponent,
 } from "./apply-library.mjs";
 import {
   applyAddPresentation,
@@ -300,9 +296,6 @@ export async function prepareOperationBatch(before, batch, options = {}) {
     let applied;
     try {
       switch (operation.type) {
-        case "add-component":
-          applied = applyAddComponent(candidate, operation, inverseOperations);
-          break;
         case "add-presentation":
           applied = applyAddPresentation(candidate, operation, inverseOperations);
           break;
@@ -343,9 +336,6 @@ export async function prepareOperationBatch(before, batch, options = {}) {
             operation,
             inverseOperations,
           );
-          break;
-        case "delete-component":
-          applied = applyDeleteComponent(candidate, operation, inverseOperations);
           break;
         case "move-presentation":
           applied = applyMovePresentation(
@@ -419,13 +409,6 @@ export async function prepareOperationBatch(before, batch, options = {}) {
             inverseOperations,
           );
           break;
-        case "set-foundation-dependency":
-          applied = applySetFoundationDependency(
-            candidate,
-            operation,
-            inverseOperations,
-          );
-          break;
         case "set-active-token-themes":
           applied = applySetActiveTokenThemes(
             candidate,
@@ -459,9 +442,6 @@ export async function prepareOperationBatch(before, batch, options = {}) {
               inverseOperations,
             ),
           };
-          break;
-        case "update-component":
-          applied = applyUpdateComponent(candidate, operation, inverseOperations);
           break;
         default:
           fail(

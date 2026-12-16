@@ -256,7 +256,7 @@ export function runtimeAbsolutePlacement(snapshot, page, runtimeId, geometry) {
     ROOT_PLACEMENT;
   const provided = geometry.values.get(String(runtimeId));
   return provided
-    ? penpotPlacement(provided, baseline, node?.type === "PATH")
+    ? penpotPlacement(provided, baseline, node?.type === "PATH" || Boolean(node?.["bool-type"]))
     : baseline;
 }
 

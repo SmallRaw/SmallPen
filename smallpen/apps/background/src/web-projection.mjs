@@ -143,119 +143,6 @@ async function expandComponentSets(product, entries, runtime, options) {
   }
 }
 
-// The generated Design System page data as the Web reads it: sample trees
-// with their Instances in the Web form. Core shares its samples between
-// runtimes built from equal inputs, so each sample is adapted into a new
-// object once and the core value is never changed.
-const webSamples = new WeakMap();
-
-// With the package, sample nodes also carry the applied Tokens the App shows.
-export function webDesignSystemRefs(refs, product) {
-  if (!refs?.componentSamples) return refs;
-  const names = product ? ownTokenNames(product) : undefined;
-  return {
-    ...refs,
-    componentSamples: refs.componentSamples.map((sample) => {
-      if (!webSamples.has(sample)) {
-        const nodes = adaptLocatedInstances(sample.nodes);
-        if (product) annotatePenpotAppliedTokens(nodes, product, names);
-        webSamples.set(sample, { ...sample, nodes });
-      }
-      return webSamples.get(sample);
-    }),
-  };
-}
-
-// The page data as it travels to the Web (format "compact-1"). Every
-// sample node's source repeats its sample: the wire keeps only what is the
-// node's own, and the Web merges the rest back from the sample.
-//   sample.ownerPackageId    the Package of all its sources
-//   refs.componentAxes       axes per Component Set (sample.axes dropped)
-//   refs.componentBindings   each distinct resolved binding once
-//   sources[displayNodeId] = { nodeId (when not displayNodeId),
-//     occurrence: true (occurrencePath = displayNodeId, else null),
-//     overrideNodeId (with an occurrence), bindings: { field: index } }
-// A full source is { kind: "component-sample", componentId:
-// sample.componentSetId, variantId, ownerPackageId, combinationId,
-// combinationLabel, allCombinations (when set), familyName, selection } of
-// the sample, plus displayNodeId and the fields above.
-export function compactDesignSystemRefs(refs) {
-  if (!refs?.componentSamples) return refs;
-  const componentAxes = {};
-  const componentBindings = [];
-  const bindingIndexes = new Map();
-  const bindingIndex = (binding) => {
-    const key = JSON.stringify(binding);
-    if (!bindingIndexes.has(key)) {
-      bindingIndexes.set(key, componentBindings.length);
-      componentBindings.push(binding);
-    }
-    return bindingIndexes.get(key);
-  };
-  const componentSamples = refs.componentSamples.map((sample) => {
-    const { axes, sources, ...rest } = sample;
-    componentAxes[sample.componentSetId] ??= axes;
-    const compact = {};
-    let ownerPackageId;
-    for (const [nodeId, source] of Object.entries(sources ?? {})) {
-      ownerPackageId ??= source.ownerPackageId;
-      const item = {};
-      if (source.nodeId !== nodeId) item.nodeId = source.nodeId;
-      if (source.occurrencePath !== null) {
-        item.occurrence = true;
-        if (source.overrideNodeId !== undefined) {
-          item.overrideNodeId = source.overrideNodeId;
-        }
-      }
-      const fields = Object.entries(source.bindings ?? {});
-      if (fields.length > 0) {
-        item.bindings = Object.fromEntries(
-          fields.map(([field, binding]) => [field, bindingIndex(binding)]),
-        );
-      }
-      compact[nodeId] = item;
-    }
-    return {
-      ...rest,
-      ...(ownerPackageId === undefined ? {} : { ownerPackageId }),
-      sources: compact,
-    };
-  });
-  return {
-    ...refs,
-    componentAxes,
-    componentBindings,
-    componentSamples,
-    format: "compact-1",
-  };
-}
-
-// Runtime ids are cloned because a projection registers more of them; the
-// Design System page data is large, read-only here, and served on its own
-// (server.mjs /v1/design-system-refs), so it is shared instead of cloned.
-function cloneRuntime(value, product) {
-  const { designSystemRefs, reverseDesignSystem, ...ids } = value;
-  const runtime = structuredClone(ids);
-  if (designSystemRefs !== undefined) {
-    runtime.designSystemRefs = webDesignSystemRefs(designSystemRefs, product);
-  }
-  if (reverseDesignSystem !== undefined) {
-    runtime.reverseDesignSystem = reverseDesignSystem;
-  }
-  return runtime;
-}
-
-// A Library loads in the Web as a library file. Nothing shows its
-// generated Design System page, so its page data stays on the server.
-export function withoutDesignSystemRefs(snapshot) {
-  const {
-    designSystemRefs: _refs,
-    reverseDesignSystem: _reverse,
-    ...runtime
-  } = snapshot.runtime;
-  return { ...snapshot, runtime };
-}
-
 // The Penpot ids a session gave to Component Set items (a new variant
 // container, a duplicated variant and its nodes, a variant combined into
 // another set) stay their runtime ids for that session, so a reprojection
@@ -311,7 +198,7 @@ export function applySessionRuntimeIds(runtime, sessionIds) {
 export async function createWebWorkspaceSnapshot(product, options = {}) {
   const entries = structuredClone(product.entries);
   const runtime = applySessionRuntimeIds(
-    cloneRuntime(product.runtime, product),
+    structuredClone(product.runtime),
     options.sessionRuntimeIds,
   );
   const errors = [];
@@ -366,38 +253,6 @@ export async function createWebWorkspaceSnapshot(product, options = {}) {
     entries,
     projectionErrors: errors,
     runtime,
-    // The themes the Web token manager offers and which are active: the
-    // Package's own and, for a Product, its selection of the Foundation's.
-    tokenThemes: listTokenThemes(product, options.foundation),
+    tokenThemes: listTokenThemes(product),
   };
-}
-
-// A Library as the Web projects its file: Component Set variants and
-// screens with their Instances expanded, like the workspace's own Package.
-// Canonical INSTANCE nodes carry no native component reference, so the
-// raw Library cannot load as a Penpot library file. A Library that cannot
-// be expanded travels as it is, as before.
-export async function createWebLibrarySnapshot(value, options = {}) {
-  const library = withoutDesignSystemRefs(value);
-  try {
-    const entries = structuredClone(library.entries);
-    const runtime = structuredClone(library.runtime);
-    await expandComponentSets(library, entries, runtime, options);
-    for (const entry of library.manifest.entries.screens) {
-      const screen = library.entries[entry];
-      entries[entry].presentations = [];
-      for (const presentation of screen.presentations) {
-        const projected = projectScreen(library, screen.id, {
-          libraries: options.libraries,
-          presentationId: presentation.id,
-        });
-        const nodes = annotatePenpotAppliedTokens(adaptLocatedInstances(projected.nodes), library);
-        await registerExpandedNodes(library, runtime, screen, presentation, nodes);
-        entries[entry].presentations.push({ ...structuredClone(presentation), nodes });
-      }
-    }
-    return { ...library, entries, runtime };
-  } catch {
-    return library;
-  }
 }

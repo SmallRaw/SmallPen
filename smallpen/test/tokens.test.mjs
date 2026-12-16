@@ -88,19 +88,30 @@ async function tokenValues() {
   return values;
 }
 
-async function dtcgValues() {
+async function brandTokenValues() {
   const values = await fixtureValues();
   values.get("manifest.json").entries.tokens = ["tokens/foundation.json"];
   values.set("tokens/foundation.json", {
-    color: {
-      brand: {
-        $extensions: {
-          smallpen: { id: "tok_brand", visibility: "public" },
-        },
-        $type: "color",
-        $value: "#6750a4",
+    activeSetIds: ["tset_brand"],
+    activeThemeIds: [],
+    id: "tlib_brand",
+    sets: [
+      {
+        description: "",
+        id: "tset_brand",
+        name: "core",
+        tokens: [
+          {
+            description: "",
+            id: "tok_brand",
+            name: "color.brand",
+            type: "color",
+            value: "#6750a4",
+          },
+        ],
       },
-    },
+    ],
+    themes: [],
   });
   return values;
 }
@@ -120,8 +131,8 @@ test("canonical structured colors reject unsupported color spaces and components
   ];
 
   for (const [index, value] of cases.entries()) {
-    const values = await dtcgValues();
-    values.get("tokens/foundation.json").color.brand.$value = value;
+    const values = await brandTokenValues();
+    values.get("tokens/foundation.json").sets[0].tokens[0].value = value;
     await assert.rejects(
       loadPackageFromValues(
         `memory://invalid-structured-color-${index}.smallpen`,
@@ -318,22 +329,6 @@ test("selecting the current native theme preserves implicit themed sets without 
   assert.deepEqual(prepared.snapshot.entries[entry], library);
 });
 
-test("DTCG Tokens receive one synthetic runtime Set for read-only projection", async () => {
-  const snapshot = await loadPackageFromValues(
-    "memory://dtcg-tokens.smallpen",
-    await dtcgValues(),
-  );
-  const tokenRuntimeId = snapshot.runtime.tokens.tok_brand;
-  const tokenSetRuntimeId = snapshot.runtime.dtcgTokenSet;
-
-  assert.match(tokenSetRuntimeId, /^[a-f0-9-]{36}$/);
-  assert.equal(snapshot.runtime.tokenSets["smallpen:dtcg"], tokenSetRuntimeId);
-  assert.deepEqual(snapshot.runtime.reverseTokens[tokenRuntimeId], {
-    tokenId: "tok_brand",
-    tokenSetId: "smallpen:dtcg",
-  });
-});
-
 test("public Tokens from a declared Library resolve and project into Product nodes", async () => {
   const productValues = await tokenValues();
   productValues.get("manifest.json").packageId = "pkg_product";
@@ -347,7 +342,7 @@ test("public Tokens from a declared Library resolve and project into Product nod
     productValues,
   );
 
-  const libraryValues = await dtcgValues();
+  const libraryValues = await brandTokenValues();
   libraryValues.get("manifest.json").packageId = "pkg_remote_tokens";
   libraryValues.get("manifest.json").name = "Remote Tokens";
   const library = await loadPackageFromValues(

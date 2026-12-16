@@ -3,6 +3,7 @@
 // POS:    HTML element tree -> Presentation / Variant nodes. Positions and
 //         sizes that layout derives are seeds; the App's layout settles them.
 
+import { STROKE_CAPS } from "../package/common.mjs";
 import { attributeValue } from "./html-parse.mjs";
 import { gridCells, placeGridItems } from "./grid-cells.mjs";
 import { uuidFromKey } from "./ids.mjs";
@@ -27,15 +28,15 @@ export const TRIGGER_ATTRIBUTES = [
   ["data-mouse-leave", "mouse-leave"],
   ["data-after-delay", "after-delay"],
 ];
-const COMMON_ATTRIBUTES = new Set(["class", "data-name", "data-visible", ...TRIGGER_ATTRIBUTES.map(([name]) => name)]);
+const COMMON_ATTRIBUTES = new Set(["class", "data-name", "data-visible", "data-locked", "data-fills-styles", "data-strokes-styles", "data-stroke-details", "data-proportion-lock", "data-hide-fill-on-export", "data-grids", "data-exports", ...TRIGGER_ATTRIBUTES.map(([name]) => name)]);
 const ALLOWED_ATTRIBUTES = {
-  body: new Set([...COMMON_ATTRIBUTES, "data-flow", "data-canvas"]),
-  div: new Set([...COMMON_ATTRIBUTES, "data-shape"]),
-  p: new Set([...COMMON_ATTRIBUTES, "data-text"]),
+  body: new Set([...COMMON_ATTRIBUTES, "data-flow", "data-canvas", "data-background", "data-pixel-grid-color", "data-pixel-grid-opacity"]),
+  div: new Set([...COMMON_ATTRIBUTES, "data-shape", "data-boolean"]),
+  p: new Set([...COMMON_ATTRIBUTES, "data-text", "data-typography"]),
   img: new Set([...COMMON_ATTRIBUTES, "src", "alt"]),
   svg: new Set([...COMMON_ATTRIBUTES, "viewbox", "xmlns"]),
   "sp-use": new Set([...COMMON_ATTRIBUTES, "component", "props"]),
-  span: new Set(["class"]),
+  span: new Set(["class", "data-typography", "data-fills-styles"]),
   path: new Set(["d", "fill-rule"]),
 };
 // A mask is a group whose first child (its bottom layer) masks the rest.
@@ -247,6 +248,26 @@ export function decodeElement(element, ctx, parent, path, name) {
   (slot, payload, offset) => ctx.raw?.(slot, payload, offset));
 
   const node = { children: [], id, name, type: nodeType };
+  const boolean = attributeValue(element, "data-boolean");
+  if (boolean !== undefined) {
+    if (shape !== "group" || !["union", "difference", "intersection", "exclude"].includes(boolean)) {
+      ctx.issue("invalid_boolean_operation", "data-boolean requires a group and a valid operation", element.offset);
+    } else node["bool-type"] = boolean;
+  }
+  for (const [key, field] of [["locked", "locked"], ["proportion-lock", "proportionLock"], ["hide-fill-on-export", "hide-fill-on-export"]]) {
+    const value = attributeValue(element, `data-${key}`);
+    if (value === undefined) continue;
+    if (value === "true" || value === "false") node[field] = value === "true";
+    else ctx.issue("invalid_flag", `data-${key} takes true or false`, element.offset);
+  }
+  for (const field of ["exports", "grids"]) {
+    const raw = attributeValue(element, `data-${field}`);
+    if (raw === undefined) continue;
+    let list;
+    try { list = JSON.parse(raw); } catch { /* reported below */ }
+    if (Array.isArray(list) && list.every((item) => item && typeof item === "object" && !Array.isArray(item))) node[field] = list;
+    else ctx.issue("invalid_editor_settings", `data-${field} takes an array of objects`, element.offset);
+  }
   if (element.ignore) node["lint-ignore"] = [...element.ignore];
   ctx.currentNodeId = id;
   ctx.currentElement = element;
@@ -263,6 +284,16 @@ export function decodeElement(element, ctx, parent, path, name) {
     ctx.issue("text_style_on_container", "Text classes go on the <p> itself; styles do not inherit in SmallPen", element.offset);
   }
   merge(visualFields(type, state, ctx));
+  const strokeDetails = attributeValue(element, "data-stroke-details");
+  if (strokeDetails !== undefined) {
+    let list;
+    try { list = JSON.parse(strokeDetails); } catch { /* reported below */ }
+    if (Array.isArray(list) && list.length === node.strokes?.length && list.every((entry) =>
+      entry && typeof entry === "object" && !Array.isArray(entry) && Object.entries(entry).every(([key, value]) =>
+        ["capStart", "capEnd"].includes(key) ? STROKE_CAPS.includes(value) : ["dash", "gap"].includes(key) && Number.isFinite(value)))) {
+      list.forEach((entry, index) => Object.assign(node.strokes[index], entry));
+    } else ctx.issue("invalid_stroke_details", "Expected cap and dash settings for each stroke", element.offset);
+  }
   const isFlex = state.layout === "flex";
   const isGrid = state.layout === "grid";
   if ((isFlex || isGrid) && !["FRAME"].includes(type)) {
@@ -446,7 +477,7 @@ export function decodeElement(element, ctx, parent, path, name) {
     if (media) node.mediaRef = media;
     else if (src === undefined) ctx.issue("missing_asset", "<img> needs src", element.offset);
   }
-  if (type === "PATH") decodePath(element, node, state, ctx, bindings);
+  if (type === "PATH") decodePath(element, node, ctx);
   if (type === "INSTANCE") {
     const root = ctx.decodeInstance(element, node, path);
     // A copy without w-/h- is as big as its component, as in the App: a
@@ -520,6 +551,7 @@ export function decodeElement(element, ctx, parent, path, name) {
     // children in reading order.
     const reverse = (isFlex && !String(node["layout-flex-dir"]).endsWith("-reverse")) || isGrid;
     node.children = reverse ? ids.reverse() : ids;
+    if (node["bool-type"] && !ids.length) ctx.issue("invalid_boolean_group", "A boolean group needs operands", element.offset);
     if (shape === "mask") maskGroup(node, ids, childElements, { width, height }, ctx, element);
   } else if (type === "RECTANGLE" || type === "ELLIPSE" || type === "IMAGE") {
     for (const child of element.children) {
@@ -529,6 +561,7 @@ export function decodeElement(element, ctx, parent, path, name) {
       }
     }
   }
+  readSharedStyles(element, node, ctx);
   return id;
 }
 
@@ -609,6 +642,23 @@ function classOffset(element) {
   return element.offset;
 }
 
+function readSharedStyles(element, node, ctx) {
+  const typography = attributeValue(element, "data-typography");
+  if (typography !== undefined) {
+    if (/^typo_[a-zA-Z0-9_-]+$/.test(typography)) (node.textStyle ??= {}).typographyRef = typography;
+    else ctx.issue("invalid_typography_ref", "Invalid typography style ID", element.offset);
+  }
+  for (const key of ["fills", "strokes"]) {
+    const refs = attributeValue(element, `data-${key}-styles`)?.split(",");
+    if (!refs) continue;
+    if (refs.length !== node[key]?.length || refs.some((id) => id && !/^color_[a-zA-Z0-9_-]+$/.test(id))) {
+      ctx.issue("invalid_color_ref", `Expected one color reference per layer in ${key}`, element.offset);
+      continue;
+    }
+    refs.forEach((id, i) => { if (id) node[key][i].colorRef = id; });
+  }
+}
+
 function textBlocksOf(runs, ctx, node) {
   const blocks = [{ runs: [] }];
   for (const run of runs) {
@@ -623,9 +673,9 @@ function textBlocksOf(runs, ctx, node) {
         const style = textStyleOf(state, ctx, bindings);
         if (Object.keys(style).length) entry.textStyle = style;
         if (state.textColor) {
-          const resolved = valueOf(state.textColor, ctx);
-          entry.fills = [{ color: String(resolved.value).slice(0, 7), type: "solid" }];
+          entry.fills = visualFields("TEXT", state, ctx).fields.fills;
         }
+        readSharedStyles(run.span, entry, ctx);
       }
       blocks.at(-1).runs.push(entry);
     });
@@ -637,7 +687,7 @@ function textBlocksOf(runs, ctx, node) {
   return filtered;
 }
 
-function decodePath(element, node, state, ctx, bindings) {
+function decodePath(element, node, ctx) {
   const paths = element.children.filter((child) => child.type === "element");
   if (paths.length !== 1 || paths[0].tag !== "path") {
     ctx.issue("invalid_path", "<svg> holds exactly one <path>", element.offset);
@@ -650,23 +700,9 @@ function decodePath(element, node, state, ctx, bindings) {
     return;
   }
   node.pathData = d;
-  if (state.svgFill) {
-    const resolved = valueOf(state.svgFill, ctx, "fill");
-    node.fills = [{ color: String(resolved.value).slice(0, 7), type: "solid" }];
-    if (resolved.binding) bindings.fill = resolved.binding[1];
-  } else if (!node.fills) node.fills = [];
-  if (state.svgStroke) {
-    if (state.svgStroke.tokenType === "color" || state.svgStroke.color) {
-      const resolved = valueOf(state.svgStroke, ctx, "stroke");
-      node.strokes = [{ alignment: "center", color: String(resolved.value).slice(0, 7), type: "solid", width: node.strokes?.[0]?.width ?? 1 }];
-      if (resolved.binding) bindings.stroke = resolved.binding[1];
-    } else if (node.strokes?.[0]) {
-      node.strokes[0].width = state.svgStroke.value;
-    } else {
-      node.strokes = [{ alignment: "center", color: "#000000", type: "solid", width: state.svgStroke.value }];
-    }
-  }
-  if (state.strokeHidden && node.strokes?.[0]) node.strokes[0].hidden = true;
+  const rule = attributeValue(paths[0], "fill-rule");
+  if (rule === "evenodd" || rule === "nonzero") node.fillRule = rule;
+  else if (rule !== undefined) ctx.issue("invalid_fill_rule", "fill-rule takes evenodd or nonzero", paths[0].offset);
 }
 
 // Seed sizes for everything layout derives. Text uses a rough per-glyph

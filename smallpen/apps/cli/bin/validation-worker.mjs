@@ -2,8 +2,14 @@ import { parentPort, workerData } from "node:worker_threads";
 import { elementPath, prototypeConnections } from "@smallpen/core";
 import { selectedDesign, validateDesign } from "./design-output.mjs";
 
-const workspace = workerData;
-parentPort.on("message", async (job) => {
+let workspace = workerData;
+parentPort.on("message", async (message) => {
+  if (message?.__setWorkspace) {
+    workspace = message.workspace;
+    parentPort.postMessage({ __ack: true });
+    return;
+  }
+  const job = message;
   try {
     const design = job.design ?? selectedDesign(workspace, job.selector, job.target);
     const report = { ...(await validateDesign(workspace, design)), selection: design.selection };

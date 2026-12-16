@@ -54,7 +54,6 @@ test("an AI can discover and create a blank package without a business brief or 
   assert.equal(snapshot.manifest.name, "素材画板");
   assert.equal(snapshot.domain.tokens.size, 0);
   assert.equal(snapshot.domain.componentSets.size, 0);
-  assert.equal(snapshot.domain.contextAxes.size, 0);
   assert.equal(snapshot.manifest.entries.screens.length, 0, "the first page is a file the agent writes");
   assert.equal(result.nextQuestion, undefined);
   assert.equal(result.statePath, undefined);

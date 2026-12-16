@@ -55,6 +55,7 @@ Look at anything by name; no IDs. What:
   --component Button             one component: every variant
     [--variant "Style: secondary"] [--element Label]  one variant, one part of it
   --pages [--platform mobile]    every page
+    --as png [--output DIR]      one PNG per selected page
   --page Board                   one page ("Board" or "Tasks / Board")
     [--platform mobile] [--element "Top bar"]          one version, one part of it
 Three design outputs: spec for implementation and provenance, wireframe for
@@ -65,7 +66,10 @@ across outputs. ?/partial means unresolved; never implement from seed geometry.
 --as text (default) is a compact navigation outline; issues lists layout, text
 and contrast problems. Tokens have text, wireframe and png. Specifications
 target one page/component; choose a target before requesting --as spec.
---theme Group/Option shows values under that option for this call only.
+Copy paths from view PACKAGE, e.g. --theme color/dark. Choose one option per
+group in each call.
+With --pages --as png, --output DIR writes page-0001.png, page-0002.png, ...
+in the order shown in items. Repeating the batch replaces those files.
 Large results go to a file. Unknown names fail with the names that exist;
 "Name [2]" picks one of a name stored twice.
 Next: changes PACKAGE --since REVISION after someone edits the design.`,
@@ -92,7 +96,7 @@ the revision before each. --full adds the structured list. Nothing is stored
 for the caller.`,
   export: `Usage:
   smallpen export PACKAGE [--page P [--platform X] [--element E]]
-                  [--component C [--variant V] [--element E]] [--design-system]
+                  [--component C [--variant V] [--element E]]
                   [--format text|spec|wireframe|png] [--output FILE] [--scale N] [--json]
   smallpen export PACKAGE --format html [--canvas NAME | --page P [--platform X]]
                   --output DIR [--theme GROUP/OPTION] [--json]
@@ -102,9 +106,10 @@ Save a specification (implementation), wireframe (structure, default) or PNG
 Read --format spec before implementation; inspect PNG only when the caller
 can see images. Text files contain LF newlines and alignment spaces.
 Missing --output uses a temporary file. Returns path, hash, bytes, target,
-themes and revisions. --design-system exports the generated Token/component
-page; do not write a copy of it. --format png --evidence writes PNG, .spec.txt,
-.wireframe.txt and JSON evidence from one native layout snapshot. Read skipped
+themes and revisions. --format png --evidence writes PNG, .spec.txt,
+.wireframe.txt and JSON evidence from one native layout snapshot. With --evidence,
+--output Review or --output Review.png writes Review.png and its companion files.
+Read issues in the JSON at evidencePath. Read skipped
 coverage; untested sizes/states and undeclared business rules remain unknown.
 
 HTML exports all page versions on one canvas (or all versions of --page unless
@@ -177,11 +182,11 @@ Purpose:
   --theme. Use the ordinary tokens read to resolve a combination.`,
 };
 
-export function printHelp(command, { full = false, route, input } = {}) {
-  const say = (text) => printText(publicText(text));
+export function printHelp(command, { full = false, route, input, args } = {}) {
+  const say = (text) => printText(publicText(text), args);
   const name = route?.name ?? command;
   if (Object.hasOwn(COMMAND_GROUPS, command) || !command) {
-    printBriefHelp(command, undefined, { full });
+    printBriefHelp(command, undefined, { full, args });
     say(
       "\nOptions: -h, --help; --version\nUse smallpen help OBJECT ACTION for options. Common rules: smallpen help rules\n",
     );
@@ -214,7 +219,7 @@ Common output and error contract:
   Each call uses random filenames of a fixed format in one system temporary
   folder: smallpen-TIMESTAMP-UUID-KIND.ext. Every invocation cleans CLI files
   whose mtime is older than 30 minutes; active calls are protected.
-  --output chooses a retained file. Lists default to 20 items; --full expands data
+  --output chooses a retained path. Lists default to 20 items; --full expands data
   but still uses files for large results. --stdout opts into large stdout.
   --base64 explicitly requests inline image bytes; PNG paths are the default.
   --json emits stable English keys; localized labels remain additional data and
@@ -230,7 +235,7 @@ Help / next:
   smallpen --help
   smallpen ${name} --help
 `);
-    if (input) printText(`\nInput details and example:\n${JSON.stringify(input, null, 2)}\n`);
+    if (input) printText(`\nInput details and example:\n${JSON.stringify(input, null, 2)}\n`, args);
     return;
   }
   say(`SmallPen CLI
@@ -290,7 +295,6 @@ Query examples:
   smallpen view ./acme/acme.smallpen --page Board --as png --json
   smallpen changes ./acme/acme.smallpen --since REVISION --json
   smallpen export ./acme/acme.smallpen --format png --json
-  smallpen export ./acme/acme.smallpen --design-system --json
 
 Output:
   Defaults are summaries and artifact paths (8 KiB budget). JSON is compact.

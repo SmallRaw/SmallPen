@@ -60,6 +60,8 @@ export const OPTIONAL_NODE_FIELDS = new Set([
   "lint-ignore",
   "locked",
   "typography-overrides",
+  "fillRule",
+  "bool-type",
   "masked-group",
   "mediaRef",
   "opacity",

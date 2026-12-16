@@ -171,6 +171,8 @@ const KEYWORDS = new Map([
   ["overflow-hidden", [["clip", true]]],
   ["viewer-hidden", [["viewerHidden", true]]],
   ["viewer-shown", [["viewerHidden", false]]],
+  ["fixed-scroll", [["fixedScroll", true]]],
+  ["scroll-normal", [["fixedScroll", false]]],
   ["flip-x", [["flipX", true]]],
   ["flip-y", [["flipY", true]]],
   ...["normal", "nowrap", "pre", "pre-wrap", "pre-line", "break-spaces"].map((mode) => [`whitespace-${mode}`, [["whitespace", mode]]]),

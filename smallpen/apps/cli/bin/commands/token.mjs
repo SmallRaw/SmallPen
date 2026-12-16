@@ -1,6 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   listEffectiveTokens,
   listTokenDefinitions,
@@ -10,10 +8,12 @@ import {
   tokenTypeOfName,
   tokenUseCounts,
 } from "@smallpen/core";
+import { isPackagePath } from "@smallpen/local-package";
 import { themeSettings } from "../design-output.mjs";
-import { artifactDirectory } from "../result-files.mjs";
+import { relativeDestination, tokenArtifactDirectory } from "../result-files.mjs";
 import { flag, option, options, pagination } from "../lib/args.mjs";
-import { pageItems } from "../lib/output.mjs";
+import { packageOwners } from "../lib/design-helpers.mjs";
+import { pageItems, writeAtomic } from "../lib/output.mjs";
 import {
   optionValuesFor,
   readableWorkspace,
@@ -92,12 +92,21 @@ export async function tokenExportCommand(packagePath, args) {
       kept.push("--theme", value);
     }
   }
-  const directory = resolve(
-    option(args, "--output") ?? join(artifactDirectory({ create: true }), `tokens-${randomUUID()}`),
-  );
-  await mkdir(directory, { recursive: true });
+  const output = option(args, "--output");
+  const directory = output === undefined ? tokenArtifactDirectory() : resolve(output);
+  const targets = versions.map(version => ({
+    ...version,
+    file: join(directory, `${version.name.replace(/[^\w.-]+/g, "-")}.${format === "css" ? "css" : "json"}`),
+  }));
+  if (output !== undefined) {
+    const sources = packageOwners(base).map(owner => owner.locator).filter(path => path && isAbsolute(path));
+    for (const { file } of targets) {
+      if (sources.some(source => isPackagePath(relativeDestination(source, file) ?? "")))
+        throw new SmallPenError("token_output_inside_package", "Token export would write a source package file. Choose a different output directory.", { file });
+    }
+  }
   const files = [];
-  for (const version of versions) {
+  for (const version of targets) {
     const workspace = await tokenWorkspace(packagePath, [
       args[0],
       packagePath,
@@ -124,8 +133,7 @@ export async function tokenExportCommand(packagePath, args) {
       const lines = [...written.values()].filter((token) => kept.has(token.name)).map((token) => tokenCssDeclaration(token.name, token.type, token.value));
       text = `:root {\n${lines.join("\n")}\n}\n`;
     } else text = `${JSON.stringify(format === "flat" ? Object.fromEntries(items.map((item) => [item.token.path, item.value])) : nestTokens(items), null, 2)}\n`;
-    const file = join(directory, `${version.name.replace(/[^\w.-]+/g, "-")}.${format === "css" ? "css" : "json"}`);
-    await writeFile(file, text);
+    const file = await writeAtomic(version.file, text, { preserveMode: output !== undefined });
     files.push({ ...(version.themes[0] ? { option: version.themes[0] } : {}), file, tokens: items.length });
   }
   return {
@@ -205,10 +213,8 @@ export async function tokenListCommand(packagePath, args) {
       "conflicting_token_read_options",
       "--group requires --definitions; effective token reads use --theme",
     );
-  const { foundation, libraries, product } = await tokenWorkspace(
-    packagePath,
-    args,
-  );
+  const workspace = await tokenWorkspace(packagePath, args);
+  const { foundation, libraries, product } = workspace;
   const context = {};
   const requestedType = option(args, "--type");
   // How often pages and components use each Token, by name.
@@ -226,12 +232,7 @@ export async function tokenListCommand(packagePath, args) {
     args.includes("--offset");
   // Each row also lists the values it takes under other theme options,
   // so one read shows the whole matrix.
-  const optionValues = await optionValuesFor(
-    packagePath,
-    args,
-    page.items,
-    { context, libraries },
-  );
+  const optionValues = optionValuesFor(workspace, page.items, context);
   return {
     context,
     items: flag(args, "--full")

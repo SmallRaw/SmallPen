@@ -14,6 +14,7 @@
    [app.main.data.viewer :as dv]
    [app.main.refs :as refs]
    [app.main.router :as rt]
+   [app.main.smallpen.preview :as preview]
    [app.main.store :as st]
    [app.main.ui.shapes.bool :as bool]
    [app.main.ui.shapes.circle :as circle]
@@ -57,13 +58,15 @@
   [interaction shape base-frame frame-offset objects overlays]
   (case (:action-type interaction)
     :navigate
-    (when-let [frame-id (:destination interaction)]
-      (let [viewer-section (dom/get-element "viewer-section")
-            scroll (if (:preserve-scroll interaction)
-                     (dom/get-scroll-pos viewer-section)
-                     0)]
-        (st/emit! (dv/set-nav-scroll scroll)
-                  (dv/go-to-frame frame-id (:animation interaction)))))
+    (if (and (:history @preview/session) (not= :classic (:mode @preview/session)))
+      (preview/activate shape interaction)
+      (when-let [frame-id (:destination interaction)]
+        (let [viewer-section (dom/get-element "viewer-section")
+              scroll (if (:preserve-scroll interaction)
+                       (dom/get-scroll-pos viewer-section)
+                       0)]
+          (st/emit! (dv/set-nav-scroll scroll)
+                    (dv/go-to-frame frame-id (:animation interaction))))))
 
     :open-overlay
     (let [manual?                    (= :manual (:overlay-pos-type interaction))
@@ -139,7 +142,9 @@
       (st/emit! (dv/close-overlay dest-frame-id (:animation interaction))))
 
     :prev-screen
-    (st/emit! (rt/nav-back-local))
+    (if (and (:history @preview/session) (not= :classic (:mode @preview/session)))
+      (preview/move -1)
+      (st/emit! (rt/nav-back-local)))
 
     :open-url
     (st/emit! (dom/open-new-window (:url interaction)))

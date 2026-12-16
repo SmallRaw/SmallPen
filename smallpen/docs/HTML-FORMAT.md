@@ -141,7 +141,17 @@ product.smallpen/
 | `data-click` `data-press` `data-hover` `data-mouse-enter` `data-mouse-leave` `data-after-delay` | 原型交互：点击、按下时、悬停时、鼠标移入、鼠标移出、延时后，见第 8 节 |
 | `data-text` | 绑定 string Token：`data-text="save"` 绑定 `--string-save`；写了它，元素里的文字只作说明，不参与显示 |
 | `data-visible` | 绑定 boolean Token：`data-visible="badge"` 绑定 `--flag-badge` |
-| `class` | 全部样式和布局 |
+| `data-typography` | 文字和文字片段引用的本地排版样式 ID |
+| `data-fills-styles`、`data-strokes-styles` | 按图层顺序用逗号分隔本地颜色样式 ID，未绑定的层留空 |
+| `data-boolean` | 用于 `data-shape="group"`，取值 `union`、`difference`、`intersection` 或 `exclude`。保留子图层及顺序，打开时重新计算路径。拼合后改用 `<svg>` 保存结果 |
+| `data-locked`、`data-proportion-lock`、`data-hide-fill-on-export` | 图层锁定、比例锁定、导出时隐藏填充，值为 `true` 或 `false` |
+| `data-grids`、`data-exports` | 画板辅助网格与图层导出预设，值为经过 HTML 转义的 JSON 数组 |
+| `data-background`、`data-pixel-grid-color`、`data-pixel-grid-opacity` | 只写在 `<body>` 上，分别记录画布背景色、像素网格颜色（`#rrggbb`）和透明度（0 到 1） |
+| `<path fill-rule="evenodd">` | SVG 路径的填充规则，支持 `evenodd` 和 `nonzero`，可在已导入的 SVG 属性面板中选择 |
+| `data-stroke-details` | 按描边顺序记录端点与虚线参数。每项可含 `capStart`、`capEnd`、`dash`、`gap` |
+| `class` | 样式和布局 |
+
+本地共享样式在 `index.html` 的头部用 `<meta name="smallpen:color">` 和 `<meta name="smallpen:typography">` 保存，每条的 `content` 是经过 HTML 转义的 JSON 记录，包含 ID、名称、分组路径和颜色或排版参数。Token 仍在 `tokens.css` 中定义。
 
 子元素按书写顺序显示；重叠时后写的在上面。
 
@@ -173,6 +183,7 @@ product.smallpen/
 | `relative` `block` `inline-block` `inline-flex` | 前三个不起作用（`<div>` 本来就是这样），`inline-flex` 同 `flex` |
 | `z-[n]` | 层级 |
 | `left-*` `top-*` `right-*` `bottom-*` `inset-*` `inset-x-*` `inset-y-*` | 在画板里定位，同时决定父元素缩放时怎么跟随（Penpot constraints），和 CSS 的绝对定位一样：只写 `right` 贴右边，`left` 加 `right` 两边都贴、宽度跟着父元素变（这时不写 `w-*`），`inset-0` 铺满，`-inset-1` 向外 4px。分组里的子元素只用 `left` `top` |
+| `fixed-scroll`、`scroll-normal` | 在预览里随画板滚动时保持位置固定，或恢复正常滚动 |
 | `pin-x-center` `pin-x-scale`，`pin-y-*` 同理 | 居中跟随、按比例缩放，CSS 里没有对应写法 |
 
 ### 尺寸
@@ -295,6 +306,9 @@ product.smallpen/
 - 属性值先写动作：`Tasks/Detail` 跳到同一平台版本的那个页面，那个页面没有这个平台的版本时跳到它的桌面版；`back` 回上一页；`overlay:Dialogs/Confirm` 把另一个页面作为浮层打开；`toggle-overlay:PAGE` 打开或关闭；`close-overlay` 关闭当前浮层，`close-overlay:PAGE` 关闭指定的；`https://…`、`mailto:…`、`tel:…` 打开链接。
 - 动作后用 `;` 写选项：`delay: 1500ms`（延时，默认 600ms）；`animation: slide in left 300ms ease-out offset`（`dissolve`、`slide`、`push`，`push` 只用于跳页面；默认 300ms、`linear`）；浮层的 `position: center`（默认）、`top-left` … `bottom-right` 或 `manual 20px 40px`，`relative-to: self`（这个元素；写在副本内部元素上时指这个副本）、`page` 或外层画板、副本的名字（只用于页面；写错时报错会列出能用的名字），`manual` 不写 `relative-to` 时相对 `self`，`close-outside`（点外面关闭），`backdrop`（加背景遮罩）；跳页面的 `preserve-scroll`。
 - 例：`<div data-name="Menu button" data-hover="overlay:Menus/Main; position: top-right; close-outside; animation: dissolve 200ms ease-out">`。
+- 每条交互可通过 `name` 单独命名，例如 `data-click="Login; name: 退出账号"`。省略时沿用图层名。名称中的 `%` 和 `;` 分别写作 `%25` 和 `%3B`。多个结果的连线仍用各自的结果名。
+- 点击和延时跳转支持自定义跳转结果，例如 `data-click="Home; result: 登录成功; result: 账号冻结=Login/Locked; result: 需要验证=Login/Verify"`。单独的名称给默认跳转命名，后续每个 `result: 名称=页面` 添加一条可模拟的分支。名称在同一个动作内须唯一且非空。名称或分支路径中的 `%`、`;`、`=` 分别写作 `%25`、`%3B`、`%3D`。目标沿用页面的平台匹配规则。
+- 在原型模式双击画板空白处，点四边的「＋」或从「＋」拖到目标画板。已有点击或延迟跳转时，选择对应触发器的「添加结果」，填写结果名和目标后保存。选择「新增交互」可配置另一种触发器。点分支线单独编辑，拖线更换目标，拖到空白处或拖动中按 Esc 取消。也可在右侧「编辑」中管理全部跳转结果。想演示提交中的界面，可先跳到等待页，在等待页的延时跳转上设置结果。预览中的选择仅作用于本次体验，不会执行真实请求。
 - `<body data-flow="main">` 表示这个页面是原型流程 `main` 的起点。
 - `<body data-canvas="onboarding">` 把页面放到另一个画布。默认所有页面在同一个画布上，因为跨画布不能连线。页面在画布上的位置由 CLI 计算。
 - App 里新建、还没有页面的画布，写在 `index.html`：`<meta name="smallpen:canvas" content="画布名">`。画布有了页面后，这行由页面的 `data-canvas` 代替。
@@ -412,11 +426,10 @@ pages/Tasks/Board.html:14:9 error unknown_token bg-brnd：没有 --color-brnd，
 | 把页面上的元素直接做成组件（App 的 Create component） | 在 `components/*.html` 里定义组件；App 这样做时写回报错，不写盘 |
 | Context、Scenario、Requirements | Context 用主题组代替；场景和需求放在包外文档 |
 | Figma Draft 导入 | 无 |
-| App 独立的颜色和字体样式（Styles） | Token |
 | DTCG Token 文件、Token sets 的自由组合 | 一个选项一个块 |
 | 组件属性的角色（configuration/state） | 无 |
 | text-case、text-decoration、number、rotation、other 类型的 Token | 用 class 字面值 |
-| 锁定、比例锁、参考线、导出设置等编辑器状态 | 首版不存 |
+| 独立拖出的标尺参考线 | 未写入页面 |
 
 ## 15. 已定
 

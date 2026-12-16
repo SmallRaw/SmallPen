@@ -15,8 +15,8 @@ import {
 } from "@smallpen/local-package";
 import { validateCommandArguments } from "../command-contract.mjs";
 import { themeSettings } from "../design-output.mjs";
-import { flag, option, options, withoutOptions } from "../lib/args.mjs";
-import { printJson } from "../lib/output.mjs";
+import { flag, option, options, pagination, withoutOptions } from "../lib/args.mjs";
+import { pageItems, printJson } from "../lib/output.mjs";
 import { renderReport } from "../lib/validate.mjs";
 import { tokenWorkspace } from "../lib/workspace.mjs";
 
@@ -26,15 +26,18 @@ Usage: smallpen check <package> [--revert [--file PATH]...] [--render [--page P 
 Prints one line per problem: file:line:column severity code message, with the fix.
 Every passing check (and every App save) is the accepted version. When files
 have errors, the changed files that keep the package valid are accepted and
-the files with errors are rejected (listed as "rejected PATH"). --revert puts
+the files that caused errors are listed as "rejected PATH". If check cannot
+locate the cause, it keeps the unresolved edits for you to inspect. --revert puts
 the rejected files back to the accepted version and removes rejected new
 files; --file PATH limits that to the files you changed (several agents can
 edit at once). --render then lays out and draws the pages and components and
 adds text overflow, bounds, overlap and contrast problems, by element name.
 A copied package has no accepted version until its first passing check.
 --render checks the default theme options (or --theme); --all-themes checks
-every combination of options. Errors exit with code 1; warnings and
-rendering problems do not.
+every combination of options. Copy paths from view PACKAGE, e.g. --theme
+color/dark. Choose one option per group per call. Errors exit with code 1.
+Read render.issues and render.coverage even on exit 0. In a read-only location, check reports file
+problems and leaves the rollback baseline unchanged.
 --draft FILE checks a page kept outside the package (a drafts/ folder beside
 it, or - for standard input) with the package's Tokens and components: its
 own problems only, never accepted or remembered; view and export draw it.`;
@@ -50,22 +53,62 @@ async function renderChecks(root, pass, allThemes) {
   const groups = themeSettings(await tokenWorkspace(root, ["check", root])).groups ?? [];
   let combos = [[]];
   for (const group of groups) combos = combos.flatMap((combo) => group.options.map((option) => [...combo, option]));
+  const args = ["validate", root, ...withoutOptions(pass, [], ["--theme"])];
   const runs = [];
-  for (const combo of combos)
-    runs.push({ combo, report: await renderReport(root, ["validate", root, ...withoutOptions(pass, [], ["--theme"]), ...combo.flatMap((theme) => ["--theme", theme])]) });
-  const label = (combo) => combo.join(" + ") || "defaults";
+  for (const combo of combos) {
+    const report = await renderReport(root, [...args, ...combo.flatMap(theme => ["--theme", theme])], { unpaged: true });
+    runs.push({ themes: combo.join(" + ") || "defaults", report });
+    if (report.coverage.interrupted) break;
+  }
+  const allIssues = runs.flatMap(({ themes, report }) => report.issues.map(issue => ({ ...issue, themes })));
+  const { items, page } = pageItems(allIssues, pagination(args));
+  const status = ["interrupted", "invalid", "partial", "valid"].find(status => runs.some(({ report }) => report.status === status));
+  const first = runs[0].report;
+  const { themes: _themes, ...target } = first.selection ?? {};
+  const details = {};
+  for (const key of ["diagnostics", "hints"])
+    if (runs.some(({ report }) => report[key]?.length))
+      details[key] = runs.flatMap(({ themes, report }) => (report[key] ?? []).map(item => ({ ...item, themes })));
+  const previewNotes = runs.filter(({ report }) => report.previewNote).map(({ themes, report }) => `[${themes}] ${report.previewNote}`);
+  if (previewNotes.length) details.previewNote = previewNotes.join(" ");
+  if (first.interactionStatus) {
+    details.interactionIssueCount = runs.reduce((sum, { report }) => sum + report.interactionIssueCount, 0);
+    details.interactionStatus = details.interactionIssueCount ? "issues"
+      : runs.every(({ report }) => report.interactionStatus === "no-issues-found") ? "no-issues-found" : "not-checked";
+  }
   return {
-    ...runs[0].report,
-    issueCount: runs.reduce((sum, run) => sum + (run.report.issueCount ?? 0), 0),
-    issues: runs.flatMap(({ combo, report }) => (report.issues ?? []).map((issue) => ({ ...issue, themes: label(combo) }))),
-    page: { hasMore: runs.some(({ report }) => report.page?.hasMore), total: runs.reduce((sum, run) => sum + (run.report.page?.total ?? 0), 0), offset: 0, limit: runs[0].report.page?.limit ?? 20 },
-    combinations: combos.map(label),
-    coverage: { ...runs[0].report.coverage, targetCount: runs.reduce((sum, run) => sum + (run.report.coverage?.targetCount ?? 0), 0) },
+    packageId: first.packageId, foundationRevision: first.foundationRevision, libraryRevisions: first.libraryRevisions,
+    note: first.note, warnings: first.warnings,
+    status, dataStatus: runs.some(({ report }) => report.dataStatus === "invalid") ? "invalid" : "valid",
+    visualStatus: status === "interrupted" || status === "partial" ? "partial" : allIssues.length ? "issues" : "no-issues-found",
+    ...(Object.keys(target).length ? { selection: target } : {}),
+    combinations: runs.map(({ themes }) => themes),
+    ...(runs.length < combos.length ? { uncheckedCombinations: combos.slice(runs.length).map(combo => combo.join(" + ")) } : {}),
+    coverage: themeCoverage(runs), ...details, issueCount: allIssues.length,
+    ...(flag(args, "--full") ? { issues: allIssues } : { issues: items, page }),
   };
 }
 
+function themeCoverage(runs) {
+  const coverage = {
+    complete: runs.every(({ report }) => report.coverage.complete && !report.coverage.interrupted),
+    interrupted: runs.some(({ report }) => report.coverage.interrupted),
+  };
+  for (const key of ["targetCount", "totalTargetCount", "completedTargetCount", "failedTargetCount", "remainingCount",
+    "skippedCount", "nodeCount", "visibleNodeCount", "connectionCount"]) {
+    if (runs.some(({ report }) => key in report.coverage))
+      coverage[key] = runs.reduce((sum, { report }) => sum + (report.coverage[key] ?? 0), 0);
+  }
+  for (const key of ["targets", "remaining", "skipped"])
+    coverage[key] = runs.flatMap(({ themes, report }) => report.coverage[key].map(item =>
+      typeof item === "string" ? `[${themes}] ${item}` : { ...item, themes: item.themes ?? themes }));
+  if (runs.some(({ report }) => report.coverage.checks))
+    coverage.checks = [...new Set(runs.flatMap(({ report }) => report.coverage.checks ?? []))];
+  return coverage;
+}
+
 // Each line names the page version or variant, then the element.
-function renderIssueLines(render, again) {
+function renderIssueLines(render) {
   return [
     ...(render?.issues ?? []).map((issue) => {
       const place = [issue.themes ? `[${issue.themes}] ${issue.target ?? ""}`.trim() : issue.target, issue.where].filter(Boolean).join(": ");
@@ -75,7 +118,7 @@ function renderIssueLines(render, again) {
       return `render ${place ? `${place} ` : ""}${issue.code} ${issue.message ?? ""}${examples}${also}`.replace(/\s+/g, " ").trim();
     }),
     ...(render?.page?.hasMore
-      ? [`${render.issues.length} of ${render.page.total} rendering problems shown; next: ${again} --offset ${render.page.offset + render.page.limit}${render.page.limit < 100 ? " --limit 100" : ""}`]
+      ? [`${render.issues.length} of ${render.page.total} rendering problems shown; repeat this check with --offset ${render.page.offset + render.page.limit} --limit 100`]
       : []),
   ].join("\n");
 }
@@ -200,10 +243,10 @@ function printDraftCheck(draft, checked, render, args) {
       warnings: checked.warnings,
       issues: checked.issues,
       ...(render ? { render: render.skipped ? render : Object.fromEntries(Object.entries(render).filter(([key]) => !["revision", "productRevision", "outputBytes"].includes(key))) } : {}),
-    });
+    }, args);
   } else {
     const lines = checked.issues.length ? `${formatIssues(checked.issues)}\n` : "";
-    const renderLines = renderIssueLines(render, `smallpen check ${draft.root} --draft ${draft.file} --render`);
+    const renderLines = renderIssueLines(render);
     const counts = `${checked.draftErrors + checked.packageErrors} error${checked.draftErrors + checked.packageErrors === 1 ? "" : "s"}, ${checked.warnings} warning${checked.warnings === 1 ? "" : "s"}`;
     const packageNote = checked.packageErrors ? `The package itself has ${checked.packageErrors} error${checked.packageErrors === 1 ? "" : "s"}: fix them first (smallpen check ${draft.root}).\n` : "";
     process.stdout.write(`${lines}${renderLines ? `${renderLines}\n` : ""}${render?.skipped ? `render skipped: ${render.skipped}\n` : ""}${packageNote}${ok ? "ok" : "failed"}: draft ${draft.page}${draft.platform ? ` (${draft.platform})` : ""}: ${counts}${renderCountText(render, args)}; nothing was written to the package\n`);
@@ -241,6 +284,63 @@ export function withDraft(value, draft) {
   return { draft: draftLabel(draft), ...rest };
 }
 
+// Read the files and publish what passed under the same lock as an App save.
+// Rendering runs after the lock. A read-only check only reports its snapshot.
+async function checkEdits(root, args, { readOnly = false } = {}) {
+  const checkFiles = (files) => checkPackageFiles(files, {
+    locator: root,
+    inspectMedia: (bytes) => {
+      try {
+        const { mimeType, width, height } = inspectMediaBytes(bytes);
+        return { mimeType, width, height };
+      } catch {
+        return undefined;
+      }
+    },
+  });
+  let files = await readPackageFiles(root);
+  let result = await checkFiles(files);
+  if (readOnly) {
+    const revision = result.ok ? await rememberPackageFiles(root, files) : undefined;
+    return { root, files, result, revision, acceptedChanges: [], readOnly };
+  }
+  const accepted = await readAccepted(root);
+  const only = options(args, "--file").map((path) => path.replace(/^\.\//, ""));
+  const assess = () => !result.ok && accepted ? gateFiles(root, accepted, files, checkFiles) : undefined;
+  let gate = await assess();
+  let reverted;
+  if (flag(args, "--revert") && gate) {
+    const paths = gate.rejected.map(({ path }) => path).filter((path) => !only.length || only.includes(path));
+    if (paths.length) {
+      reverted = await revertFiles(root, accepted, paths);
+      files = await readPackageFiles(root);
+      result = await checkFiles(files);
+      gate = await assess();
+    }
+  }
+  // The revision of these files, as every other command reports it, and
+  // remembered so `changes --since` can start from what was checked.
+  const revision = result.ok ? await rememberPackageFiles(root, files) : undefined;
+  // What passes is accepted: the whole package, or the changes that keep it
+  // valid when other files have errors.
+  let acceptedChanges = [];
+  try {
+    if (result.ok) {
+      acceptedChanges = accepted ? changedPaths(accepted, files) : [];
+      await writeAccepted(root, files);
+    } else if (gate?.accepted.length) {
+      acceptedChanges = gate.accepted;
+      await writeAccepted(root, gate.candidate);
+    }
+  } catch (error) {
+    process.emitWarning(`The accepted version was not updated: ${error.message}`, { code: "SMALLPEN_ACCEPTED_VERSION_WRITE_FAILED" });
+  }
+  // With rejected files, the accepted version (the good changes kept) has a
+  // revision of its own: changes --since can start from it.
+  const acceptedRevision = !result.ok && gate?.candidate ? await rememberPackageFiles(root, gate.candidate) : undefined;
+  return { root, files, result, accepted, gate, reverted, revision, acceptedChanges, acceptedRevision };
+}
+
 export async function checkCommand(args) {
   if (flag(args, "--help")) {
     process.stdout.write(`${CHECK_HELP}\n`);
@@ -270,66 +370,11 @@ export async function checkCommand(args) {
     printDraftCheck(draft, checked, render, args);
     return;
   }
-  let root;
-  try {
-    root = await realpath(resolve(packagePath));
-  } catch (error) {
-    throw new SmallPenError("invalid_package_path", `Unable to open Package: ${error.message}`);
-  }
-  const checkOptions = {
-    locator: root,
-    inspectMedia: (bytes) => {
-      try {
-        const info = inspectMediaBytes(bytes);
-        return { mimeType: info.mimeType, width: info.width, height: info.height };
-      } catch {
-        return undefined;
-      }
-    },
-  };
-  const checkFiles = (files) => checkPackageFiles(files, checkOptions);
-  let files = await readPackageFiles(root);
-  let result = await checkFiles(files);
-  const accepted = await readAccepted(root);
-  const only = options(args, "--file").map((path) => path.replace(/^\.\//, ""));
-  let gate;
-  let reverted;
-  if (!result.ok && accepted) {
-    gate = await gateFiles(root, accepted, files, checkFiles);
-    if (flag(args, "--revert")) {
-      // Under the write lock, against the files as they are now.
-      reverted = await withPackageWriteLock(root, async () => {
-        const current = await readPackageFiles(root);
-        const now = await gateFiles(root, accepted, current, checkFiles);
-        const paths = now.rejected.map(({ path }) => path).filter((path) => !only.length || only.includes(path));
-        return revertFiles(root, accepted, paths);
-      });
-      files = await readPackageFiles(root);
-      result = await checkFiles(files);
-      gate = await gateFiles(root, accepted, files, checkFiles);
-    }
-  }
-  // The revision of these files, as every other command reports it, and
-  // remembered so `changes --since` can start from what was checked.
-  const revision = result.ok ? await rememberPackageFiles(root, files) : undefined;
-  // What passes is accepted: the whole package, or the changes that keep it
-  // valid when other files have errors.
-  let acceptedChanges = [];
-  try {
-    if (result.ok) {
-      acceptedChanges = accepted ? changedPaths(accepted, files) : [];
-      await writeAccepted(root, files);
-    } else if (gate?.accepted.length) {
-      acceptedChanges = gate.accepted;
-      await writeAccepted(root, gate.candidate);
-    }
-  } catch (error) {
-    process.emitWarning(`The accepted version was not updated: ${error.message}`, { code: "SMALLPEN_ACCEPTED_VERSION_WRITE_FAILED" });
-  }
-  const rejected = result.ok ? [] : (gate?.rejected ?? []);
-  // With rejected files, the accepted version (the good changes kept) has a
-  // revision of its own: changes --since can start from it.
-  const acceptedRevision = !result.ok && gate?.candidate ? await rememberPackageFiles(root, gate.candidate) : undefined;
+  const { root, files, result, accepted, gate, reverted, revision, acceptedChanges, acceptedRevision, readOnly } =
+    await withPackageWriteLock(packagePath, path => checkEdits(path, args), {
+      onReadOnly: flag(args, "--revert") ? undefined : path => checkEdits(path, args, { readOnly: true }),
+    });
+  const rejected = gate?.rejected ?? [];
   // --render draws what the files describe; it needs files that read.
   let render;
   if (flag(args, "--render")) {
@@ -343,6 +388,10 @@ export async function checkCommand(args) {
   const revertArgv = ["check", root, "--revert"];
   const gateReply = {
     ...(acceptedChanges.length ? { accepted: acceptedChanges } : {}),
+    ...(gate?.unresolved ? {
+      unresolved: gate.unresolved,
+      note: "Check could not attribute the remaining errors to a single edit. Fix the reported errors and check the retained edits again.",
+    } : {}),
     ...(rejected.length
       ? {
           rejected: rejected.map(({ path, change, issues }) => ({
@@ -359,7 +408,8 @@ export async function checkCommand(args) {
         }
       : {}),
     ...(reverted?.length ? { reverted } : {}),
-    ...(!result.ok && !accepted ? { note: "No accepted version yet: nothing to revert to. Fix the errors; the first passing check is accepted." } : {}),
+    ...(readOnly ? { note: "Read-only package location: checked the files without updating the rollback baseline." }
+      : !result.ok && !accepted ? { note: "No accepted version yet: nothing to revert to. Fix the errors; the first passing check is accepted." } : {}),
   };
   if (flag(args, "--json")) {
     printJson({
@@ -380,7 +430,7 @@ export async function checkCommand(args) {
               : Object.fromEntries(Object.entries(render).filter(([key]) => !["revision", "productRevision", "outputBytes"].includes(key))),
           }
         : {}),
-    });
+    }, args);
   } else {
     const issueKey = (issue) => `${issue.file}\0${issue.line}\0${issue.column}\0${issue.code}\0${issue.message}`;
     // An error that another file's change causes says so on its own line,
@@ -429,7 +479,7 @@ export async function checkCommand(args) {
       ...(rejected.length ? [`Run smallpen check ${root} --revert to put the rejected files back to the last accepted version (--file PATH reverts only that file).`] : []),
       ...(gateReply.note ? [gateReply.note] : []),
     ].join("\n");
-    const renderLines = renderIssueLines(render, `smallpen check ${root} --render`);
+    const renderLines = renderIssueLines(render);
     const counts = `${result.errors} error${result.errors === 1 ? "" : "s"}, ${result.warnings} warning${result.warnings === 1 ? "" : "s"}`;
     const renderCount = renderCountText(render, args);
     // With rejected files, the counts are of what was accepted.

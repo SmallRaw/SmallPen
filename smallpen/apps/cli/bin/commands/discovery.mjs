@@ -18,7 +18,7 @@ async function packageVersion() {
 
 export function helpCommand(args) {
   if (flag(args, "--help")) {
-    printHelp("help", { full: flag(args, "--full") });
+    printHelp("help", { full: flag(args, "--full"), args });
     return;
   }
   let [topic, section] = discoveryArguments("help", args);
@@ -37,21 +37,22 @@ export function helpCommand(args) {
       full && fullTopic
         ? { ...commandContract(route ? route.name : fullTopic), guidance: commandGuidance(fullTopic), ...(value.input ? { input: value.input } : {}) }
         : value,
+      args,
     );
-  else if (full && fullTopic) printHelp(fullTopic, { full, route, input: value.input });
-  else printBriefHelp(topic, section, { full, value });
+  else if (full && fullTopic) printHelp(fullTopic, { full, route, input: value.input, args });
+  else printBriefHelp(topic, section, { full, value, args });
 }
 
 export async function versionCommand(args, { global = false } = {}) {
   if (flag(args, "--help")) {
-    printHelp("version", { full: flag(args, "--full") });
+    printHelp("version", { full: flag(args, "--full"), args });
     return;
   }
   validateCommandArguments("version", ["version", "", ...args.slice(1)]);
   const { name, version } = await packageVersion();
   if (global && !flag(args, "--json"))
     process.stdout.write(`${name} ${version}\n`);
-  else printJson({ name, version });
+  else printJson({ name, version }, args);
 }
 
 // Changes with any file that shapes the published contract.
@@ -85,7 +86,7 @@ async function contractRevision() {
 
 export async function schemaCommand(args) {
   if (flag(args, "--help")) {
-    printHelp("schema", { full: flag(args, "--full") });
+    printHelp("schema", { full: flag(args, "--full"), args });
     return;
   }
   const positional = discoveryArguments("schema", args);
@@ -114,5 +115,5 @@ export async function schemaCommand(args) {
     }),
     cliVersion,
     contractRevision: await contractRevision(),
-  });
+  }, args);
 }

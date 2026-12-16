@@ -42,6 +42,10 @@ function applySlot(state, slot, payload, report) {
     case "radiusTopRight": state.radius.topRight = payload; state.radius.uniform = false; break;
     case "radiusBottomRight": state.radius.bottomRight = payload; state.radius.uniform = false; break;
     case "radiusBottomLeft": state.radius.bottomLeft = payload; state.radius.uniform = false; break;
+    case "svgStroke":
+      if (payload.tokenType === "color" || payload.color) state.svgStrokeColor = payload;
+      else state.svgStrokeWidth = payload;
+      break;
     case "border":
       if (payload.strokes) {
         // A stroke list states every stroke; it replaces the single-stroke classes.
@@ -172,6 +176,16 @@ export function visualFields(type, state, ctx) {
   const bindings = {};
   const isText = type === "TEXT";
 
+  if (type === "PATH") {
+    state = {
+      ...state,
+      fill: state.svgFill ?? state.fill ?? null,
+      strokeColor: state.svgStrokeColor ?? state.strokeColor,
+      strokeWidth: state.svgStrokeWidth ?? state.strokeWidth,
+      strokeAlignment: state.strokeAlignment ?? "center",
+    };
+  }
+
   if (isText) {
     if (state.textColor) fields.fills = [paint(state.textColor, ctx, "fill", bindings)];
   } else if (state.fill === null) {
@@ -273,6 +287,7 @@ export function visualFields(type, state, ctx) {
   if (state.flipX) fields.flipX = true;
   if (state.flipY) fields.flipY = true;
   if (state.blendMode && state.blendMode !== "normal") fields["blend-mode"] = state.blendMode;
+  if (state.fixedScroll) fields["fixed-scroll"] = true;
   if (state.viewerHidden) fields["hide-in-viewer"] = true;
   if (state.pinX) fields["constraints-h"] = state.pinX;
   if (state.pinY) fields["constraints-v"] = state.pinY;

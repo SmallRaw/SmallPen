@@ -19,14 +19,6 @@
    :blend-mode
    :visibility])
 
-(defn- has-visibility-props? [shape]
-  (let [shape-type (:type shape)]
-    (and
-     (not (or (= shape-type :text) (= shape-type :group)))
-     (or (:opacity shape)
-         (:blend-mode shape)
-         (:visibility shape)))))
-
 (mf/defc visibility-block*
   [{:keys [objects shape]}]
   (for [property properties]
@@ -45,7 +37,7 @@
 (mf/defc visibility-panel*
   [{:keys [objects shapes]}]
   (let [shapes (mf/with-memo [shapes]
-                 (filter has-visibility-props? shapes))]
+                 (filter cmm/has-visibility-props? shapes))]
 
     (when (seq shapes)
       [:div {:class (stl/css :attributes-block)}

@@ -238,7 +238,6 @@
                       :title name
                       :data-testid "page-name"}
                name]
-              [:> sp-layers/design-system-page-badge* {:page page}]
               [:div {:class (stl/css :page-item-actions)}
                (when (and is-deletable (not read-only?))
                  [:> icon-button* {:variant "action"

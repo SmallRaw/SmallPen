@@ -214,9 +214,3 @@
   (when revision
     (swap! workspace-state assoc :revision revision)
     (reset! workspace-promise nil)))
-
-(defn import-tokens!
-  "Review (or, with :apply true, apply) a DTCG token document against the
-  selected Package. Resolves to the Background's {diff warnings library ...}."
-  [params]
-  (post-json "/v1/tokens/import" params))

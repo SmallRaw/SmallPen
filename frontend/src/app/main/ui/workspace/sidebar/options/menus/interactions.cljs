@@ -16,10 +16,13 @@
    [app.main.data.common :as dcm]
    [app.main.data.workspace.interactions :as dwi]
    [app.main.refs :as refs]
+   [app.main.smallpen :as smallpen]
+   [app.main.smallpen.ui.outcomes :as outcomes]
    [app.main.store :as st]
    [app.main.ui.components.radio-buttons :refer [radio-button radio-buttons]]
    [app.main.ui.components.select :refer [select]]
    [app.main.ui.components.title-bar :refer [title-bar*]]
+   [app.main.ui.ds.buttons.button :refer [button*]]
    [app.main.ui.ds.buttons.icon-button :refer [icon-button*]]
    [app.main.ui.ds.controls.checkbox :refer [checkbox*]]
    [app.main.ui.ds.controls.input :refer [input*]]
@@ -79,7 +82,7 @@
 
 (mf/defc prototype-pill*
   [{:keys [title description on-change is-editable
-           left-button-icon-id left-button-tooltip on-left-button-click is-left-button-active
+           edit-action left-button-icon-id left-button-tooltip on-left-button-click is-left-button-active
            right-button-icon-id right-button-tooltip on-right-button-click is-right-button-active]} external-ref]
   (let [local-ref (mf/use-ref)
         ref       (or external-ref local-ref)
@@ -131,6 +134,13 @@
           [:div {:class (stl/css :prototype-pill-name)} title]
           [:div {:class (stl/css :prototype-pill-description)} description]]])
 
+      (when edit-action
+        [:> button* {:variant "secondary"
+                     :class (stl/css :prototype-pill-button)
+                     :style {:border-radius 0}
+                     :on-click on-left-button-click
+                     :aria-expanded is-left-button-active}
+         (if is-left-button-active (tr "labels.close") (tr "labels.edit"))])
       [:> icon-button* {:variant "secondary"
                         :class (stl/css :prototype-pill-button :right)
                         :aria-pressed is-right-button-active
@@ -168,10 +178,47 @@
                          :right-button-tooltip (tr "labels.remove")
                          :on-right-button-click remove-flow}]))
 
+(defn- complete-action?
+  [{:keys [action-type destination url]}]
+  (case action-type
+    (:navigate :open-overlay :toggle-overlay) (some? destination)
+    :open-url (and (some? (ctsi/normalize-url url)) (not (str/includes? url ";")))
+    (:prev-screen :close-overlay) true
+    false))
+
+(defn- available-trigger
+  [shape]
+  (let [used (into #{} (map :event-type) (:interactions shape))]
+    (d/seek #(and (not (used %)) (ctsi/valid-event-type-for-shape? shape %))
+            [:click :after-delay :mouse-over :mouse-press :mouse-enter :mouse-leave])))
+
 (mf/defc interaction-item*
-  [{:keys [index shape interaction update-interaction remove-interaction]}]
+  [{:keys [index shape interaction update-interaction remove-interaction new-draft? initially-open?]}]
   (let [objects              (deref refs/workspace-page-objects)
-        destination          (get objects (:destination interaction))
+        local?               (smallpen/enabled?)
+        ;; Incomplete edits never enter the document or the undo history.
+        pending              (mf/use-state nil)
+        interaction          (or @pending interaction)
+        editing?             (or new-draft? (some? @pending))
+        persist              update-interaction
+        update-interaction   (if local?
+                               (fn [idx f]
+                                 (let [next-action (outcomes/normalize (f interaction))]
+                                   (if (or editing? (not (complete-action? next-action)))
+                                     (swap! pending #(outcomes/normalize (f (or % interaction))))
+                                     (persist idx f))))
+                               persist)
+        used                 (when local?
+                               (into #{} (keep-indexed (fn [i item]
+                                                         (when (not= index i) (:event-type item))))
+                                     (:interactions shape)))
+        can-save?            (and (complete-action? interaction)
+                                  (not (contains? used (:event-type interaction))))
+        data                 (when local? (mf/deref refs/workspace-data))
+        targets              (mf/with-memo [data] (when data (outcomes/get-targets data)))
+        destination          (or (get objects (:destination interaction))
+                                 (when-let [target (d/seek #(= (:value %) (str (:destination interaction))) targets)]
+                                   {:name (:label target)}))
 
         frames               (mf/with-memo [objects]
                                (ctt/get-viewer-frames objects {:all-frames? true}))
@@ -188,7 +235,7 @@
         way                  (-> interaction :animation :way)
         direction            (-> interaction :animation :direction)
 
-        open-extended*       (mf/use-state false)
+        open-extended*       (mf/use-state (boolean (or new-draft? initially-open?)))
         open-extended?       (deref open-extended*)
 
         ext-delay-ref        (mf/use-ref nil)
@@ -346,7 +393,9 @@
                              {:value :prev-screen    :label (tr "workspace.options.interaction-prev-screen")}
                              {:value :open-url       :label (tr "workspace.options.interaction-open-url")}]
 
-        frames-opts         (get-frames-options frames shape)
+        frames-opts         (if (and local? (= :navigate (:action-type interaction)))
+                              targets
+                              (get-frames-options frames shape))
 
         default-opts        [(if (= (:action-type interaction) :close-overlay)
                                {:value "" :label (tr "workspace.options.interaction-self")}
@@ -392,18 +441,57 @@
                         {:icon :easing-ease-in-out :value :ease-in-out :label (tr "workspace.options.interaction-easing-ease-in-out")}]]
 
     [:div {:class (stl/css :interaction-item)}
-     [:> prototype-pill* {:title (event-type-name interaction)
-                          :description (action-summary interaction destination)
-                          :left-button-icon-id i/hsva
-                          :left-button-tooltip (tr "labels.options")
-                          :is-left-button-active open-extended?
-                          :on-left-button-click toggle-extended
-                          :right-button-icon-id i/remove
-                          :right-button-tooltip (tr "labels.remove")
-                          :on-right-button-click #(remove-interaction index)}]
+     (if editing?
+       [:div {:class (stl/css :prototype-pill)}
+        [:> button* {:variant "secondary"
+                     :on-click #(if new-draft? (remove-interaction index) (reset! pending nil))}
+         (tr "labels.cancel")]
+        [:> button* {:disabled (not can-save?)
+                     :on-click (fn []
+                                 (when can-save?
+                                   (persist index (constantly interaction))
+                                   (reset! pending nil)))}
+         (tr "labels.save")]]
+       [:> prototype-pill* {:title (if (and local? (:label interaction))
+                                     (str (:label interaction) " · " (event-type-name interaction))
+                                     (event-type-name interaction))
+                            :edit-action local?
+                            :description (if (and local? (seq (:outcomes interaction)))
+                                           (str (tr "smallpen.preview.results") " (" (inc (count (:outcomes interaction))) ")")
+                                           (action-summary interaction destination))
+                            :left-button-icon-id i/hsva
+                            :left-button-tooltip (tr "labels.options")
+                            :is-left-button-active open-extended?
+                            :on-left-button-click toggle-extended
+                            :right-button-icon-id i/remove
+                            :right-button-tooltip (tr "labels.remove")
+                            :on-right-button-click #(remove-interaction index)}])
 
      (when open-extended?
        [:*
+        (when local?
+          (let [caption (tr "smallpen.preview.interaction-name")]
+            [:div {:class (stl/css :interaction-row)}
+             [:div {:class (stl/css :interaction-row-label)}
+              [:div {:class (stl/css :interaction-row-name)} caption]]
+             [:div {:class (stl/css :interaction-row-input)}
+              [:> input* {:key (or (:label interaction) "")
+                          :aria-label caption
+                          :placeholder (:name shape)
+                          :default-value (or (:label interaction) "")
+                          :on-key-down (fn [e]
+                                         (dom/stop-propagation e)
+                                         (when (and (= "Enter" (.-key e)) (not (.-isComposing e)))
+                                           (dom/blur! (dom/get-target e))))
+                          :on-blur (fn [e]
+                                     (let [input (dom/get-target e)
+                                           value (str/trim (dom/get-value input))]
+                                       (dom/set-value! input value)
+                                       (when (not= value (or (:label interaction) ""))
+                                         (update-interaction index #(if (empty? value)
+                                                                      (dissoc % :label)
+                                                                      (assoc % :label value))))))}]]]))
+
         ;; Trigger select
         [:div {:class (stl/css :interaction-row)}
          [:label {:class (stl/css :interaction-row-label)}
@@ -411,7 +499,7 @@
            (tr "workspace.options.interaction-trigger")]]
          [:div {:class (stl/css :interaction-row-select)}
           [:& select {:default-value (:event-type interaction)
-                      :options event-type-options
+                      :options (if local? (remove #(used (:value %)) event-type-options) event-type-options)
                       :on-change change-event-type}]]]
 
         ;; Delay
@@ -438,7 +526,7 @@
                       :on-change change-action-type}]]]
 
         ;; Destination
-        (when (ctsi/has-destination interaction)
+        (when (and (ctsi/has-destination interaction) (not (and local? (seq (:outcomes interaction)))))
           [:div {:class (stl/css :interaction-row)}
            [:div {:class (stl/css :interaction-row-label)}
             [:div {:class (stl/css :interaction-row-name)}
@@ -449,6 +537,10 @@
                         :on-change change-destination
                         :searchable? true
                         :search-placeholder (tr "workspace.options.interaction-destination")}]]])
+
+        (when (and local? (:destination interaction) (outcomes/supported? interaction))
+          [:> outcomes/editor* {:interaction interaction :editing? editing?
+                                :change #(update-interaction index %)}])
 
         ;; Preserve scroll
         (when (ctsi/has-preserve-scroll interaction)
@@ -469,6 +561,10 @@
             [:> input* {:type "url"
                         :placeholder "http://example.com"
                         :default-value (:url interaction)
+                        :on-input (when editing?
+                                    (fn [e]
+                                      (let [value (dom/get-value (dom/get-target e))]
+                                        (reset! pending (assoc interaction :url (or (ctsi/normalize-url value) ""))))))
                         :on-blur change-url}]]])
 
         (when (ctsi/has-overlay-opts interaction)
@@ -706,10 +802,24 @@
                         :flow flow}]])]))
 
 (mf/defc interactions*
-  [{:keys [interactions shape]}]
+  [{:keys [interactions shape open-index connect? destination]}]
   (let [show-content* (mf/use-state true)
         show-content? (deref show-content*)
+        trigger       (when (smallpen/enabled?) (available-trigger shape))
 
+        branches (when connect?
+                   (filter (fn [[_ item]] (and (outcomes/supported? item) (:destination item)))
+                           (d/enumerate interactions)))
+        new-item (when trigger
+                   (-> ctsi/default-interaction
+                       (assoc :position-relative-to (:id shape) :destination destination)
+                       (ctsi/set-event-type trigger shape)))
+        draft (mf/use-state (when (and connect? (empty? branches)) new-item))
+        choice (mf/use-state nil)
+        chosen-index (when @choice (first (d/seek #(= (:event-type (second %)) @choice) branches)))
+        close (fn []
+                (reset! draft nil)
+                (when connect? (reset! outcomes/selected-branch nil)))
         interactions
         (mf/with-memo [interactions]
           (into [] d/xf:add-index interactions))
@@ -720,8 +830,13 @@
 
         add-interaction
         (mf/use-fn
-         (mf/deps shape)
-         #(st/emit! (dwi/add-new-interaction shape)))
+         (mf/deps shape trigger new-item)
+         (fn []
+           (if (smallpen/enabled?)
+             (when trigger
+               (reset! show-content* true)
+               (reset! draft new-item))
+             (st/emit! (dwi/add-new-interaction shape)))))
 
         remove-interaction
         (mf/use-fn
@@ -733,35 +848,76 @@
         (mf/use-fn
          (mf/deps shape)
          (fn [index update-fn]
-           (st/emit! (dwi/update-interaction shape index update-fn))))]
+           (st/emit! (dwi/update-interaction shape index (if (smallpen/enabled?) (comp outcomes/normalize update-fn) update-fn)))))]
 
-    [:div {:class (stl/css :section)}
-     [:div {:class (stl/css :title)}
-      [:> title-bar* {:collapsable  (> (count interactions) 0)
-                      :collapsed    (not show-content?)
-                      :on-collapsed toggle-content
-                      :title        (tr "workspace.options.interactions")
-                      :class        (stl/css :title-bar)}
-       [:> icon-button* {:variant "ghost"
-                         :aria-label (tr "workspace.options.interactions.add-interaction")
-                         :on-click add-interaction
-                         :icon i/add}]]]
+    (cond
+      (some? chosen-index)
+      [:> outcomes/add-result* {:interaction (get interactions chosen-index) :destination destination
+                                :change #(update-interaction chosen-index %) :cancel close}]
 
-     (when show-content?
-       [:div {:class (stl/css :content :content-interactions)}
-        (for [{:keys [::d/index] :as interaction} interactions]
-          [:> interaction-item* {:key (str (:id shape) "-" index)
-                                 :index index
-                                 :shape shape
-                                 :interaction interaction
-                                 :update-interaction update-interaction
-                                 :remove-interaction remove-interaction}])])]))
+      (and connect? (nil? @draft))
+      [:> outcomes/link-options* {}
+       [:strong (tr "smallpen.preview.choose-trigger")]
+       (for [[index item] branches]
+         [:button {:key index :on-click #(reset! choice (:event-type item))}
+          (str (event-type-name item) (when (:delay item) (str " " (:delay item) " ms"))
+               " · " (tr "smallpen.preview.add"))])
+       (when trigger
+         [:button {:on-click add-interaction}
+          (tr "workspace.options.interactions.add-interaction")])
+       [:button {:on-click close} (tr "labels.cancel")]]
+
+      :else
+      [:div {:class (stl/css :section)}
+       [:div {:class (stl/css :title)}
+        [:> title-bar* {:collapsable  (> (count interactions) 0)
+                        :collapsed    (not show-content?)
+                        :on-collapsed toggle-content
+                        :title        (tr "workspace.options.interactions")
+                        :class        (stl/css :title-bar)}
+         (if (smallpen/enabled?)
+           [:> button* {:variant "secondary" :on-click add-interaction :icon i/add
+                        :disabled (or (some? @draft) (nil? trigger))}
+            (tr "workspace.options.interactions.add-interaction")]
+           [:> icon-button* {:variant "ghost"
+                             :aria-label (tr "workspace.options.interactions.add-interaction")
+                             :on-click add-interaction
+                             :icon i/add}])]]
+
+       (when show-content?
+         [:div {:class (stl/css :content :content-interactions)}
+          (when-let [item @draft]
+            [:> interaction-item* {:key "draft"
+                                   :index (count interactions)
+                                   :shape shape
+                                   :new-draft? true
+                                   :interaction item
+                                   :update-interaction (fn [_ f]
+                                                         (st/emit! (dwi/add-interaction nil (:id shape) (f item)))
+                                                         (close))
+                                   :remove-interaction (fn [_] (close))}])
+          (for [{:keys [::d/index] :as interaction} interactions]
+            [:> interaction-item* {:key (str (:id shape) "-" index)
+                                   :index index
+                                   :shape shape
+                                   :interaction interaction
+                                   :initially-open? (= index open-index)
+                                   :update-interaction update-interaction
+                                   :remove-interaction remove-interaction}])])])))
 
 (mf/defc interactions-menu*
   [{:keys [shape]}]
   (let [interactions  (get shape :interactions [])
         flows         (mf/deref refs/workspace-page-flows)
-        framed-shape? (and shape (not (cfh/unframed-shape? shape)))]
+        framed-shape? (and shape (not (cfh/unframed-shape? shape)))
+        {:keys [id index slot event mode request destination]} (mf/deref outcomes/selected-branch)
+        active? (and id (= id (:id shape)))
+        branch (when (and active? (some? index)) (get interactions index))
+        selected-id (:id shape)]
+    (mf/with-effect [selected-id]
+      (fn []
+        (when (= selected-id (:id @outcomes/selected-branch))
+          (reset! outcomes/selected-branch nil))))
 
     [:div {:class (stl/css :wrapper)}
      (if shape
@@ -772,10 +928,21 @@
          [:> page-flows* {:flows flows}]))
 
      (when framed-shape?
-       [:> interactions* {:interactions interactions
-                          :shape shape}])
+       (if (and branch (some? slot) (= event (:event-type branch)) (seq (:outcomes branch))
+                (<= slot (count (:outcomes branch))))
+         [:> outcomes/editor* {:key (str id "-" index "-" slot)
+                               :interaction branch :slot slot
+                               :change #(st/emit! (dwi/update-interaction shape index %))}]
+         [:> interactions* {:key (if active? request (:id shape))
+                            :connect? (and active? (= mode :connect))
+                            :destination (when active? destination)
+                            :open-index (when (and branch (= event (:event-type branch))) index)
+                            :interactions interactions
+                            :shape shape}]))
 
-     (when (= (count interactions) 0)
+     (when (and framed-shape? (smallpen/enabled?) (not active?))
+       [:> outcomes/link-options* {} (tr "smallpen.preview.port")])
+     (when (and (not active?) (= (count interactions) 0))
        [:div {:class (stl/css :section)}
         [:div {:class (stl/css :content)}
          [:div {:class (stl/css :empty)}

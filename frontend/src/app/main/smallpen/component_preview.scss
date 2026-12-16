@@ -13,7 +13,9 @@
   display: flex;
   flex-direction: column;
   flex: 1;
+  grid-column: 1 / -1;
   min-inline-size: 0;
+  min-block-size: 0;
   background: var(--preview-inset);
   color: var(--color-foreground-primary);
   font-size: px2rem(14);

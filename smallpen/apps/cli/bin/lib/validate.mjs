@@ -57,14 +57,14 @@ async function validationJobs(workspace, args) {
 // The rendering checks (text fit, bounds, overlaps, contrast) of the
 // selected pages and components, as check --render reports them. Targets are
 // named the way view names them.
-export async function renderReport(packagePath, args) {
+export async function renderReport(packagePath, args, { unpaged = false } = {}) {
   const targets = await nameTargetArgs(packagePath, args, { every: true });
   const validateArgs = [...args, ...targets];
   // A named page or component reads like the whole-package report;
   // --full keeps every stored check.
   const named = !flag(args, "--full") &&
     (option(args, "--page") !== undefined || option(args, "--component") !== undefined);
-  const report = await validateCommand(packagePath, validateArgs, { named });
+  const report = await validateCommand(packagePath, validateArgs, { named, unpaged });
   // Sizes the preview cannot compute: one note, not one issue each.
   const limits = (report.issues ?? []).filter((issue) => issue.code === "layout_projection_partial");
   if (limits.length && !flag(args, "--full")) {
@@ -81,7 +81,7 @@ export async function renderReport(packagePath, args) {
 // (a broken reference) makes the package invalid and says where.
 // The whole package, or one named page or component (`only`), in one short
 // report by name.
-async function validateWholePackage(packagePath, args, workspace, resolution, only, extraIssues = []) {
+async function validateWholePackage(packagePath, args, workspace, resolution, { only, extraIssues = [], unpaged = false } = {}) {
   const { product } = workspace;
   const pass = lookPass(args).filter((item) => item !== "--full");
   const targets = only ?? [
@@ -129,8 +129,8 @@ async function validateWholePackage(packagePath, args, workspace, resolution, on
     dataStatus: unreadable ? "invalid" : "valid",
     visualStatus: design.length ? "issues" : outcome.interrupted ? "partial" : "no-issues-found",
     issueCount: design.length,
-    issues: full ? design : page.items,
-    ...(full ? {} : { page: page.page }),
+    issues: full || unpaged ? design : page.items,
+    ...(full || unpaged ? {} : { page: page.page }),
     ...(limits.length
       ? { previewNote: previewNote(limits.length) }
       : {}),
@@ -354,7 +354,7 @@ async function validateTargets(workspace, args) {
   return visual;
 }
 
-export async function validateCommand(packagePath, args, { named = false, targets, extraIssues } = {}) {
+export async function validateCommand(packagePath, args, { named = false, targets, extraIssues, unpaged = false } = {}) {
   if (
     flag(args, "--all") &&
     !option(args, "--component-id") &&
@@ -388,20 +388,22 @@ export async function validateCommand(packagePath, args, { named = false, target
     );
   }
   const workspace = await tokenWorkspace(packagePath, args);
-  if (targets) return validateWholePackage(packagePath, args, workspace, resolution, targets, extraIssues);
+  if (targets) return validateWholePackage(packagePath, args, workspace, resolution, { only: targets, extraIssues, unpaged });
   const targeted = [
     "--screen-id",
     "--presentation-id",
     "--component-id",
     "--node-id",
-    "--design-system",
   ].some((arg) => flag(args, arg));
-  if (!targeted) return validateWholePackage(packagePath, args, workspace, resolution);
+  if (!targeted) return validateWholePackage(packagePath, args, workspace, resolution, { unpaged });
   if (named) {
     const ids = ["--screen-id", "--presentation-id", "--component-id", "--package-id", "--variant-id", "--node-id"]
       .flatMap((name) => (option(args, name) !== undefined ? [name, option(args, name)] : []));
     const where = option(args, "--page") ?? option(args, "--component");
-    return validateWholePackage(packagePath, args, workspace, resolution, [{ ids: [...ids, ...(flag(args, "--all") ? ["--all"] : [])], where }]);
+    return validateWholePackage(packagePath, args, workspace, resolution, {
+      only: [{ ids: [...ids, ...(flag(args, "--all") ? ["--all"] : [])], where }],
+      unpaged,
+    });
   }
   let visual = await validateTargets(workspace, args);
   const report = {
@@ -413,11 +415,11 @@ export async function validateCommand(packagePath, args, { named = false, target
     ),
     ...visual,
   };
-  if (
+  if (!unpaged && (
     visual.issues.length > 20 ||
     visual.coverage.skipped.length > 10 ||
     visual.coverage.targets.length > 20
-  ) {
+  )) {
     const json = canonicalJSON(report);
     visual.reportPath = await writeAtomic(
       artifactPath("validation", "json"),
@@ -426,14 +428,14 @@ export async function validateCommand(packagePath, args, { named = false, target
   }
   visual.coverage = {
     ...visual.coverage,
-    targets: visual.coverage.targets.slice(0, 20),
+    targets: unpaged ? visual.coverage.targets : visual.coverage.targets.slice(0, 20),
     skippedCount: visual.coverage.skipped.length,
-    skipped: visual.coverage.skipped.slice(0, 10),
+    skipped: unpaged ? visual.coverage.skipped : visual.coverage.skipped.slice(0, 10),
   };
   const page = pageItems(visual.issues, pagination(args));
   visual = {
     ...visual,
-    issues: flag(args, "--full") ? visual.issues : page.items,
+    issues: unpaged || flag(args, "--full") ? visual.issues : page.items,
     page: page.page,
   };
   return {

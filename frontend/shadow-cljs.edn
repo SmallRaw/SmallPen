@@ -160,10 +160,7 @@
                 ;; Native ESM shim runs from target/tests/cljs-runtime.
                 :resolve {"smallpen-stroke-geometry"
                           {:target :npm
-                           :require "esm:../../../../smallpen/packages/core/src/stroke-geometry.mjs"}
-                          "smallpen-token-authoring"
-                          {:target :npm
-                           :require "esm:../../../../smallpen/packages/core/src/token-authoring.mjs"}}}
+                           :require "esm:../../../../smallpen/packages/core/src/stroke-geometry.mjs"}}}
 
 
    :modules

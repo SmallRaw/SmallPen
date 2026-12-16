@@ -8,6 +8,7 @@ import {
   ROOT_PLACEMENT,
 } from "@smallpen/core";
 
+import { compileMediaReference } from "./compile-paint.mjs";
 import { compileAttribute } from "./compile-attributes.mjs";
 import {
   canonicalNumber,
@@ -20,6 +21,7 @@ import {
   sameJsonValue,
 } from "./compile-common.mjs";
 import {
+  canonicalNodeType,
   nodeDescriptor,
   pageDescriptor,
   projectedNode,
@@ -157,6 +159,19 @@ export function compileNodeUpdate(
       touched: undefined,
     };
   }
+  // Flatten and undo send the new type and its content in arbitrary order.
+  const target = change.operations.findLast((item) =>
+    normalizeType(item?.type) === "set" && normalizeType(item.attr) === "type");
+  const targetType = target ? canonicalNodeType(target.val) : operation.changes.type ?? node.type;
+  if (target && targetType !== node.type) {
+    if (targetType !== "PATH" && node.type !== "PATH") {
+      fail("invalid_shape_conversion", "Only flattening a shape or restoring its source is supported");
+    }
+    operation.changes.type = targetType;
+    for (const field of ["pathData", "fillRule", "cornerRadius", "bool-type", "masked-group", "text", "textStyle", "textBlocks", "growType", "mediaRef"]) {
+      if (Object.hasOwn(node, field)) operation.changes[field] = null;
+    }
+  }
   const instanceChild = updateState.instanceChild;
   for (const item of change.operations) {
     if (!isRecord(item)) {
@@ -228,6 +243,16 @@ export function compileNodeUpdate(
       updateState.derivedAttributes.push(attr);
       continue;
     }
+    if (attr === "fill-image" && target) {
+      if (targetType === "PATH" && node.type === "IMAGE" && item.val) {
+        operation.changes.fills = [{ type: "image", mediaRef: compileMediaReference(snapshot, item.val) }];
+        continue;
+      }
+      if (targetType === "IMAGE" && item.val == null) {
+        operation.changes.fills = null;
+        continue;
+      }
+    }
     if (!PENPOT_ATTRIBUTES.has(attr)) {
       fail(
         "unsupported_penpot_attribute",
@@ -250,7 +275,14 @@ export function compileNodeUpdate(
           : Number.isFinite(item.val)))
         ? relativeValues[attr]
         : item.val;
-    if (attr === "content" && node.type === "PATH") {
+    if (attr === "type") continue;
+    // A boolean's outline is derived from its operands on projection.
+    if (attr === "content" && targetType === "GROUP" && (node["bool-type"] || target || operation.changes["bool-type"])) continue;
+    if (attr === "content" && targetType !== "TEXT" && itemValue == null) continue;
+    if (targetType === "PATH" || (targetType === "GROUP" && (target || node["bool-type"]))) {
+      if (itemValue == null && ["x", "y", "width", "height", "r1", "r2", "r3", "r4", "grow-type"].includes(attr)) continue;
+    }
+    if (attr === "content" && targetType === "PATH") {
       // Penpot path content is page-absolute and already turned; canonical
       // pathData is local to the node box it is stored with.
       placed = true;
@@ -301,7 +333,7 @@ export function compileNodeUpdate(
   }
   if (!instanceChild) detachEditedValueBindings(operation, node);
   if (placed && canonicalNode !== undefined) {
-    compileImpliedPlacement(operation, canonicalNode, relative, {
+    compileImpliedPlacement(operation, { ...canonicalNode, type: targetType }, relative, {
       height: placement.height,
       width: placement.width,
     });
@@ -327,7 +359,7 @@ export function compileImpliedPlacement(operation, node, relative, size) {
     ["flipX", "flip-x", relative.flipX, node.flipX === true],
     ["flipY", "flip-y", relative.flipY, node.flipY === true],
   ];
-  if (node.type === "PATH") {
+  if (node.type === "PATH" || node["bool-type"]) {
     implied.push(
       ["width", "width", size.width, node.width],
       ["height", "height", size.height, node.height],

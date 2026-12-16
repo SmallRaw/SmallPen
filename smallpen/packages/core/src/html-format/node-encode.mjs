@@ -8,17 +8,16 @@ import { cellsByChild, explicitLines } from "./grid-cells.mjs";
 import { DEFAULT_FONT_SIZE } from "./style-slots.mjs";
 import { formatInteraction } from "./interactions.mjs";
 
-// Editor state the format does not keep (spec section 14): locks, export
-// settings, guides. The App may send them; they are not design.
+// The editor derives these fields from the document.
 const IGNORED_FIELDS = new Set([
-  "id", "children", "type", "touched", "appliedTokens", "locked", "proportionLock",
-  "exports", "hide-fill-on-export", "grids", "layout-padding-type", "layout-gap-type", "layout-item-margin-type",
+  "id", "children", "type", "touched", "appliedTokens", "layout-padding-type", "layout-gap-type", "layout-item-margin-type",
 ]);
 const KNOWN_FIELDS = new Set([
   "name", "x", "y", "width", "height", "fills", "strokes", "tokenBindings", "cornerRadius",
   "text", "textStyle", "textBlocks", "growType", "opacity", "visible", "instance",
-  "interactions", "mediaRef", "pathData", "shadow", "rotation", "flipX", "flipY",
-  "blend-mode", "show-content", "hide-in-viewer", "constraints-h", "constraints-v", "blur", "backgroundBlur",
+  "interactions", "mediaRef", "fillRule", "pathData", "shadow", "rotation", "flipX", "flipY",
+  "blend-mode", "show-content", "hide-in-viewer", "fixed-scroll", "constraints-h", "constraints-v", "blur", "backgroundBlur",
+  "locked", "proportionLock", "exports", "hide-fill-on-export", "grids", "bool-type",
   "masked-group", "lint-ignore", "typography-overrides",
   "layout", "layout-flex-dir", "layout-wrap-type", "layout-align-items",
   "layout-justify-content", "layout-gap", "layout-padding", "layout-item-margin",
@@ -30,7 +29,7 @@ const KNOWN_FIELDS = new Set([
 const TEXT_STYLE_FIELDS = new Set([
   "fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing",
   "textAlign", "textDecoration", "textTransform", "verticalAlign", "textDirection",
-  "fontId", "fontVariantId",
+  "fontId", "fontVariantId", "typographyRef",
 ]);
 export function unsupported(message, details) {
   return Object.assign(new Error(message), { code: "unsupported_in_html_format", details });
@@ -103,6 +102,7 @@ export const GROUP_RESETS = {
   rotation: "rotate-[0deg]",
   overflow: "overflow-hidden",
   viewer: "viewer-shown",
+  fixedScroll: "scroll-normal",
   absolute: "static",
 };
 
@@ -127,7 +127,8 @@ function solidPaint(list, path, what, { gradients = false } = {}) {
   }
   if ((paint.type ?? "solid") !== "solid") throw unsupported(`${path}: ${paint.type} ${what}s are not supported`, { path });
   for (const field of Object.keys(paint)) {
-    if (field === "hidden" && what === "stroke") continue;
+    if (field === "colorRef") continue;
+    if (what === "stroke" && ["hidden", "capStart", "capEnd", "dash", "gap"].includes(field)) continue;
     if (!["type", "color", "opacity", "width", "alignment", "style", "widthTop", "widthRight", "widthBottom", "widthLeft"].includes(field)) {
       throw unsupported(`${path}: ${what} field ${field} is not supported`, { path, field });
     }
@@ -157,7 +158,7 @@ function paintLayer(paint, index, count, writer, ctx, path) {
   }
   if ((paint.type ?? "solid") !== "solid") throw unsupported(`${path}: ${paint.type} fills are not supported`, { path });
   for (const field of Object.keys(paint)) {
-    if (!["type", "color", "opacity"].includes(field)) throw unsupported(`${path}: fill field ${field} is not supported`, { path, field });
+    if (!["type", "color", "opacity", "colorRef"].includes(field)) throw unsupported(`${path}: fill field ${field} is not supported`, { path, field });
   }
   return colorLiteral(paint);
 }
@@ -179,7 +180,7 @@ function strokeListClass(writer, strokes, path) {
   const layers = strokes.map((stroke, index) => {
     if ((stroke.type ?? "solid") !== "solid") throw unsupported(`${path}: ${stroke.type} strokes are not supported`, { path });
     for (const field of Object.keys(stroke)) {
-      if (!["type", "color", "opacity", "width", "alignment", "style", "hidden"].includes(field)) {
+      if (!["type", "color", "opacity", "width", "alignment", "style", "hidden", "colorRef", "capStart", "capEnd", "dash", "gap"].includes(field)) {
         throw unsupported(`${path}: stroke field ${field} is not supported when an element has more than one stroke`, { path, field });
       }
     }
@@ -314,12 +315,19 @@ export function visualClasses(writer, node, type, path, options = {}, ctx = writ
     const paint = solidPaint(node.fills, path, "fill");
     if (!writer.token("text", "fill") && paint) writer.add(`text-[${colorLiteral(paint)}]`);
   } else if (type === "PATH") {
-    const paint = solidPaint(node.fills, path, "fill");
-    if (!writer.token("fill", "fill") && paint) writer.add(`fill-[${colorLiteral(paint)}]`);
-    const stroke = solidPaint(node.strokes, path, "stroke");
+    if (node.fills?.length > 1 || (node.fills?.[0]?.type && node.fills[0].type !== "solid")) {
+      fillClasses(writer, node, ctx, path);
+    } else {
+      const paint = solidPaint(node.fills, path, "fill");
+      if (!writer.token("fill", "fill") && paint) writer.add(`fill-[${colorLiteral(paint)}]`);
+    }
+    const stroke = node.strokes?.length > 1 ? undefined : solidPaint(node.strokes, path, "stroke");
     if (stroke) {
       if (!writer.token("stroke", "stroke")) writer.add(`stroke-[${colorLiteral(stroke)}]`);
-      if ((stroke.width ?? 1) !== 1) writer.add(`stroke-${px(stroke.width)}`);
+      if (!writer.token("border", "strokeWidth") && (stroke.width ?? 1) !== 1) writer.add(`stroke-${px(stroke.width)}`);
+      if (stroke.style && stroke.style !== "solid") writer.add(`border-${stroke.style}`);
+      if (stroke.alignment === "inner") writer.add("border-inside");
+      else if (stroke.alignment === "outer") writer.add("border-outside");
       if (stroke.hidden === true) writer.add("stroke-hidden");
     }
   } else {
@@ -327,7 +335,7 @@ export function visualClasses(writer, node, type, path, options = {}, ctx = writ
     if (options.explicitNone && Array.isArray(node.fills) && node.fills.length === 0) writer.add("bg-none");
   }
   writer.group = "stroke";
-  if (type !== "PATH" && Array.isArray(node.strokes) && node.strokes.length > 1) {
+  if (Array.isArray(node.strokes) && node.strokes.length > 1) {
     strokeListClass(writer, node.strokes, path);
   } else if (type !== "PATH") {
     const stroke = solidPaint(node.strokes, path, "stroke");
@@ -611,6 +619,8 @@ export function nodeClasses(node, ctx, path, info) {
   if (node["show-content"] === true) writer.add("overflow-visible");
   writer.group = "viewer";
   if (node["hide-in-viewer"] === true) writer.add("viewer-hidden");
+  writer.group = "fixedScroll";
+  if (node["fixed-scroll"] === true) writer.add("fixed-scroll");
   writer.group = "pins";
   const pinX = { left: "pin-x-left", right: "pin-x-right", leftright: "pin-x-stretch", center: "pin-x-center", scale: "pin-x-scale" };
   const pinY = { top: "pin-y-top", bottom: "pin-y-bottom", topbottom: "pin-y-stretch", center: "pin-y-center", scale: "pin-y-scale" };
@@ -700,6 +710,20 @@ export function encodeTree(nodes, rootId, ctx, options) {
         .map((axis) => `${axis.name}: ${node.instance.variant[axis.id]}`);
       if (props.length) attrs.push(`props="${escapeAttribute(props.join("; "))}"`);
     }
+    if (node["bool-type"]) attrs.push(`data-boolean="${escapeAttribute(node["bool-type"])}"`);
+    attrs.push(...sharedStyleAttributes(node));
+    const details = node.strokes?.map((stroke) => Object.fromEntries(
+      ["capStart", "capEnd", "dash", "gap"].filter((key) => stroke[key] !== undefined).map((key) => [key, stroke[key]]),
+    ));
+    if (details?.some((entry) => Object.keys(entry).length)) {
+      attrs.push(`data-stroke-details="${escapeAttribute(JSON.stringify(details))}"`);
+    }
+    if (node.locked) attrs.push('data-locked="true"');
+    if (node.proportionLock !== undefined) attrs.push(`data-proportion-lock="${node.proportionLock}"`);
+    if (node["hide-fill-on-export"]) attrs.push('data-hide-fill-on-export="true"');
+    for (const field of ["exports", "grids"]) {
+      if (node[field]?.length) attrs.push(`data-${field}="${escapeAttribute(JSON.stringify(node[field]))}"`);
+    }
     // Names: written unless the reader would derive the same name.
     let defaultName;
     if (isRoot) defaultName = options.rootName;
@@ -734,7 +758,8 @@ export function encodeTree(nodes, rootId, ctx, options) {
     }
     if (type === "PATH") {
       lines.push(open);
-      lines.push(`${indent}  <path d="${escapeAttribute(node.pathData ?? "")}"></path>`);
+      const rule = node.fillRule ? ` fill-rule="${escapeAttribute(node.fillRule)}"` : "";
+      lines.push(`${indent}  <path d="${escapeAttribute(node.pathData ?? "")}"${rule}></path>`);
       lines.push(`${indent}</svg>`);
       return;
     }
@@ -788,6 +813,21 @@ export function interactionAttributes(interactions, ctx, path, type, sourceNodeI
 
 const ATTRIBUTE_ORDER = ["data-click", "data-press", "data-hover", "data-mouse-enter", "data-mouse-leave", "data-after-delay"];
 
+function sharedStyleAttributes(node) {
+  const attrs = [];
+  const local = (id) => {
+    if (typeof id !== "string") throw unsupported("Shared styles must belong to this package");
+    return escapeAttribute(id);
+  };
+  if (node.textStyle?.typographyRef) attrs.push(`data-typography="${local(node.textStyle.typographyRef)}"`);
+  for (const field of ["fills", "strokes"]) {
+    if (!node[field]?.some((paint) => paint.colorRef)) continue;
+    const ids = node[field].map((paint) => paint.colorRef ? local(paint.colorRef) : "");
+    attrs.push(`data-${field}-styles="${ids.join(",")}"`);
+  }
+  return attrs;
+}
+
 function encodeTextContent(node, ctx) {
   const blocks = node.textBlocks;
   if (!blocks?.length) return textContent(node.text ?? "");
@@ -802,7 +842,9 @@ function encodeTextContent(node, ctx) {
           const paint = run.fills?.[0];
           if (paint) writer.add(`text-[${colorLiteral(paint)}]`);
           const text = escapeText(run.text ?? "");
-          return writer.classes.length ? `<span class="${writer.classes.join(" ")}">${text}</span>` : text;
+          const attrs = sharedStyleAttributes({ textStyle: style, fills: run.fills });
+          if (writer.classes.length) attrs.push(`class="${writer.classes.join(" ")}"`);
+          return attrs.length ? `<span ${attrs.join(" ")}>${text}</span>` : text;
         })
         .join(""),
     )

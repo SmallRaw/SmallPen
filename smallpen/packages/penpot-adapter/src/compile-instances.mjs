@@ -100,7 +100,7 @@ export function domainInstanceAdds(snapshot, changes) {
   const children = new Map();
   const nodeIds = new Map();
   const generatedPages = new Set(
-    [snapshot.runtime?.componentsPage, snapshot.runtime?.designSystemPage]
+    [snapshot.runtime?.componentsPage]
       .filter((pageId) => pageId !== undefined)
       .map(String),
   );
@@ -646,4 +646,89 @@ function sameNodeField(field, current, value) {
   // One radius is the same as four equal corners.
   if (field === "cornerRadius") return sameJsonValue(cornerRadii(left ?? 0), cornerRadii(right ?? 0));
   return sameJsonValue(left, right);
+}
+
+// Detach only changes Penpot's component metadata. Materialize the displayed
+// subtree so reopening the file keeps both the edited copy and its children.
+export function compileInstanceLinks(snapshot, changes) {
+  const operations = [];
+  const affected = new Set();
+  for (const change of changes) {
+    if (normalizeType(change?.type) !== "mod-obj" || !Array.isArray(change.operations)) continue;
+    const fields = Object.fromEntries(change.operations.filter((op) => normalizeType(op?.type) === "set")
+      .map((op) => [normalizeType(op.attr), op.val]));
+    if (!Object.hasOwn(fields, "component-root") || !Object.hasOwn(fields, "component-id")) continue;
+    const descriptor = snapshot.runtime.reverseNodes?.[String(change.id)];
+    if (!descriptor) continue;
+    const { screenId, presentationId, nodeId } = descriptor;
+    const page = { screenId, presentationId };
+    const nodes = presentationNodes(snapshot, page);
+    const current = nodes?.[nodeId];
+    if (!current) continue;
+    const detach = current.instance && fields["component-root"] == null && fields["component-id"] == null;
+    const source = current.type === "FRAME" && domainInstanceSource(snapshot, fields);
+    if (!detach && !source) continue;
+    const parent = Object.values(nodes).find((node) => node.children?.includes(nodeId));
+    if (!parent) continue;
+    operations.push({ ...page, type: "delete-presentation-node", nodeId });
+    const index = parent.children.indexOf(nodeId);
+    const add = (node, parentId, index) => operations.push({
+      ...page, type: "add-presentation-node", parentId, index, node,
+    });
+    if (detach) {
+      const projected = projectedSnapshotNodes(snapshot, page);
+      const visit = (id, parentId, position) => {
+        const node = structuredClone(projected[id]);
+        affected.add(id);
+        for (const key of ["componentRef", "componentId", "componentOwnerPackageId", "sourceNodeId", "variantId",
+          "variantSelection", "touched", "penpotAppliedTokens"]) delete node[key];
+        const children = node.children ?? [];
+        node.children = [];
+        if (id === nodeId) {
+          node.type = "FRAME";
+          delete node.instance;
+        }
+        add(node, parentId, position);
+        if (!node.instance) children.forEach((child, i) => visit(child, id, i));
+      };
+      visit(nodeId, parent.id, index);
+    } else {
+      const node = { type: "INSTANCE", children: [], instance: {
+        component: source.component, variant: source.variant.selection,
+      }};
+      for (const key of ["id", "name", "width", "height", "x", "y", "rotation", "flipX", "flipY", "interactions"]) {
+        if (current[key] !== undefined) node[key] = current[key];
+      }
+      const projected = domainInstanceProjection(snapshot, page, node);
+      const overrides = {};
+      const restore = (id) => {
+        const base = projected[id];
+        const edited = nodes[id];
+        if (!base || !sameJsonValue(base.children ?? [], edited.children ?? [])) {
+          fail("component_structure_changed", "Cannot relink a copy with different children");
+        }
+        affected.add(id);
+        for (const key of INSTANCE_OVERRIDE_FIELDS) {
+          if (key === "variant" || (key === "text" && base.type !== "TEXT")) continue;
+          const value = overrideFieldValue(key, edited);
+          if (value === undefined || sameChildField(key, overrideFieldValue(key, base), value)) continue;
+          if (id === nodeId) node[key] = value;
+          else overrides[`${id.slice(nodeId.length + 2)}:${key}`] = value;
+        }
+        for (const child of edited.children ?? []) restore(child);
+      };
+      restore(nodeId);
+      if (Object.keys(overrides).length) node.instance.overrides = overrides;
+      add(node, parent.id, index);
+    }
+  }
+  if (!affected.size) return { changes, operations };
+  const remaining = changes.flatMap((change) => {
+    const id = snapshot.runtime.reverseNodes?.[String(change.id)]?.nodeId;
+    if (!affected.has(id) || normalizeType(change.type) !== "mod-obj") return [change];
+    const edits = change.operations.filter((op) => normalizeType(op.type) !== "set-touched" &&
+      !["component-file", "component-id", "component-root", "shape-ref", "touched"].includes(normalizeType(op.attr)));
+    return edits.length ? [{ ...change, operations: edits }] : [];
+  });
+  return { changes: remaining, operations };
 }

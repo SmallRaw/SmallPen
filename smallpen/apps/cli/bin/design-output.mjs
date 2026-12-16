@@ -6,7 +6,6 @@ import {
   layoutProjectionDiagnostics,
   projectComponentVariant,
   projectDesignView,
-  resolveContext,
   resolveDesignView,
   resolveEffectiveToken,
   SmallPenError,
@@ -155,7 +154,7 @@ export function selectedDesign(workspace, selector, target = {}) {
         `No variant ${target.variantId}`,
         { validVariantIds: set.variants.map(({ id }) => id) },
       );
-    const context = resolveContext(product, foundation, selector.context ?? {});
+    const context = {};
     const nodes = projectComponentVariant(product, variant, {
       ...options,
       owner,

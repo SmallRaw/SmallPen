@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,4 +53,17 @@ test("the CLI release is self-contained apart from its documented Node runtime",
   const validated = await run(process.execPath, [cli, "check", fixture, "--json"]);
   assert.equal(validated.code, 0, validated.stderr || validated.stdout);
   assert.equal(JSON.parse(validated.stdout).ok, true);
+
+  const linked = join(parent, "linked-app");
+  await symlink(join(output, "app"), linked, process.platform === "win32" ? "junction" : "dir");
+  const viaLink = await run(process.execPath, [join(linked, "apps/cli/bin/smallpen.mjs"), "version", "--json"]);
+  assert.equal(viaLink.code, 0, viaLink.stderr || viaLink.stdout);
+  assert.equal(JSON.parse(viaLink.stdout).name, "@smallpen/cli");
+
+  const launcher = join(output, "app/apps/cli/bin/smallpen-check.cjs");
+  const schema = await run(process.execPath, [launcher, "schema", "commands", "--json"]);
+  assert.equal(schema.code, 0, schema.stderr || schema.stdout);
+  const { contractRevision } = JSON.parse(schema.stdout);
+  const skill = await readFile(join(output, "skills/smallpen-ui-design/SKILL.md"), "utf8");
+  assert.ok(skill.includes(`cli-contract-revision: "${contractRevision}"`));
 });

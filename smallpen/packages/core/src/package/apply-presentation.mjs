@@ -500,6 +500,12 @@ export function applyUpdatePresentationNode(snapshot, operation, inverseOperatio
     "invalid_node_changes",
     "update-presentation-node changes must contain an object",
   );
+  const targetType = changes.type ?? node.type;
+  const converting = targetType !== node.type;
+  if (converting && ((targetType !== "PATH" && node.type !== "PATH") ||
+      !["RECTANGLE", "ELLIPSE", "GROUP", "TEXT", "IMAGE", "PATH"].includes(node.type))) {
+    fail("invalid_shape_conversion", "A shape conversion must flatten to a path or restore its source");
+  }
   for (const field of Object.keys(changes)) {
     if (!NODE_CHANGE_FIELDS.has(field)) {
       failUnknownNodeField(operation, field, NODE_CHANGE_FIELDS);
@@ -509,7 +515,7 @@ export function applyUpdatePresentationNode(snapshot, operation, inverseOperatio
         field === "textBlocks" ||
         field === "growType" ||
         field === "textStyle") &&
-      node.type !== "TEXT"
+      targetType !== "TEXT" && !(converting && node.type === "TEXT" && changes[field] === null)
     ) {
       fail(
         "unexpected_text_attribute",
@@ -517,7 +523,7 @@ export function applyUpdatePresentationNode(snapshot, operation, inverseOperatio
         { field, nodeId: operation.nodeId, nodeType: node.type },
       );
     }
-    if (field === "mediaRef" && node.type !== "IMAGE") {
+    if (field === "mediaRef" && targetType !== "IMAGE" && !(converting && node.type === "IMAGE" && changes[field] === null)) {
       fail(
         "unexpected_media_attribute",
         `Only IMAGE nodes can change ${field}: ${operation.nodeId}`,

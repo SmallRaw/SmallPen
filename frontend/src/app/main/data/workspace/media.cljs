@@ -28,7 +28,6 @@
    [app.main.data.workspace.shapes :as dwsh]
    [app.main.data.workspace.svg-upload :as svg]
    [app.main.repo :as rp]
-   [app.main.smallpen.edit-policy :as dsep]
    [app.main.store :as st]
    [app.util.http :as http]
    [app.util.i18n :refer [tr]]
@@ -281,12 +280,21 @@
                       :local? true
                       :on-image #(st/emit! (image-uploaded % position))
                       :on-svg   #(st/emit! (svg-uploaded % file-id position)))]
-    (ptk/reify ::upload-media-workspace
-      ptk/WatchEvent
-      (watch [_ state _]
-        (if (dsep/current-page-locked? state)
-          (rx/of (dsep/blocked-warning :structure))
-          (rx/of (process-media-objects params)))))))
+    (process-media-objects params)))
+
+(defn replace-image
+  "Keep the image layer and its geometry, even when replacing it with an SVG."
+  [file-id page-id shape-id file]
+  (let [on-image (fn [media]
+                   (let [metadata (select-keys media [:id :width :height :mtype])]
+                     (st/emit! (dwsh/update-shapes [shape-id] #(assoc % :metadata metadata)
+                                                   {:page-id page-id}))))]
+    (process-media-objects {:file-id file-id
+                            :local? true
+                            :force-media true
+                            :on-svg identity
+                            :blobs [file]
+                            :on-image on-image})))
 
 (defn upload-fill-image
   [file on-success]

@@ -8,7 +8,7 @@ import { batchIdentityHash, batchOperationsHash, cachedBatchResult, currentRevis
 import { BATCH_HISTORY_LIMITS, UNREADABLE_BATCH_LEDGER } from "./local-package/constants.mjs";
 import { applyOperationBatchLocked } from "./local-package/batch-apply.mjs";
 export { BATCH_HISTORY_LIMITS } from "./local-package/constants.mjs";
-export { openPackage } from "./local-package/lock.mjs";
+export { openPackage, withPackageWriteLock } from "./local-package/lock.mjs";
 
 // The committed batches, oldest first: what each changed, when, from which
 // revision, and the inverse that restores the revision before it, when cached.
@@ -80,19 +80,6 @@ export async function replayRecordedBatch(locator, batch, options = {}) {
 // `options.onCommitted(snapshot)` receives the Package as it stands right
 // after this batch, read while the write lock is still held, so callers never
 // mistake a later external write for their own commit.
-// Runs `work` while holding the package write lock, so a rollback of an
-// agent's files never interleaves with an App save.
-export async function withPackageWriteLock(locator, work) {
-  const packagePath = await lockTarget(locator);
-  const release = await acquireWriteLock(packagePath);
-  try {
-    await recoverInterruptedCommit(packagePath);
-    return await work(await resolvePackageRoot(packagePath));
-  } finally {
-    await release();
-  }
-}
-
 export async function applyOperationBatch(locator, batch, options = {}) {
   const packagePath = await lockTarget(locator);
   const release = await acquireWriteLock(packagePath);

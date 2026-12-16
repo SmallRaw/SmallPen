@@ -8,19 +8,12 @@
   upstream except for one hook."
   (:require
    [frontend-tests.smallpen.colorpicker-reference-input-test]
-   [frontend-tests.smallpen.ds-real-refs-test]
-   [frontend-tests.smallpen.dse-test]
    [frontend-tests.smallpen.history-test]
    [frontend-tests.smallpen.home-test]
    [frontend-tests.smallpen.interactions-test]
    [frontend-tests.smallpen.library-assets-data-test]
-   [frontend-tests.smallpen.matrix-data-test]
-   [frontend-tests.smallpen.matrix-test]
-   [frontend-tests.smallpen.panorama-probe-test]
    [frontend-tests.smallpen.per-side-stroke-test]
    [frontend-tests.smallpen.projection-test]
-   [frontend-tests.smallpen.quick-panel-data-test]
-   [frontend-tests.smallpen.quick-panel-test]
    [frontend-tests.smallpen.session-test]
    [frontend-tests.smallpen.shell-test]
    [frontend-tests.smallpen.thumbnails-test]
@@ -31,19 +24,12 @@
 
 (def test-namespaces
   ['frontend-tests.smallpen.colorpicker-reference-input-test
-   'frontend-tests.smallpen.ds-real-refs-test
-   'frontend-tests.smallpen.dse-test
    'frontend-tests.smallpen.history-test
    'frontend-tests.smallpen.home-test
    'frontend-tests.smallpen.interactions-test
    'frontend-tests.smallpen.library-assets-data-test
-   'frontend-tests.smallpen.matrix-data-test
-   'frontend-tests.smallpen.matrix-test
-   'frontend-tests.smallpen.panorama-probe-test
    'frontend-tests.smallpen.per-side-stroke-test
    'frontend-tests.smallpen.projection-test
-   'frontend-tests.smallpen.quick-panel-data-test
-   'frontend-tests.smallpen.quick-panel-test
    'frontend-tests.smallpen.session-test
    'frontend-tests.smallpen.shell-test
    'frontend-tests.smallpen.thumbnails-test

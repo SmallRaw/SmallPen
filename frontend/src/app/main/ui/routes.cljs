@@ -66,7 +66,7 @@
           :dashboard-deleted
           :workspace}
         (concat
-         [:smallpen-home :smallpen-design-system]
+         [:smallpen-home]
          (when (contains? cf/flags :admin-console)
            [:nitrate-entry])
          (when *assert*

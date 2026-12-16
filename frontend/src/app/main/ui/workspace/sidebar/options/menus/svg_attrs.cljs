@@ -9,7 +9,9 @@
   (:require
    [app.common.svg :as csvg]
    [app.main.data.workspace.shapes :as dwsh]
+   [app.main.smallpen :as smallpen]
    [app.main.store :as st]
+   [app.main.ui.components.select :refer [select]]
    [app.main.ui.components.title-bar :refer [title-bar*]]
    [app.main.ui.ds.buttons.icon-button :refer [icon-button*]]
    [app.main.ui.ds.foundations.assets.icon :as i]
@@ -46,9 +48,15 @@
      (if (string? value)
        [:div {:class (stl/css :attr-content)}
         [:span {:class (stl/css :attr-name)} label]
-        [:div  {:class (stl/css :attr-input)}
-         [:input {:value @last-value
-                  :on-change handle-change}]]
+        (if (and (smallpen/enabled?) (= attr [:fill-rule]))
+          [:& select {:class (stl/css :attr-input)
+                      :default-value value
+                      :options [{:value "nonzero" :label "nonzero"}
+                                {:value "evenodd" :label "evenodd"}]
+                      :on-change #(on-change attr %)}]
+          [:div {:class (stl/css :attr-input)}
+           [:input {:value @last-value
+                    :on-change handle-change}]])
         [:> icon-button* {:variant "ghost"
                           :aria-label (tr "workspace.sidebar.options.svg-attrs.remove")
                           :on-click handle-delete

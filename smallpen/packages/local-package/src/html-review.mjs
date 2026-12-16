@@ -124,8 +124,11 @@ export async function exportHtmlReview(workspace, options, renderTarget) {
       wireframe: `${prefix}.wireframe.txt`, evidence: `${prefix}.evidence.json` };
     const native = prototypeConnections(product, target, { ...workspace, initialProjection: projection });
     const sourceCounts = new Map();
-    for (const connection of native.connections)
+    const sourceIndexes = new Map();
+    for (const connection of native.connections) {
+      if (!sourceIndexes.has(connection.nodeId)) sourceIndexes.set(connection.nodeId, sourceIndexes.size);
       sourceCounts.set(`${connection.nodeId}\0${connection.trigger}`, (sourceCounts.get(`${connection.nodeId}\0${connection.trigger}`) ?? 0) + 1);
+    }
     // Elements by name path, as the files name them.
     const where = (nodeId) => {
       const path = [];
@@ -142,18 +145,23 @@ export async function exportHtmlReview(workspace, options, renderTarget) {
       const destination = connection.target ? targetsByKey.get(key(connection.target)) : undefined;
       const destinationRoot = destination?.presentation.rootId ?? destination?.presentation.rootIds?.[0];
       const opens = ["navigate", "open-overlay", "toggle-overlay"].includes(connection.action);
+      const outcomes = connection.outcomes?.map(({label, target}) => ({
+        label, targetPage: targetsByKey.get(key(target))?.id
+      }));
       const reason = !REVIEW_TRIGGERS.includes(connection.trigger) ? "unsupported_trigger"
         : sourceCounts.get(`${connection.nodeId}\0${connection.trigger}`) > 1 ? "multiple_source_actions"
         : !REVIEW_ACTIONS.includes(connection.action) ? "unsupported_action"
         : snapshot.nodes[connection.nodeId]?.visible === false ? "source_hidden"
         : !sourceRegion ? "native_geometry_unavailable"
+        : outcomes?.some(item => !item.targetPage) ? "target_outside_scope"
         : opens && !destination ? "target_outside_scope"
         : opens && connection.target.nodeId !== destinationRoot ? "target_frame_not_exported"
         : undefined;
       const configuration = connection.configuration ?? {};
       const link = {
-        element: where(connection.nodeId), name: connection.name,
+        element: where(connection.nodeId), name: connection.name, sourceIndex: sourceIndexes.get(connection.nodeId),
         trigger: connection.trigger, action: connection.action,
+        ...(outcomes ? { outcomes, result: connection.result } : {}),
         ...(destination ? { targetPage: destination.id } : {}),
         ...(connection.delay !== undefined ? { delay: connection.delay } : {}),
         ...(connection.url ? { url: connection.url } : {}),

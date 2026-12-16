@@ -70,15 +70,10 @@
     "add-component" "del-component" "add-page" "del-page" "mov-page"})
 
 (defn generated-page?
-  "True for projection-only pages (generated Design System board, Components
-  overview) that can never be a write destination."
+  "True for the generated Components overview page, which can never be a
+  write destination."
   [page]
-  (boolean
-   (some (fn [[key _]]
-           (and (string? key)
-                (or (str/starts-with? key "design-system")
-                    (= key "components-page"))))
-         (-> page :plugin-data :smallpen))))
+  (true? (get-in page [:plugin-data :smallpen "components-page"])))
 
 (defn unmeasured-text?
   "True when a frame holds a text that has no `position-data` yet. Packages
@@ -342,6 +337,18 @@
           (some? shape)
           (assoc :child (select-keys shape parent-geometry-keys)))))))
 
+(defn- include-flattened-path
+  "A boolean already has the computed path, so flattening can leave content
+  out of the diff. Send it before the package drops the operands."
+  [change page]
+  (let [operations (:operations change)
+        content    (get-in page [:objects (:id change) :content])]
+    (if (and (some #(and (= :type (:attr %)) (= :path (:val %))) operations)
+             (not-any? #(= :content (:attr %)) operations)
+             (some? content))
+      (update change :operations conj {:type :set :attr :content :val content})
+      change)))
+
 (defn with-layout-offsets
   "Attach to each shape edit on a generated page the layout offset its tree
   is drawn with. Penpot reports that copy's page-absolute geometry; the
@@ -369,6 +376,7 @@
                              (tree-layout-offset (:objects page) (:parent-id change))))
                 parent (when (some? offset) (variant-parent page change))]
             (cond-> change
+              (= "mod-obj" type) (include-flattened-path page)
               (some? offset) (assoc :smallpen-layout-offset offset)
               (some? parent) (assoc :smallpen-parent parent))))
         changes))

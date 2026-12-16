@@ -6,10 +6,6 @@ import { fail } from "../errors.mjs";
 import { assertValueDepth } from "../internal.mjs";
 import { parseTokenEntries } from "../tokens/domain.mjs";
 import { ENTRY_KINDS } from "./common.mjs";
-import {
-  DTCG_RUNTIME_TOKEN_SET_ID,
-  registerDesignSystemRuntime,
-} from "./design-system-runtime.mjs";
 import { validateManifest } from "./manifest.mjs";
 import { validateAssetLibrary } from "./validate-assets.mjs";
 import { validateComponent, validateTokenLibrary } from "./validate-fields.mjs";
@@ -48,63 +44,12 @@ function runtimeUuidFromPresentationId(presentationId) {
   return runtimeUuidFromNodeId(presentationId.replace(/^pres_/, "node_"));
 }
 
-async function createRuntime(manifest, entries, domain, locator, options = {}) {
+async function createRuntime(manifest, entries, domain, locator) {
   const runtime = {
     colors: {},
     components: {},
     componentNodes: {},
-    componentsPage: await stableRuntimeUuid(
-      manifest.packageId,
-      "components-page",
-      manifest.packageId,
-    ),
-    designSystemPage: await stableRuntimeUuid(
-      manifest.packageId,
-      "design-system-page",
-      manifest.packageId,
-    ),
-    designSystem: {
-      board: await stableRuntimeUuid(
-        manifest.packageId,
-        "design-system-board",
-        manifest.packageId,
-      ),
-      tokenLabel: await stableRuntimeUuid(
-        manifest.packageId,
-        "design-system-token-label",
-        manifest.packageId,
-      ),
-      tokensSection: await stableRuntimeUuid(
-        manifest.packageId,
-        "design-system-tokens-section",
-        manifest.packageId,
-      ),
-      componentsSection: await stableRuntimeUuid(
-        manifest.packageId,
-        "design-system-components-section",
-        manifest.packageId,
-      ),
-      pagesSection: await stableRuntimeUuid(
-        manifest.packageId,
-        "design-system-pages-section",
-        manifest.packageId,
-      ),
-      tokensEmpty: await stableRuntimeUuid(
-        manifest.packageId,
-        "design-system-tokens-empty",
-        manifest.packageId,
-      ),
-      componentsEmpty: await stableRuntimeUuid(
-        manifest.packageId,
-        "design-system-components-empty",
-        manifest.packageId,
-      ),
-      pagesEmpty: await stableRuntimeUuid(
-        manifest.packageId,
-        "design-system-pages-empty",
-        manifest.packageId,
-      ),
-    },
+    componentsPage: await stableRuntimeUuid(manifest.packageId, "components-page", manifest.packageId),
     fontFiles: {},
     fonts: {},
     fontVariants: {},
@@ -113,14 +58,9 @@ async function createRuntime(manifest, entries, domain, locator, options = {}) {
     mediaStorage: {},
     nodes: {},
     pages: {},
-    project: await stableRuntimeUuid(
-      manifest.packageId,
-      "project",
-      manifest.packageId,
-    ),
+    project: await stableRuntimeUuid(manifest.packageId, "project", manifest.packageId),
     reverseNodes: {},
     reversePages: {},
-    reverseDesignSystem: {},
     reverseComponents: {},
     reverseComponentNodes: {},
     reverseVariants: {},
@@ -133,11 +73,7 @@ async function createRuntime(manifest, entries, domain, locator, options = {}) {
     reverseTokenThemes: {},
     reverseTokens: {},
     reverseTypographies: {},
-    team: await stableRuntimeUuid(
-      manifest.packageId,
-      "team",
-      manifest.packageId,
-    ),
+    team: await stableRuntimeUuid(manifest.packageId, "team", manifest.packageId),
     tokenSets: {},
     tokenThemes: {},
     tokens: {},
@@ -149,7 +85,6 @@ async function createRuntime(manifest, entries, domain, locator, options = {}) {
     [runtime.project, `project:${manifest.packageId}`],
     [runtime.team, `team:${manifest.packageId}`],
     [runtime.componentsPage, `components-page:${manifest.packageId}`],
-    [runtime.designSystemPage, `design-system-page:${manifest.packageId}`],
   ]);
   function registerRuntimeId(runtimeId, owner) {
     if (runtimeOwners.has(runtimeId)) {
@@ -274,36 +209,6 @@ async function createRuntime(manifest, entries, domain, locator, options = {}) {
       runtime.reverseTokenThemes[themeRuntimeId] = { tokenThemeId: theme.id };
     }
   }
-  const unownedTokens = [...domain.tokens.values()].filter(
-    (token) => !runtime.tokens[token.id],
-  );
-  if (unownedTokens.length > 0) {
-    const tokenSetRuntimeId = await stableRuntimeUuid(
-      manifest.packageId,
-      "token-set",
-      DTCG_RUNTIME_TOKEN_SET_ID,
-    );
-    registerRuntimeId(
-      tokenSetRuntimeId,
-      `token-set:${DTCG_RUNTIME_TOKEN_SET_ID}`,
-    );
-    runtime.dtcgTokenSet = tokenSetRuntimeId;
-    runtime.tokenSets[DTCG_RUNTIME_TOKEN_SET_ID] = tokenSetRuntimeId;
-    runtime.reverseTokenSets[tokenSetRuntimeId] = {
-      tokenSetId: DTCG_RUNTIME_TOKEN_SET_ID,
-    };
-  }
-  for (const token of unownedTokens) {
-    const tokenRuntimeId =
-      runtimeUuidFromStableId(token.id, "tok_") ??
-      (await stableRuntimeUuid(manifest.packageId, "token", token.id));
-    registerRuntimeId(tokenRuntimeId, `token:${token.id}`);
-    runtime.tokens[token.id] = tokenRuntimeId;
-    runtime.reverseTokens[tokenRuntimeId] = {
-      tokenId: token.id,
-      tokenSetId: DTCG_RUNTIME_TOKEN_SET_ID,
-    };
-  }
   for (const entry of manifest.entries.components) {
     const component = entries[entry];
     const componentValues = Array.isArray(component.componentSets)
@@ -420,7 +325,6 @@ async function createRuntime(manifest, entries, domain, locator, options = {}) {
       runtime.pages[board.screenId][board.presentationId] = pageRuntimeId;
     }
   }
-  await registerDesignSystemRuntime(runtime, registerRuntimeId, manifest, entries, domain, options);
   return runtime;
 }
 
@@ -505,8 +409,6 @@ export async function loadPackageFromValues(locator, values, options = {}) {
   }
   const domain = {
     componentSets: components.componentSets,
-    contextAxes: new Map(),
-    contextProfiles: new Map(),
     locatedComponents: components.locatedComponents,
     tokens: parseTokenEntries(manifest, entries),
   };
@@ -540,27 +442,4 @@ export async function loadPackageFromValues(locator, values, options = {}) {
     revision: fileRevision ?? await hashCanonicalFiles(canonicalFiles),
     runtime: await createRuntime(manifest, entries, domain, locator),
   };
-}
-
-// The runtime of a Product as its workspace shows it: the generated Design
-// System page includes the Foundation's token sets and themes. Rebuild it
-// whenever the Foundation changes; runtime ids stay the same.
-export async function createWorkspaceRuntime(product, options = {}) {
-  const foundation = options.foundation;
-  if (
-    !foundation ||
-    foundation === product ||
-    !product.manifest.dependencies?.some(
-      ({ packageId }) => packageId === foundation.manifest.packageId,
-    )
-  ) {
-    return product.runtime;
-  }
-  return createRuntime(
-    product.manifest,
-    product.entries,
-    product.domain,
-    product.locator,
-    { foundation },
-  );
 }

@@ -1,3 +1,5 @@
+import { mkdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import {
   canvasLayout,
   createSemanticTree,
@@ -12,13 +14,13 @@ import {
 } from "@smallpen/core";
 import { openPackage } from "@smallpen/local-package";
 import { themeSettings, variantDifferences } from "../design-output.mjs";
-import { flag, lookPass, numberOption, option, options } from "../lib/args.mjs";
+import { artifactPath } from "../result-files.mjs";
+import { flag, lookPass, numberOption, option, options, withoutOptions } from "../lib/args.mjs";
 import { designCommand, sheetDesign } from "../lib/design.mjs";
 import { packageOwners, screensOf } from "../lib/design-helpers.mjs";
 import { validateCommand } from "../lib/validate.mjs";
 import {
   componentElementForRead,
-  findLocatedComponent,
   optionValuesFor,
   packageNameIssues,
   pageElementForRead,
@@ -150,13 +152,13 @@ function componentLine({ set }) {
   return [set.name, ...axes, `${set.variants.length} variant${set.variants.length === 1 ? "" : "s"}`].join(" · ");
 }
 
-function pageLines(screen) {
-  const versions = screen.presentations.map((presentation) => {
+function pageLines(screen, presentations) {
+  const versions = presentations.map((presentation) => {
     const root = presentation.nodes[presentation.rootId];
     return `${presentation.platform ?? presentation.name} ${Math.round(root?.width ?? 0)}×${Math.round(root?.height ?? 0)}`;
   });
   const base =
-    screen.presentations.find(({ id }) => id === screen.basePresentationId) ?? screen.presentations[0];
+    presentations.find(({ id }) => id === screen.basePresentationId) ?? presentations[0];
   return [
     `${screen.name} — ${versions.join(", ")}`,
     ...(base ? [`  ${topElements(base).join(", ") || "(empty)"}`] : []),
@@ -194,7 +196,7 @@ async function lookTokens(packagePath, args, workspace, prefix) {
     });
   if (as !== "text")
     return lookSheet(packagePath, args, workspace, { only: "tokens", tokenPrefix: prefix }, target);
-  const values = await optionValuesFor(packagePath, args, items, { context, libraries });
+  const values = optionValuesFor(workspace, items, context);
   const byType = new Map();
   for (const item of items) {
     if (!byType.has(item.token.type)) byType.set(item.token.type, []);
@@ -218,6 +220,7 @@ async function lookTokens(packagePath, args, workspace, prefix) {
     as,
     selection: themeSettings(workspace).selection,
     tokenCount: items.length,
+    revision: product.revision,
     text: lines.join("\n"),
     nextOperations: lookAgain(args, "png"),
   };
@@ -340,15 +343,6 @@ async function lookCommand(packagePath, args) {
   }
 
   if (component !== undefined) {
-    // A component made in the App on a page (a located component) is that
-    // page element.
-    const located = findLocatedComponent(workspace, component);
-    if (located) {
-      const element = option(args, "--element");
-      const ids = ["--screen-id", located.screen.id, "--presentation-id", located.presentation.id, "--node-id",
-        element !== undefined ? pageElementForRead(workspace, located.screen, located.presentation, element, located.component.mainNodeId) : located.component.mainNodeId];
-      return lookAt(packagePath, args, ids, { component: located.name, page: located.screen.name, ...(element !== undefined ? { element } : {}) });
-    }
     const { owner, set } = findComponent(product, component, { foundation, libraries });
     const owned = owner === product ? [] : ["--package-id", owner.manifest.packageId];
     const variantText = option(args, "--variant");
@@ -407,22 +401,15 @@ async function lookCommand(packagePath, args) {
         ids: ["--component-id", set.id, ...(owner === product ? [] : ["--package-id", owner.manifest.packageId]), "--all"],
         where: set.name,
       })), target);
-    // Components made in the App on a page are that page's elements.
-    const located = [product, foundation, ...libraries].filter(Boolean).flatMap((owner) =>
-      [...(owner.domain.locatedComponents?.values() ?? [])].map((component) => {
-        const entry = owner.manifest.entries.screens.find((item) => owner.entries[item]?.id === component.screenId);
-        return `${component.name} · on page ${entry ? owner.entries[entry].name : component.screenId}`;
-      }));
     return {
-      target: located.length ? { ...target, located: located.length } : target,
+      target,
       as,
-      text: [...sets.map(componentLine), ...located].join("\n") || "(no components)",
+      text: sets.map(componentLine).join("\n") || "(no components)",
       nextOperations: lookAgain(args, "png"),
     };
   }
 
   if (flag(args, "--pages")) {
-    const target = { pages: screens.length };
     const platform = option(args, "--platform");
     const versions = screens.flatMap((screen) => {
       if (platform === undefined) return [{ screen, presentation: findPresentation(screen) }];
@@ -430,6 +417,7 @@ async function lookCommand(packagePath, args) {
         String(candidate.platform ?? candidate.name).toLowerCase() === platform.toLowerCase());
       return presentation ? [{ screen, presentation }] : [];
     });
+    const target = { pages: versions.length };
     const idsOf = ({ screen, presentation }) => ["--screen-id", screen.id, "--presentation-id", presentation.id];
     const where = ({ screen, presentation }) => `${screen.name} (${presentation.platform ?? presentation.name})`;
     if (as === "issues")
@@ -444,20 +432,34 @@ async function lookCommand(packagePath, args) {
       return { target, as, text, lineCount: text.split("\n").length, nextOperations: lookAgain(args, "issues") };
     }
     if (as === "png") {
+      const output = option(args, "--output");
+      const directory = output === undefined ? undefined : resolve(output);
+      if (directory !== undefined) {
+        try {
+          await mkdir(directory, { recursive: true });
+        } catch (error) {
+          if (!["EEXIST", "ENOTDIR"].includes(error.code)) throw error;
+          throw new SmallPenError("invalid_output_directory", "--pages --as png needs a directory for --output", { path: directory });
+        }
+      }
+      const pass = withoutOptions(lookPass(args), [], ["--output"]);
       const items = [];
-      for (const version of versions) {
+      for (const [index, version] of versions.entries()) {
+        const file = directory === undefined
+          ? artifactPath(`render-page-${index + 1}`, "png")
+          : join(directory, `page-${String(index + 1).padStart(4, "0")}.png`);
         const result = await designCommand(packagePath, [
-          "export", packagePath, ...idsOf(version), "--format", "png",
-          ...lookPass(args).filter((item, index, all) => item !== "--output" && all[index - 1] !== "--output"),
-        ]);
+          "export", packagePath, ...idsOf(version), "--format", "png", "--output", file, ...pass,
+        ], undefined, workspace);
         items.push({ page: where(version), output: result.output, width: result.width, height: result.height });
       }
-      return { target, as, items, nextOperations: lookAgain(args, "issues") };
+      return { target, as, items, revision: product.revision, nextOperations: lookAgain(args, "issues") };
     }
     return {
       target,
       as,
-      text: screens.flatMap(pageLines).join("\n") || "(no pages)",
+      text: versions.flatMap(({ screen, presentation }) =>
+        pageLines(screen, platform === undefined ? screen.presentations : [presentation])).join("\n") || "(no pages)",
       nextOperations: lookAgain(args, "wireframe"),
     };
   }
@@ -476,13 +478,18 @@ async function lookCommand(packagePath, args) {
   const tokens = listEffectiveTokens(product, { foundation, libraries });
   const types = new Map();
   for (const item of tokens) types.set(item.token.type, (types.get(item.token.type) ?? 0) + 1);
-  const themes = themeSettings(workspace).groups.map((group) =>
-    `${group.name}: ${group.options
-      .map((name) => {
-        const short = name.slice(group.name.length + 1);
-        return name === group.default ? `${short} (default)` : short;
-      })
-      .join(", ")}`);
+  // Keep paths exactly as --theme accepts them. Offer one concrete alternate
+  // alongside the default check without enumerating every combination.
+  const { groups } = themeSettings(workspace);
+  const themes = groups.map((group) =>
+    group.options
+      .map((name) => name === group.default ? `${name} (default)` : name)
+      .join(", "));
+  const alternate = groups.map((group) => {
+    const path = group.options.find((name) => name !== group.default && name !== group.selected);
+    // The same path can exist in both the product and its Foundation.
+    return group.options.indexOf(path) === group.options.lastIndexOf(path) ? path : undefined;
+  }).find(Boolean);
   const canvasLines = canvasLayout(product.manifest, product.entries, product.runtime).map((canvas) =>
     `${canvas.name} (${[...new Set(canvas.boards.map((board) => board.screenId))].length} pages, ${[...new Set(canvas.boards.map((board) => board.flow))].length} row${new Set(canvas.boards.map((board) => board.flow)).size === 1 ? "" : "s"})`);
   const lines = [
@@ -492,7 +499,7 @@ async function lookCommand(packagePath, args) {
     `Components (${sets.length}):`,
     ...sets.map((item) => `  ${componentLine(item)}`),
     `Pages (${screens.length}):`,
-    ...screens.flatMap(pageLines).map((line) => `  ${line}`),
+    ...screens.flatMap(screen => pageLines(screen, screen.presentations)).map((line) => `  ${line}`),
   ];
   return {
     target,
@@ -502,6 +509,9 @@ async function lookCommand(packagePath, args) {
       { argv: ["view", packagePath, "--tokens", "--json"], operation: "smallpen.view" },
       { argv: ["view", packagePath, "--components", "--as", "png", "--json"], operation: "smallpen.view" },
       { argv: ["view", packagePath, "--pages", "--as", "issues", "--json"], operation: "smallpen.view" },
+      ...(alternate && screens.length ? lookAgain([
+        "view", packagePath, ...(screens.length === 1 ? ["--page", screens[0].name] : ["--pages"]), "--theme", alternate,
+      ], "issues") : []),
     ],
   };
 }

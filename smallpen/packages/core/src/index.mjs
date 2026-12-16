@@ -8,7 +8,6 @@ export {
   SMALLPEN_RUNTIME_CAPABILITIES,
 } from "./capabilities.mjs";
 export { followedVariantOperations } from "./components-domain.mjs";
-export { resolveContext } from "./contexts.mjs";
 export {
   applyNodeOverrides,
   INSTANCE_OVERRIDE_FIELDS,
@@ -17,7 +16,6 @@ export {
   projectComponentVariant,
   projectScreen,
 } from "./design-projection.mjs";
-export { componentCombinationSnapshot } from "./component-samples.mjs";
 export { staleInstanceDiagnostics } from "./design-validation.mjs";
 export { listTokenDefinitions } from "./token-authoring.mjs";
 export {
@@ -54,15 +52,8 @@ export {
   flowLinks,
 } from "./named-edits.mjs";
 export {
-  buildDesignSystemPage,
-  designSystemPageOptions,
-  expandDesignSystemPage,
-  locatedFamilySource,
-} from "./design-system-page.mjs";
-export {
   asciiWireframe,
   wireframeLayers,
-  createCompareView,
   createSemanticTree,
   projectDesignView,
   readDesignView,
@@ -74,7 +65,6 @@ export {
 } from "./tokens/resolver.mjs";
 export { fail, SmallPenError } from "./errors.mjs";
 export {
-  createWorkspaceRuntime,
   listPackageEntries,
   loadPackageFromValues,
   prepareOperationBatch,
@@ -97,11 +87,6 @@ export {
   tokenOptionValues,
 } from "./tokens/themes.mjs";
 export {
-  findTokenLibrary,
-  importTokens,
-} from "./tokens/import.mjs";
-export { pruneUnresolvableTokens } from "./tokens/codec.mjs";
-export {
   decodePackageFiles,
 } from "./html-format/package-decode.mjs";
 export {
@@ -112,7 +97,6 @@ export { tokenTypeOfName, vocabularyReference } from "./html-format/vocabulary.m
 export { parseHtml } from "./html-format/html-parse.mjs";
 export { tokenCssDeclaration } from "./html-format/tokens-codec.mjs";
 export { lineHeightText } from "./html-format/node-encode.mjs";
-export { figmaPageHtml } from "./figma-paste.mjs";
 // Kept public for their tests.
 export { findComponentVariant } from "./components-domain.mjs";
 export { penpotAppliedTokens } from "./tokens/schema.mjs";
@@ -134,4 +118,3 @@ export {
   rotationLinear,
   translationOnly,
 } from "./geometry.mjs";
-export { createTokenRow, writeTokenCell, tokenGroupSets } from "./token-authoring.mjs";

@@ -1,4 +1,3 @@
-import { resolveContext } from "../contexts.mjs";
 import { fail } from "../errors.mjs";
 import { resolveEffectiveToken } from "./resolver.mjs";
 import { appliedTokenFields, TOKEN_BINDING_FIELD_TYPES } from "./schema.mjs";
@@ -261,7 +260,7 @@ export function applyEffectiveTokenBindings(nodeValue, product, options = {}) {
 export function projectEffectiveSnapshot(product, options = {}) {
   const foundation = options.foundation;
   const libraries = options.libraries ?? [];
-  const context = resolveContext(product, foundation, options.context ?? {});
+  const context = {};
   const entries = structuredClone(product.entries);
   for (const entry of product.manifest.entries.screens) {
     for (const presentation of entries[entry].presentations) {

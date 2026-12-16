@@ -89,9 +89,6 @@ export function encodePackage(snapshot) {
   const mediaPaths = new Map();
   const fontFaces = [];
   for (const assetLibrary of assetLibraries) {
-    if (assetLibrary.colors?.length || assetLibrary.typographies?.length) {
-      throw unsupported("Color and typography styles are not supported; use Tokens");
-    }
     for (const media of assetLibrary.media ?? []) {
       const extension = MEDIA_EXTENSIONS[media.mimeType];
       if (!extension) throw unsupported(`Media ${media.name}: ${media.mimeType} is not supported`);
@@ -226,6 +223,9 @@ export function encodePackage(snapshot) {
       const pageNodes = withDistinctNames(presentation.nodes, rootId);
       rememberTree(pageNodes, rootId, `${key}\0${platform}`);
       const rootAttributes = [];
+      for (const key of ["background", "pixel-grid-color", "pixel-grid-opacity"]) {
+        if (presentation[key] !== undefined) rootAttributes.push(`data-${key}="${escapeAttribute(String(presentation[key]))}"`);
+      }
       const flows = presentation.prototypeFlows ?? [];
       if (flows.length > 1) throw unsupported(`Page ${screen.name}: one flow start per page`);
       if (flows.length === 1) {
@@ -303,6 +303,13 @@ export function encodePackage(snapshot) {
     `  <title>${escapeText(manifest.name)}</title>`,
     `  <meta name="smallpen:package-id" content="${escapeAttribute(manifest.packageId)}">`,
   ];
+  for (const assets of assetLibraries) {
+    for (const [kind, entries] of [["color", assets.colors], ["typography", assets.typographies]]) {
+      for (const style of entries ?? []) {
+        head.push(`  <meta name="smallpen:${kind}" content="${escapeAttribute(JSON.stringify(style))}">`);
+      }
+    }
+  }
   const defaultScreen = manifest.defaultScreenId && screenById.get(manifest.defaultScreenId);
   if (defaultScreen && defaultScreen !== autoDefault) {
     head.push(`  <meta name="smallpen:default-page" content="${escapeAttribute(pageKey(defaultScreen))}">`);

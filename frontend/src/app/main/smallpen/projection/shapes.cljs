@@ -4,10 +4,10 @@
 
 (ns app.main.smallpen.projection.shapes
   (:require
-   [app.common.data :as d]
    [app.common.geom.matrix :as gmt]
    [app.common.geom.point :as gpt]
    [app.common.types.page :as ctp]
+   [app.common.types.path :as path]
    [app.common.types.shape :as cts]
    [app.common.uuid :as uuid]
    [app.main.smallpen.projection.common :refer [component-index
@@ -127,6 +127,9 @@
     (some? (:destination interaction))
     (update :destination uuid/parse)
 
+    (seq (:outcomes interaction))
+    (update :outcomes (fn [items] (mapv #(update % :destination uuid/parse) items)))
+
     (some? (:position-relative-to interaction))
     (update :position-relative-to uuid/parse)
 
@@ -178,9 +181,31 @@
                     (some? area-name) (assoc :area-name area-name))])))
         cells))
 
+(defn- project-blur
+  [blur]
+  (-> blur
+      (update :type keyword)
+      (update :id #(uuid/parse* (str %)))))
+
+(defn- project-guide-grid
+  [grid]
+  (cond-> (update grid :type keyword)
+    (get-in grid [:params :type])
+    (update-in [:params :type] keyword)))
+
+(defn- setup-projected-shape
+  "Penpot initializes proportions by shape type. Explicit package settings win."
+  [props]
+  (cond-> (cts/setup-shape props)
+    (some? (:proportion-lock props))
+    (assoc :proportion-lock (:proportion-lock props))
+
+    (some? (:proportion props))
+    (assoc :proportion (:proportion props))))
+
 (defn project-node
   [snapshot components node-path plugin-data-fn origins nodes parents root-ids node]
-  (let [{:keys [appliedTokens penpotAppliedTokens backgroundBlur blend-mode blur children componentId
+  (let [{:keys [appliedTokens penpotAppliedTokens backgroundBlur blend-mode blur bool-type children componentId
                 componentVariantId content
                 cornerRadius exports fills fixed-scroll growType
                 grids height hide-fill-on-export hide-in-viewer id interactions
@@ -194,7 +219,7 @@
                 layout-item-z-index layout-justify-content layout-padding
                 layout-padding-type layout-wrap-type locked masked-group mediaRef name opacity
                 pathData proportionLock shadow sourceNodeId
-                show-content strokes text textBlocks textStyle tokenBindings touched type
+                show-content strokes text textBlocks textStyle touched type
                 typography-overrides visible width constraints-h constraints-v]} node
         shape-id    (node-runtime-id snapshot node-path id)
         component-context
@@ -235,11 +260,11 @@
                              (map (fn [[attribute token-name]]
                                     [(keyword attribute) token-name]))
                              (or penpotAppliedTokens appliedTokens))]
-    (cts/setup-shape
+    (setup-projected-shape
      (cond->
       {:id shape-id
        :name name
-       :type (node-type type)
+       :type (if bool-type :bool (node-type type))
        :x abs-x
        :y abs-y
        :width width
@@ -248,6 +273,9 @@
        :parent-id parent-id
        :frame-id frame-id
        :plugin-data (plugin-data-fn id)}
+       bool-type
+       (assoc :bool-type (keyword bool-type))
+
        (seq children)
        (assoc :shapes (mapv #(node-runtime-id snapshot node-path %) children))
 
@@ -280,10 +308,10 @@
        (assoc :strokes (project-strokes snapshot strokes))
 
        (some? backgroundBlur)
-       (assoc :background-blur backgroundBlur)
+       (assoc :background-blur (project-blur backgroundBlur))
 
        (some? blur)
-       (assoc :blur blur)
+       (assoc :blur (project-blur blur))
 
        (some? shadow)
        (assoc :shadow (project-shadow shadow))
@@ -292,7 +320,7 @@
        (assoc :blend-mode (keyword blend-mode))
 
        (some? grids)
-       (assoc :grids grids)
+       (assoc :grids (mapv project-guide-grid grids))
 
        (some? hide-fill-on-export)
        (assoc :hide-fill-on-export hide-fill-on-export)
@@ -404,7 +432,7 @@
        (assoc :fixed-scroll fixed-scroll)
 
        (some? exports)
-       (assoc :exports exports)
+       (assoc :exports (mapv #(update % :type keyword) exports))
 
        ;; A turned or mirrored node carries the composed linear transform;
        ;; setup-shape derives its points from selrect and transform.
@@ -432,6 +460,9 @@
        (and (= type "PATH") (some? pathData))
        (assoc :path-data pathData)
 
+       (some? (:fillRule node))
+       (assoc :svg-attrs {:fill-rule (:fillRule node)})
+
        (number? opacity)
        (assoc :opacity opacity)
 
@@ -447,8 +478,8 @@
        (true? locked)
        (assoc :blocked true)
 
-       (true? proportionLock)
-       (assoc :proportion-lock true)
+       (some? proportionLock)
+       (assoc :proportion-lock proportionLock)
 
        (and (true? proportionLock) (not (zero? height)))
        (assoc :proportion (/ width height))
@@ -489,6 +520,17 @@
        (some? touched)
        (assoc :touched (set (map keyword touched)))))))
 
+(defn resolve-booleans
+  "Build editable boolean geometry after all operands exist, innermost first."
+  [objects]
+  (letfn [(resolve-shape [objects id]
+            (let [shape (get objects id)]
+              (if (and (= :bool (:type shape)) (not (seq (:content shape))))
+                (let [children (reduce resolve-shape objects (:shapes shape))]
+                  (assoc children id (path/update-bool-shape shape children)))
+                objects)))]
+    (reduce resolve-shape objects (keys objects))))
+
 (defn project-render-tree
   "Read-only shape tree for Node export, using the App's node projector.
   Resolved component geometry is retained; authoring references are unnecessary
@@ -518,25 +560,6 @@
                       nodes)
         root (node-runtime-id snapshot [:renderNodes] root-id)]
     {:root-id root
-     :objects (assoc objects uuid/zero
+     :objects (assoc (resolve-booleans objects) uuid/zero
                      (assoc (get-in ctp/empty-page-data [:objects uuid/zero])
                             :shapes [root]))}))
-
-(defn project-fragment
-  "Shapes for layers to paste (Figma paste): canonical nodes whose roots are
-  root-ids, placed from 0,0, with node-ids giving each a fresh App id. The
-  snapshot supplies fonts; the result is ready for a :copied-shapes paste."
-  [snapshot nodes root-ids node-ids]
-  (let [snapshot (assoc-in snapshot [:runtime :renderNodes] node-ids)
-        roots    (filterv #(some? (lookup nodes %)) root-ids)
-        origins  (absolute-origins nodes roots)
-        parents  (parent-index nodes)
-        objects  (into {}
-                       (map (fn [[_ node]]
-                              (let [shape (project-node snapshot {} [:renderNodes]
-                                                        (constantly {}) origins nodes
-                                                        parents (set roots) node)]
-                                [(:id shape) shape])))
-                       nodes)]
-    {:objects  objects
-     :selected (into (d/ordered-set) (map #(node-runtime-id snapshot [:renderNodes] %)) roots)}))

@@ -16,7 +16,6 @@
    [app.main.smallpen.ui.assets.media :as wsam]
    [app.main.smallpen.ui.history :as sp-history]
    [app.main.smallpen.ui.layers :as sp-layers]
-   [app.main.smallpen.ui.token-modal :as sp-token-modal]
    [app.main.ui.workspace.sidebar.history :as history]
    [app.main.ui.workspace.tokens.management.forms.controls.utils :as controls-utils]
    [beicon.v2.core :as rx]
@@ -112,19 +111,15 @@
 (t/deftest commit-gate-skips-files-without-smallpen-data
   (let [page-id (random-uuid)
         file    {:data {:pages-index
-                        {page-id {:plugin-data {:smallpen {"design-system-page" true}}}}}}
+                        {page-id {:plugin-data {:smallpen {"components-page" true}}}}}}
         ;; Realizing a change would throw: the gate must not scan them.
         changes (map (fn [_] (throw (js/Error. "scanned"))) [1])]
     (t/is (nil? (dsep/commit-block-reason file changes)))))
 
-(t/deftest plugin-strings-do-not-lock-a-page
+(t/deftest plugin-strings-do-not-mark-a-generated-page
   ;; Plugins store strings; only the SmallPen projection writes `true`.
-  (let [page-id (random-uuid)
-        state   {:current-file-id :file
-                 :current-page-id page-id
-                 :files {:file {:data {:pages-index
-                                       {page-id {:plugin-data {:smallpen {"design-system-page" "true"}}}}}}}}]
-    (t/is (false? (dsep/current-page-locked? state)))))
+  (let [page {:plugin-data {:smallpen {"components-page" "true"}}}]
+    (t/is (false? (dsep/generated-page? page)))))
 
 ;; --- Routing and UI helpers -----------------------------------------------
 
@@ -137,10 +132,6 @@
   (t/is (nil? (sprt/viewer-frame-nav viewer-state frame-b))))
 
 (t/deftest ui-hooks-are-inert
-  (t/is (nil? (sp-token-modal/undo-group)))
-  (let [set-id (random-uuid)]
-    (t/is (= [set-id {:a 1}] (sp-token-modal/target-set nil set-id {:a 1} nil)))
-    (t/is (= [set-id {:a 1}] (sp-token-modal/target-set set-id set-id {:a 1} nil))))
   (t/is (false? (sp-layers/skip-page-rename? "Page 1" "Page 1")))
   (t/is (false? (wsam/media-drop? nil))))
 

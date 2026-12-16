@@ -1,271 +1,43 @@
-import { resolveContext } from "./contexts.mjs";
 import { projectScreen } from "./design-projection.mjs";
 import { fail } from "./errors.mjs";
-import { compareStrings, ownValue } from "./internal.mjs";
+import { ownValue } from "./internal.mjs";
 
 const VIEW_FORMATS = ["structure", "semantic", "wireframe", "screenshot"];
-const DESIGN_SELECTOR_FIELDS = new Set([
-  "context",
-  "contextProfileId",
-  "presentationId",
-  "screenId",
-  "viewFormat",
-]);
+const DESIGN_SELECTOR_FIELDS = new Set(["context", "presentationId", "screenId", "viewFormat"]);
 
 function designSelector(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     fail("invalid_design_selector", "Design selector must contain an object");
   }
-  const fields = Object.keys(value)
-    .filter((field) => !DESIGN_SELECTOR_FIELDS.has(field))
-    .sort();
+  const fields = Object.keys(value).filter((field) => !DESIGN_SELECTOR_FIELDS.has(field)).sort();
   if (fields.length > 0) {
-    fail(
-      "unknown_design_selector_field",
-      `Design selector contains unknown fields: ${fields.join(", ")}`,
-      { fields, validFields: [...DESIGN_SELECTOR_FIELDS].sort() },
-    );
+    fail("unknown_design_selector_field", `Design selector contains unknown fields: ${fields.join(", ")}`, {
+      fields, validFields: [...DESIGN_SELECTOR_FIELDS].sort(),
+    });
   }
   return value;
 }
 
 function screenById(snapshot, screenId) {
-  const entry = snapshot.manifest.entries.screens.find(
-    (candidate) => snapshot.entries[candidate].id === screenId,
-  );
+  const entry = snapshot.manifest.entries.screens.find((candidate) => snapshot.entries[candidate].id === screenId);
   return entry ? snapshot.entries[entry] : undefined;
-}
-
-function workspaceProfiles(product, foundation) {
-  const profiles = new Map(foundation?.domain.contextProfiles ?? []);
-  for (const [id, profile] of product.domain.contextProfiles) {
-    if (profiles.has(id)) {
-      fail(
-        "duplicate_workspace_context_profile",
-        `Product cannot redefine Foundation Context profile ${id}`,
-        { path: `contexts.${id}`, profileId: id },
-      );
-    }
-    profiles.set(id, profile);
-  }
-  return profiles;
 }
 
 export function resolveDesignView(product, options = {}) {
   const selector = designSelector(options.selector ?? {});
   const screenId = selector.screenId ?? product.manifest.defaultScreenId;
-  if (!screenId) {
-    fail(
-      "missing_default_screen",
-      "Package has no default Screen",
-      { path: "manifest.json.defaultScreenId" },
-    );
-  }
+  if (!screenId) fail("missing_default_screen", "Package has no default Screen", { path: "manifest.json.defaultScreenId" });
   const screen = screenById(product, screenId);
-  if (!screen) {
-    fail("unknown_screen", `Unknown Screen: ${screenId}`, { path: "screenId" });
-  }
+  if (!screen) fail("unknown_screen", `Unknown Screen: ${screenId}`, { path: "screenId" });
   const presentationId = selector.presentationId ?? screen.basePresentationId;
   const presentation = screen.presentations.find(({ id }) => id === presentationId);
-  if (!presentation) {
-    fail(
-      "unknown_presentation",
-      `Unknown Presentation on Screen ${screenId}: ${presentationId}`,
-      { path: "presentationId" },
-    );
-  }
-  const profiles = workspaceProfiles(product, options.foundation);
-  const profile = selector.contextProfileId
-    ? profiles.get(selector.contextProfileId)
-    : undefined;
-  if (selector.contextProfileId && !profile) {
-    fail(
-      "unknown_context_profile",
-      `Unknown Context profile: ${selector.contextProfileId}`,
-      { path: "contextProfileId" },
-    );
-  }
-  const context = resolveContext(product, options.foundation, {
-    ...(profile?.values ?? {}),
-    ...(selector.context ?? {}),
-  });
+  if (!presentation) fail("unknown_presentation", `Unknown Presentation on Screen ${screenId}: ${presentationId}`, { path: "presentationId" });
   const viewFormat = selector.viewFormat ?? "structure";
-  if (!VIEW_FORMATS.includes(viewFormat)) {
-    fail("unknown_view_format", `Unknown View Format: ${viewFormat}`, {
-      path: "viewFormat",
-    });
-  }
+  if (!VIEW_FORMATS.includes(viewFormat)) fail("unknown_view_format", `Unknown View Format: ${viewFormat}`, { path: "viewFormat" });
   return {
     presentation: structuredClone(presentation),
     screen: structuredClone(screen),
-    selection: {
-      context,
-      presentationId,
-      screenId,
-      viewFormat,
-    },
-  };
-}
-
-function labels(locale) {
-  return locale?.toLowerCase().startsWith("zh")
-    ? {
-        context: "外观设置",
-        presentation: "页面稿",
-        "view-format": "查看方式",
-      }
-    : {
-        context: "Design Context",
-        presentation: "Presentation",
-        "view-format": "View Format",
-      };
-}
-
-function command(args) {
-  return ["smallpen", "read-view", "<package.smallpen>"]
-    .concat(
-      Object.entries(args).flatMap(([name, rawValue]) =>
-        (Array.isArray(rawValue) ? rawValue : [rawValue]).flatMap((value) => [
-          `--${name}`,
-          String(value),
-        ]),
-      ),
-    )
-    .map((part) => (/\s/.test(part) ? JSON.stringify(part) : part))
-    .join(" ");
-}
-
-function selectionArguments(selection, options = {}) {
-  return {
-    ...(options.context === false
-      ? {}
-      : {
-          context: Object.entries(selection.context)
-            .sort(([left], [right]) => compareStrings(left, right))
-            .map(([axis, value]) => `${axis}=${value}`),
-        }),
-    format: selection.viewFormat,
-    "presentation-id": selection.presentationId,
-    "screen-id": selection.screenId,
-  };
-}
-
-function discoveryEntry(kind, id, name, label, args, metadata = {}) {
-  return {
-    args,
-    command: { args, operation: "smallpen.read" },
-    copyableCommand: command(args),
-    id,
-    kind,
-    label,
-    name,
-    nextOperation: "smallpen.read",
-    selectorParameters: Object.keys(args),
-    summary: name,
-    ...metadata,
-  };
-}
-
-export function createDiscoveryGuide(product, resolved, options = {}) {
-  const localized = labels(options.locale);
-  const entries = [];
-  for (const presentation of resolved.screen?.presentations ?? []) {
-    if (presentation.id === resolved.selection.presentationId) continue;
-    entries.push(
-      discoveryEntry(
-        "presentation",
-        presentation.id,
-        presentation.name,
-        localized.presentation,
-        {
-          ...selectionArguments(resolved.selection),
-          "presentation-id": presentation.id,
-        },
-        {
-          defaults: { "presentation-id": resolved.screen.basePresentationId },
-          validValues: resolved.screen.presentations.map(({ id }) => id),
-        },
-      ),
-    );
-  }
-  const axes = new Map(options.foundation?.domain.contextAxes ?? []);
-  for (const [id, axis] of product.domain.contextAxes) axes.set(id, axis);
-  for (const axis of [...axes.values()].sort((left, right) =>
-    compareStrings(left.id, right.id),
-  )) {
-    for (const value of axis.values) {
-      if (resolved.selection.context[axis.id] === value.id) continue;
-      entries.push(
-        discoveryEntry(
-          "context",
-          `${axis.id}=${value.id}`,
-          `${axis.name}: ${value.name}`,
-          localized.context,
-          {
-            ...selectionArguments(resolved.selection),
-            context: Object.entries({
-              ...resolved.selection.context,
-              [axis.id]: value.id,
-            })
-              .sort(([left], [right]) => compareStrings(left, right))
-              .map(([contextAxis, contextValue]) =>
-                `${contextAxis}=${contextValue}`,
-              ),
-          },
-          {
-            defaults: { [axis.id]: axis.defaultValue },
-            validValues: axis.values.map(({ id }) => id),
-          },
-        ),
-      );
-    }
-  }
-  for (const profile of [...workspaceProfiles(product, options.foundation).values()].sort(
-    (left, right) => compareStrings(left.id, right.id),
-  )) {
-    entries.push(
-      discoveryEntry(
-        "context",
-        profile.id,
-        profile.name,
-        localized.context,
-        {
-          ...selectionArguments(resolved.selection, { context: false }),
-          "context-profile-id": profile.id,
-        },
-        { defaults: {}, validValues: [profile.id] },
-      ),
-    );
-  }
-  for (const viewFormat of VIEW_FORMATS) {
-    if (viewFormat === resolved.selection.viewFormat) continue;
-    entries.push(
-      discoveryEntry(
-        "view-format",
-        viewFormat,
-        viewFormat,
-        localized["view-format"],
-        { ...selectionArguments(resolved.selection), format: viewFormat },
-        { defaults: { format: "structure" }, validValues: VIEW_FORMATS },
-      ),
-    );
-  }
-  const offset = Math.max(0, options.offset ?? 0);
-  const limit = Math.max(1, Math.min(100, options.limit ?? 20));
-  return {
-    entries: entries.slice(offset, offset + limit),
-    list: {
-      complete: offset === 0 && offset + limit >= entries.length,
-      kind: "finite",
-      total: entries.length,
-    },
-    page: {
-      hasMore: offset + limit < entries.length,
-      limit,
-      offset,
-      total: entries.length,
-    },
-    selection: structuredClone(resolved.selection),
+    selection: { context: {}, presentationId, screenId, viewFormat },
   };
 }
 
@@ -278,64 +50,29 @@ export function projectDesignView(product, resolved, options = {}) {
   });
 }
 
-function multiplyMatrix(left, right) {
+function multiplyMatrix(a, b) {
   return [
-    left[0] * right[0] + left[2] * right[1],
-    left[1] * right[0] + left[3] * right[1],
-    left[0] * right[2] + left[2] * right[3],
-    left[1] * right[2] + left[3] * right[3],
-    left[0] * right[4] + left[2] * right[5] + left[4],
-    left[1] * right[4] + left[3] * right[5] + left[5],
+    a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
+    a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3],
+    a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5],
   ];
-}
-
-function translationMatrix(x, y) {
-  return [1, 0, 0, 1, x, y];
 }
 
 function semanticNodeMatrix(node) {
   const angle = ((node.rotation ?? 0) * Math.PI) / 180;
-  const horizontal = node.flipX ? -1 : 1;
-  const vertical = node.flipY ? -1 : 1;
-  const transform = [
-    Math.cos(angle) * horizontal,
-    Math.sin(angle) * horizontal,
-    -Math.sin(angle) * vertical,
-    Math.cos(angle) * vertical,
-    0,
-    0,
-  ];
-  return multiplyMatrix(
-    translationMatrix(node.x, node.y),
-    multiplyMatrix(
-      translationMatrix(node.width / 2, node.height / 2),
-      multiplyMatrix(
-        transform,
-        translationMatrix(-node.width / 2, -node.height / 2),
-      ),
-    ),
-  );
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const hx = node.flipX ? -1 : 1, hy = node.flipY ? -1 : 1;
+  const cx = node.width / 2, cy = node.height / 2;
+  const t = (x, y) => [1, 0, 0, 1, x, y];
+  return multiplyMatrix(t(node.x, node.y), multiplyMatrix(t(cx, cy), multiplyMatrix([c * hx, s * hx, -s * hy, c * hy, 0, 0], t(-cx, -cy))));
 }
 
-function matrixPoint(matrix, x, y) {
-  return {
-    x: matrix[0] * x + matrix[2] * y + matrix[4],
-    y: matrix[1] * x + matrix[3] * y + matrix[5],
-  };
-}
-
-function semanticBounds(matrix, node) {
-  const corners = [
-    matrixPoint(matrix, 0, 0),
-    matrixPoint(matrix, node.width, 0),
-    matrixPoint(matrix, 0, node.height),
-    matrixPoint(matrix, node.width, node.height),
-  ];
-  const left = Math.min(...corners.map(({ x }) => x));
-  const right = Math.max(...corners.map(({ x }) => x));
-  const top = Math.min(...corners.map(({ y }) => y));
-  const bottom = Math.max(...corners.map(({ y }) => y));
-  return { height: bottom - top, width: right - left, x: left, y: top };
+function semanticBounds(m, node) {
+  const pts = [[0, 0], [node.width, 0], [0, node.height], [node.width, node.height]]
+    .map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+  const xs = pts.map(([x]) => x), ys = pts.map(([, y]) => y);
+  const left = Math.min(...xs), top = Math.min(...ys);
+  return { height: Math.max(...ys) - top, width: Math.max(...xs) - left, x: left, y: top };
 }
 
 function semanticNode(nodes, nodeId, parentMatrix, ancestors) {
@@ -343,28 +80,19 @@ function semanticNode(nodes, nodeId, parentMatrix, ancestors) {
   const node = ownValue(nodes, nodeId);
   if (!node) fail("missing_node", `Projected Node is missing: ${nodeId}`);
   const matrix = multiplyMatrix(parentMatrix, semanticNodeMatrix(node));
-  const bounds = semanticBounds(matrix, node);
-  const next = new Set(ancestors);
-  next.add(nodeId);
+  const next = new Set(ancestors).add(nodeId);
   return {
-    bounds,
-    children: (node.children ?? []).map((childId) =>
-      semanticNode(nodes, childId, matrix, next),
-    ),
+    bounds: semanticBounds(matrix, node),
+    children: (node.children ?? []).map((childId) => semanticNode(nodes, childId, matrix, next)),
     ...(node.componentRef ? { component: structuredClone(node.componentRef) } : {}),
-    constraints: {
-      horizontal: node.horizontalConstraint ?? "MIN",
-      vertical: node.verticalConstraint ?? "MIN",
-    },
+    constraints: { horizontal: node.horizontalConstraint ?? "MIN", vertical: node.verticalConstraint ?? "MIN" },
     id: node.id,
     name: node.name,
     tokenBindings: structuredClone(node.tokenBindings ?? {}),
     ...(typeof node.text === "string" ? { text: node.text } : {}),
     ...(node.textStyle ? { textStyle: structuredClone(node.textStyle) } : {}),
     type: node.type,
-    ...(node.variantSelection
-      ? { variant: structuredClone(node.variantSelection) }
-      : {}),
+    ...(node.variantSelection ? { variant: structuredClone(node.variantSelection) } : {}),
     visible: node.visible !== false,
   };
 }
@@ -372,21 +100,12 @@ function semanticNode(nodes, nodeId, parentMatrix, ancestors) {
 export function createSemanticTree(product, projection, options = {}) {
   const interactions = projection.presentation?.interactions ?? [];
   return {
-    ...(options.foundationRevision
-      ? { foundationRevision: options.foundationRevision }
-      : {}),
-    ...(interactions.length > 0
-      ? { interactions: structuredClone(interactions) }
-      : {}),
+    ...(options.foundationRevision ? { foundationRevision: options.foundationRevision } : {}),
+    ...(interactions.length > 0 ? { interactions: structuredClone(interactions) } : {}),
     packageId: product.manifest.packageId,
     productRevision: product.revision,
     revision: product.revision,
-    root: semanticNode(
-      projection.nodes,
-      projection.rootId,
-      [1, 0, 0, 1, 0, 0],
-      new Set(),
-    ),
+    root: semanticNode(projection.nodes, projection.rootId, [1, 0, 0, 1, 0, 0], new Set()),
     selection: options.selection ? structuredClone(options.selection) : undefined,
   };
 }
@@ -401,33 +120,28 @@ function wireframeNumber(value) {
 }
 
 function wireframeBounds(bounds) {
-  const x = Number.isFinite(bounds?.x) ? bounds.x : 0;
-  const y = Number.isFinite(bounds?.y) ? bounds.y : 0;
-  const width = Number.isFinite(bounds?.width) ? Math.max(0, bounds.width) : 0;
-  const height = Number.isFinite(bounds?.height) ? Math.max(0, bounds.height) : 0;
-  return { height, width, x, y };
+  return {
+    height: Number.isFinite(bounds?.height) ? Math.max(0, bounds.height) : 0,
+    width: Number.isFinite(bounds?.width) ? Math.max(0, bounds.width) : 0,
+    x: Number.isFinite(bounds?.x) ? bounds.x : 0,
+    y: Number.isFinite(bounds?.y) ? bounds.y : 0,
+  };
 }
 
-// Siblings that do not overlap are numbered in reading order (top to
-// bottom, then left to right); overlapping ones keep their paint order.
 function readingOrder(children) {
   const box = (node) => node.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
   const overlap = (a, b) => {
-    const left = box(a), right = box(b);
-    return Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x) > 1 &&
-      Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y) > 1;
+    const l = box(a), r = box(b);
+    return Math.min(l.x + l.width, r.x + r.width) - Math.max(l.x, r.x) > 1 &&
+      Math.min(l.y + l.height, r.y + r.height) - Math.max(l.y, r.y) > 1;
   };
-  if (children.some((child, index) => children.slice(index + 1).some((other) => overlap(child, other)))) return children;
-  // Rows first: boxes whose heights overlap share a row (texts centred in a
-  // row start at different y), read left to right.
+  if (children.some((c, i) => children.slice(i + 1).some((o) => overlap(c, o)))) return children;
   const rows = [];
   for (const child of [...children].sort((a, b) => box(a).y - box(b).y)) {
     const top = box(child).y, bottom = top + box(child).height;
-    const row = rows.find((entry) => Math.min(entry.bottom, bottom) - Math.max(entry.top, top) > 1);
-    if (row) {
-      row.items.push(child);
-      row.bottom = Math.max(row.bottom, bottom);
-    } else rows.push({ top, bottom, items: [child] });
+    const row = rows.find((e) => Math.min(e.bottom, bottom) - Math.max(e.top, top) > 1);
+    if (row) { row.items.push(child); row.bottom = Math.max(row.bottom, bottom); }
+    else rows.push({ top, bottom, items: [child] });
   }
   return rows.flatMap((row) => row.items.sort((a, b) => box(a).x - box(b).x));
 }
@@ -447,184 +161,70 @@ export function wireframeLayers(root) {
   }));
 }
 
-function wireframeGrid(rootBounds) {
-  const aspect = rootBounds.width > 0 && rootBounds.height > 0
-    ? rootBounds.width / rootBounds.height
-    : 1;
-  const rows = Math.max(
-    WIREFRAME_MIN_ROWS,
-    Math.min(
-      WIREFRAME_MAX_ROWS,
-      Math.round(WIREFRAME_COLUMNS / aspect / 2),
-    ),
-  );
-  return Array.from({ length: rows }, () =>
-    Array.from({ length: WIREFRAME_COLUMNS }, () => " "),
-  );
-}
-
 function wireframeCellBounds(bounds, viewport, columns, rows) {
-  const horizontal = (value) =>
-    Math.max(
-      0,
-      Math.min(
-        columns - 1,
-        Math.round(((value - viewport.x) / (viewport.width || 1)) * (columns - 1)),
-      ),
-    );
-  const vertical = (value) =>
-    Math.max(
-      0,
-      Math.min(
-        rows - 1,
-        Math.round(((value - viewport.y) / (viewport.height || 1)) * (rows - 1)),
-      ),
-    );
-  const normalized = wireframeBounds(bounds);
-  const left = horizontal(normalized.x);
-  const right = horizontal(normalized.x + normalized.width);
-  const top = vertical(normalized.y);
-  const bottom = vertical(normalized.y + normalized.height);
-  return {
-    bottom: Math.max(top, bottom),
-    left: Math.min(left, right),
-    right: Math.max(left, right),
-    top: Math.min(top, bottom),
-  };
+  const clamp = (v, max) => Math.max(0, Math.min(max, Math.round(v)));
+  const hx = (v) => clamp(((v - viewport.x) / (viewport.width || 1)) * (columns - 1), columns - 1);
+  const hy = (v) => clamp(((v - viewport.y) / (viewport.height || 1)) * (rows - 1), rows - 1);
+  const n = wireframeBounds(bounds);
+  const l = hx(n.x), r = hx(n.x + n.width), t = hy(n.y), b = hy(n.y + n.height);
+  return { bottom: Math.max(t, b), left: Math.min(l, r), right: Math.max(l, r), top: Math.min(t, b) };
 }
 
-function drawWireframeBounds(grid, bounds, hidden) {
-  const horizontal = hidden ? "." : "-";
-  const vertical = hidden ? ":" : "|";
-  const corner = hidden ? "." : "+";
-  for (let column = bounds.left; column <= bounds.right; column += 1) {
-    grid[bounds.top][column] = horizontal;
-    grid[bounds.bottom][column] = horizontal;
-  }
-  for (let row = bounds.top; row <= bounds.bottom; row += 1) {
-    grid[row][bounds.left] = vertical;
-    grid[row][bounds.right] = vertical;
-  }
-  grid[bounds.top][bounds.left] = corner;
-  grid[bounds.top][bounds.right] = corner;
-  grid[bounds.bottom][bounds.left] = corner;
-  grid[bounds.bottom][bounds.right] = corner;
+function drawWireframeBounds(grid, b, hidden) {
+  const h = hidden ? "." : "-", v = hidden ? ":" : "|", c = hidden ? "." : "+";
+  for (let col = b.left; col <= b.right; col += 1) { grid[b.top][col] = h; grid[b.bottom][col] = h; }
+  for (let row = b.top; row <= b.bottom; row += 1) { grid[row][b.left] = v; grid[row][b.right] = v; }
+  grid[b.top][b.left] = grid[b.top][b.right] = grid[b.bottom][b.left] = grid[b.bottom][b.right] = c;
 }
 
-function wireframeMarkerPosition(
-  grid,
-  occupied,
-  text,
-  bounds,
-  includeWholeGrid,
-) {
-  const rows = grid.length;
-  const columns = grid[0].length;
-  // On the box's own top edge ("+[05]----+"), so a marker reads as its
-  // box's even when a child box starts at the same corner.
+function placeWireframeMarker(grid, occupied, marker, bounds) {
+  const rows = grid.length, columns = grid[0].length;
   const preferredRow = bounds.top;
-  const preferredColumn = Math.min(
-    Math.max(0, columns - text.length),
-    bounds.left + (bounds.right - bounds.left >= text.length + 1 ? 1 : 0),
-  );
+  const preferredCol = Math.min(Math.max(0, columns - marker.length), bounds.left + (bounds.right - bounds.left >= marker.length + 1 ? 1 : 0));
   const candidates = [];
   for (let row = bounds.top; row <= bounds.bottom; row += 1) {
-    for (
-      let column = bounds.left;
-      column <= Math.min(bounds.right - text.length + 1, columns - text.length);
-      column += 1
-    ) {
-      candidates.push({
-        column,
-        distance: Math.abs(row - preferredRow) + Math.abs(column - preferredColumn),
-        row,
-      });
+    for (let col = bounds.left; col <= Math.min(bounds.right - marker.length + 1, columns - marker.length); col += 1) {
+      candidates.push({ col, distance: Math.abs(row - preferredRow) + Math.abs(col - preferredCol), row });
     }
   }
-  if (includeWholeGrid) {
-    for (let row = 0; row < rows; row += 1) {
-      for (let column = 0; column <= columns - text.length; column += 1) {
-        candidates.push({
-          column,
-          distance:
-            rows +
-            Math.abs(row - preferredRow) +
-            Math.abs(column - preferredColumn),
-          row,
-        });
-      }
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col <= columns - marker.length; col += 1) {
+      candidates.push({ col, distance: rows + Math.abs(row - preferredRow) + Math.abs(col - preferredCol), row });
     }
   }
-  candidates.sort(
-    (left, right) =>
-      left.distance - right.distance ||
-      left.row - right.row ||
-      left.column - right.column,
-  );
-  return candidates.find(({ column, row }) =>
-    text
-      .split("")
-      .every((_, offset) => occupied[row][column + offset] === false),
-  );
-}
-
-function writeWireframeText(grid, occupied, text, position) {
-  text.split("").forEach((character, offset) => {
-    grid[position.row][position.column + offset] = character;
-    occupied[position.row][position.column + offset] = true;
+  candidates.sort((a, b) => a.distance - b.distance || a.row - b.row || a.col - b.col);
+  const pos = candidates.find(({ col, row }) => {
+    for (let i = 0; i < marker.length; i += 1) if (occupied[row][col + i]) return false;
+    return true;
   });
-}
-
-function placeWireframeMarker(grid, occupied, layer, bounds) {
-  const marker = layer.marker;
-  const position = wireframeMarkerPosition(
-    grid,
-    occupied,
-    marker,
-    bounds,
-    true,
-  );
-  if (!position) return;
-  writeWireframeText(grid, occupied, marker, position);
-}
-
-function wireframeLayerLine(layer) {
-  const node = layer.node;
-  const hidden = node.visible === false ? "HIDDEN " : "";
-  return `${"  ".repeat(layer.depth)}${layer.marker} ${hidden}${node.type} ${JSON.stringify(node.name)}`;
+  if (!pos) return;
+  for (let i = 0; i < marker.length; i += 1) {
+    grid[pos.row][pos.col + i] = marker[i];
+    occupied[pos.row][pos.col + i] = true;
+  }
 }
 
 export function asciiWireframe(tree) {
   const viewport = wireframeBounds(tree.root.bounds);
   const layers = wireframeLayers(tree.root);
-  const grid = wireframeGrid(viewport);
+  const aspect = viewport.width > 0 && viewport.height > 0 ? viewport.width / viewport.height : 1;
+  const rows = Math.max(WIREFRAME_MIN_ROWS, Math.min(WIREFRAME_MAX_ROWS, Math.round(WIREFRAME_COLUMNS / aspect / 2)));
+  const grid = Array.from({ length: rows }, () => Array.from({ length: WIREFRAME_COLUMNS }, () => " "));
   const occupied = grid.map((row) => row.map(() => false));
   const cellBounds = new Map();
   for (const layer of layers) {
-    const bounds = wireframeCellBounds(
-      layer.node.bounds,
-      viewport,
-      grid[0].length,
-      grid.length,
-    );
+    const bounds = wireframeCellBounds(layer.node.bounds, viewport, WIREFRAME_COLUMNS, rows);
     cellBounds.set(layer.index, bounds);
     drawWireframeBounds(grid, bounds, layer.node.visible === false);
   }
-  for (const layer of layers) {
-    placeWireframeMarker(
-      grid,
-      occupied,
-      layer,
-      cellBounds.get(layer.index),
-    );
-  }
+  for (const layer of layers) placeWireframeMarker(grid, occupied, layer.marker, cellBounds.get(layer.index));
   const canvas = grid.map((row) => row.join("")).join("\n");
   const layerIndex = layers
-    .map((layer) => wireframeLayerLine(layer))
+    .map((l) => `${"  ".repeat(l.depth)}${l.marker} ${l.node.visible === false ? "HIDDEN " : ""}${l.node.type} ${JSON.stringify(l.node.name)}`)
     .join("\n");
   return [
     "ASCII WIREFRAME",
-    `viewport: ${wireframeNumber(viewport.width)}x${wireframeNumber(viewport.height)} @ ${wireframeNumber(viewport.x)},${wireframeNumber(viewport.y)} | canvas: ${grid[0].length}x${grid.length} chars`,
+    `viewport: ${wireframeNumber(viewport.width)}x${wireframeNumber(viewport.height)} @ ${wireframeNumber(viewport.x)},${wireframeNumber(viewport.y)} | canvas: ${WIREFRAME_COLUMNS}x${rows} chars`,
     "markers: [NN]=visible (NN)=hidden; geometry is approximate; view --as text lists exact sizes",
     "CANVAS",
     canvas,
@@ -648,44 +248,11 @@ export function readDesignView(product, options = {}) {
     wireframe: asciiWireframe(semantic),
   };
   return {
-    discovery: createDiscoveryGuide(product, resolved, {
-      foundation: options.foundation,
-      limit: options.limit,
-      locale: options.locale,
-      offset: options.offset,
-    }),
     format: resolved.selection.viewFormat,
-    ...(options.foundation
-      ? { foundationRevision: options.foundation.revision }
-      : {}),
+    ...(options.foundation ? { foundationRevision: options.foundation.revision } : {}),
     productRevision: product.revision,
     revision: product.revision,
     result: formats[resolved.selection.viewFormat],
     selection: resolved.selection,
-  };
-}
-
-export function createCompareView(product, selectors, options = {}) {
-  if (!Array.isArray(selectors) || selectors.length < 2 || selectors.length > 4) {
-    fail(
-      "invalid_compare_count",
-      "Compare requires two to four explicitly selected Design Views",
-      {
-        next: {
-          args: { maximum: 4, minimum: 2 },
-          operation: "smallpen.compare.select",
-        },
-        path: "selectors",
-      },
-    );
-  }
-  return {
-    items: selectors.map((selector) => {
-      const resolved = resolveDesignView(product, { ...options, selector });
-      return {
-        projection: projectDesignView(product, resolved, options),
-        selection: resolved.selection,
-      };
-    }),
   };
 }

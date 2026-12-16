@@ -184,20 +184,6 @@ test("nodes without a children field load, read, project, and render", async () 
   await createEvidence(snapshot, {});
 });
 
-test("listing Tokens rejects an unknown Context Axis even with no Tokens", async () => {
-  const values = await fixtureValues("roundtrip.smallpen");
-  values.set("manifest.json", {
-    ...values.get("manifest.json"),
-    entries: { ...values.get("manifest.json").entries, tokens: [] },
-  });
-  const snapshot = await loadPackageFromValues("memory://no-tokens.smallpen", values);
-  assert.deepEqual(listEffectiveTokens(snapshot), []);
-  assert.throws(
-    () => listEffectiveTokens(snapshot, { context: { foo: "bar" } }),
-    typed("invalid_context_selection"),
-  );
-});
-
 function opacityBatch(revision, opacity, batchId) {
   return {
     baseRevision: revision,
@@ -304,17 +290,17 @@ test("an empty Penpot mov-objects is a no-op, alone or beside a real edit", asyn
   );
   await prepareOperationBatch(snapshot, withEdit);
 
-  // The generated Design System page rejects structural changes, but an
-  // empty move changes nothing there either.
+  // The generated Components page rejects page changes, but an empty move
+  // changes nothing there either.
   const designSystem = await loadPackageFromValues(
     "memory://design-system.smallpen",
     await fixtureValues("design-system.smallpen"),
   );
-  const designSystemPage = designSystem.runtime.designSystemPage;
-  assert.ok(designSystemPage);
-  const onDesignSystemPage = compilePenpotChanges(designSystem, {
-    changes: [{ ...emptyMove, "page-id": designSystemPage, "parent-id": designSystemPage }],
-    commitId: "empty-move-design-system",
+  const componentsPage = designSystem.runtime.componentsPage;
+  assert.ok(componentsPage);
+  const onComponentsPage = compilePenpotChanges(designSystem, {
+    changes: [{ ...emptyMove, "page-id": componentsPage, "parent-id": componentsPage }],
+    commitId: "empty-move-components",
   });
-  assert.deepEqual(onDesignSystemPage.operations, []);
+  assert.deepEqual(onComponentsPage.operations, []);
 });

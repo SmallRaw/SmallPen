@@ -4,7 +4,6 @@ export {
   reconcilePackageViewState,
 } from "./local-workspace-session.mjs";
 export { openWorkspace, resolveWorkspace } from "./workspace.mjs";
-export { decodeFigmaClipboard, isFigmaClipboard, pasteFigmaClipboard } from "./figma-clipboard.mjs";
 export {
   createEvidence,
   measureProjectionText,
@@ -33,6 +32,7 @@ export {
   LazyBlobMap,
   openRevisionSnapshot,
   overlayDraft,
+  withDraftScope,
   packageIdOf,
   packageRevision,
   readPackageFiles,

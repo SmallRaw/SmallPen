@@ -126,14 +126,14 @@ test("opening and editing through the Web service saves the original package", a
     await readFile(join(packagePath, "pages", "Round Trip.html"), "utf8"),
     before,
   );
-  const overview = await fetch(`${host.backgroundUrl}/v1/ui/overview`).then(
+  const workspace = await fetch(`${host.backgroundUrl}/v1/workspace`).then(
     (response) => response.json(),
   );
   const edited = await fetch(`${host.backgroundUrl}/v1/operations`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      baseRevision: overview.package.revision,
+      baseRevision: workspace.revision,
       batchId: "web-original-write",
       operations: [
         {

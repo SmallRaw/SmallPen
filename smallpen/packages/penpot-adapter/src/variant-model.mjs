@@ -334,9 +334,10 @@ export function applyStructure(snapshot, model, change) {
   } else if (type === "del-obj") {
     removeSubtree(model, String(change.id));
   } else if (type === "mov-objects") {
+    const shapes = (change.shapes ?? []).map(String);
+    if (shapes.length === 0) return;
     const parentId = String(change["parent-id"] ?? change.parentId);
     const parent = model.shapes.get(parentId);
-    const shapes = (change.shapes ?? []).map(String);
     if (!parent || shapes.some((id) => !model.shapes.has(id))) {
       fail(
         "variant_structure_unsupported",

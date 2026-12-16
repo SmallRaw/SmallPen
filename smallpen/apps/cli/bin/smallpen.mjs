@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { SmallPenError } from "@smallpen/core";
+import { withDraftScope } from "@smallpen/local-package";
 import {
   COMMAND_CONTRACTS,
   commandContract,
@@ -10,8 +11,8 @@ import {
 import { PUBLIC_COMMANDS, publicArgv, routeCommand } from "./command-tree.mjs";
 import { COMMAND_NAMES, printHelp } from "./help.mjs";
 import { beginArtifacts, releaseArtifacts } from "./result-files.mjs";
-import { flag, normalizeHelp } from "./lib/args.mjs";
-import { currentWriteState, printJson } from "./lib/output.mjs";
+import { flag, isEntryPoint, normalizeHelp } from "./lib/args.mjs";
+import { currentWriteState, printJson, resetWriteState } from "./lib/output.mjs";
 import { changesCommand } from "./commands/changes.mjs";
 import { checkCommand } from "./commands/check.mjs";
 import { helpCommand, schemaCommand, versionCommand } from "./commands/discovery.mjs";
@@ -46,6 +47,7 @@ async function main(args) {
   if (!command || command === "--help") {
     printHelp(args[1]?.startsWith("-") ? undefined : args[1], {
       full: flag(args, "--full"),
+      args,
     });
     return;
   }
@@ -80,13 +82,13 @@ async function main(args) {
     });
   }
   if (flag(args, "--help")) {
-    printHelp(command, { full: flag(args, "--full") });
+    printHelp(command, { full: flag(args, "--full"), args });
     return;
   }
   if (!routed.route) args = validateCommandArguments(command, args);
   executionArgs = args;
   const reply = await ENGINES[command](args[1], args);
-  if (reply !== undefined) printJson(reply);
+  if (reply !== undefined) printJson(reply, args);
 }
 
 function errorDetails(error, args) {
@@ -164,10 +166,15 @@ function errorDetails(error, args) {
   return details;
 }
 
-const cliArgs = process.argv.slice(2);
-let executionArgs = cliArgs;
-main(cliArgs)
-  .catch(async (error) => {
+let executionArgs = [];
+
+export async function executeCli(args) {
+  resetWriteState();
+  process.exitCode = 0;
+  executionArgs = args;
+  try {
+    await withDraftScope(() => main(args));
+  } catch (error) {
     printJson({
       error: {
         code: error instanceof SmallPenError ? error.code : "internal_error",
@@ -175,7 +182,14 @@ main(cliArgs)
         writeState: currentWriteState(),
         message: error instanceof Error ? error.message : String(error),
       },
-    });
+    }, args);
     process.exitCode = 1;
-  })
-  .finally(releaseArtifacts);
+  } finally {
+    releaseArtifacts();
+  }
+  return process.exitCode ?? 0;
+}
+
+if (isEntryPoint(import.meta)) {
+  await executeCli(process.argv.slice(2));
+}

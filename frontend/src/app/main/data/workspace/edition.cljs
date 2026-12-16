@@ -10,7 +10,6 @@
    [app.main.data.workspace.path.common :as dwpc]
    [app.main.data.workspace.path.state :as path.state]
    [app.main.features :as features]
-   [app.main.smallpen.edit-policy :as dsep]
    [app.render-wasm.api :as wasm.api]
    [beicon.v2.core :as rx]
    [potok.v2.core :as ptk]))
@@ -31,7 +30,7 @@
     (update [_ state]
       (let [objects (dsh/lookup-page-objects state)]
         ;; Can only edit objects that exist
-        (if (and (contains? objects id) (dsep/shape-editable? state (get objects id)))
+        (if (contains? objects id)
           (-> state
               (update :workspace-local assoc :edition id)
               (dissoc :workspace-grid-edition))

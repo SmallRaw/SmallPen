@@ -22,7 +22,6 @@
    [app.main.data.workspace.undo :as dwu]
    [app.main.features :as features]
    [app.main.refs :as refs]
-   [app.main.smallpen.ui.refs :as sp-refs]
    [app.main.store :as st]
    [app.main.ui.components.dropdown :refer [dropdown]]
    [app.main.ui.components.numeric-input :as deprecated-input]
@@ -225,15 +224,6 @@
           (if (= type :multiple)
             (into #{} xf:mapcat-type-to-options all-types)
             (type->options type)))
-
-        ;; The generated SmallPen Design System page owns its layout.
-        ds-page?
-        (mf/deref sp-refs/design-system-page?)
-
-        options
-        (mf/with-memo [options ds-page?]
-          (cond-> options
-            ds-page? (disj :position :presets)))
 
         frames
         (mf/with-memo [shapes]

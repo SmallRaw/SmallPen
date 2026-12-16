@@ -514,38 +514,3 @@ test("remove-dependent-usage Repair can clear a binding before Token deletion", 
   );
   assert.equal(restored.result.revision, created.snapshot.revision);
 });
-
-test("Foundation dependency selection is a typed reversible Product Operation", async () => {
-  const values = await fixtureValues();
-  const manifest = values.get("manifest.json");
-  manifest.role = "product";
-  manifest.dependencies = [
-    { packageId: "pkg_foundation_old", path: "old-foundation.smallpen" },
-  ];
-  const product = await loadPackageFromValues(
-    "memory://dependency-operation.smallpen",
-    values,
-  );
-  const changed = await prepareOperationBatch(product, {
-    baseRevision: product.revision,
-    batchId: "batch_choose_foundation",
-    operations: [
-      {
-        dependency: {
-          packageId: "pkg_foundation_new",
-          path: "new-foundation.smallpen",
-        },
-        type: "set-foundation-dependency",
-      },
-    ],
-  });
-  assert.deepEqual(changed.snapshot.manifest.dependencies, [
-    { packageId: "pkg_foundation_new", path: "new-foundation.smallpen" },
-  ]);
-  const restored = await prepareOperationBatch(
-    changed.snapshot,
-    changed.result.inverseBatch,
-  );
-  assert.equal(restored.result.revision, product.revision);
-  assert.deepEqual(restored.snapshot.manifest, product.manifest);
-});

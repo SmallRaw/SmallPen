@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -129,6 +129,30 @@ test("changes names what a person changed inside a placed component copy", async
   assert.match(changes.text, /New task: changed — .*variant Style: primary → Style: secondary/);
   assert.match(changes.text, /Label text string-task-new → "Add task"/, "the label stopped following its Token");
   assert.ok(!/node_|axis_|overrides changed/.test(changes.text), "names only");
+});
+
+test("changes attributes App saves only after a baseline in the retained batch history", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "smallpen-changes-window-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const path = (await run(["init", join(root, "demo"), "--json"])).packagePath;
+  await write(path, {
+    "pages/Board.html": pageHtml('<body><div data-name="Panel" class="w-[100px] h-[40px]"></div></body>'),
+  });
+  const resize = (width) => appEdit(path, "Board", `width-${width}`, (nodes) => {
+    nodes.find((node) => node.name === "Panel").width = width;
+  });
+  await resize(120);
+  await resize(140);
+  const seen = (await run(["check", path, "--json"])).revision;
+  const fileOnly = await write(path, { "tokens.css": ":root { --color-brand: #abcdef; }" });
+  const since = (revision) => run(["changes", path, "--since", revision, "--json"]);
+  assert.equal((await since(seen)).appSaves, undefined);
+  await write(path, { "tokens.css": ":root { --color-brand: #123456; }" });
+  await resize(160);
+  assert.equal((await since(seen)).appSaves, 1);
+  const unanchored = await since(fileOnly);
+  assert.equal(unanchored.appSaves, undefined);
+  assert.ok(unanchored.changeCount > 0);
 });
 
 test("changes leaves out what auto layout decides: a flex child's place and a filled size", async () => {

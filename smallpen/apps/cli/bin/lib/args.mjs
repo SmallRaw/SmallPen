@@ -1,3 +1,4 @@
+import { existsSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { SmallPenError } from "@smallpen/core";
 import {
@@ -7,6 +8,13 @@ import {
   validateCommandArguments,
 } from "../command-contract.mjs";
 import { commandMatch } from "../command-tree.mjs";
+
+// Node 24.0 and 24.1 lack import.meta.main. A launcher path can include
+// symlinks (including macOS's /var), while ESM resolves the module's real path.
+export function isEntryPoint(meta) {
+  const path = process.argv[1];
+  return meta.main ?? Boolean(path && existsSync(path) && realpathSync(path) === meta.filename);
+}
 
 export function option(args, name) {
   const index = args.indexOf(name);
@@ -108,7 +116,6 @@ export function designArgs(args) {
   const result = [];
   for (let index = 2; index < args.length; index++) {
     if (names.has(args[index])) result.push(args[index], args[++index]);
-    else if (args[index] === "--design-system") result.push(args[index]);
   }
   return [...result, "--json"];
 }

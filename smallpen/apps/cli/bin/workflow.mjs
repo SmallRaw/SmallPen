@@ -44,7 +44,7 @@ export const CLI_RULES = Object.freeze({
     packages:
       "init creates a blank package: index.html (name, package id, theme defaults) and tokens.css. Pages and components are files you add. A package stands alone: its pages use its own components and Tokens; packages do not share components (no foundation, product or library split), so copy a component file to reuse it elsewhere. Fonts and images go in assets/ (fonts in assets/fonts/, declared with @font-face in tokens.css).",
     designSystem:
-      "Generated from Token and component data; do not write a duplicate design-system page. view/export --design-system inspects it; view PACKAGE --component NAME --as png displays every variant of that component.",
+      "view PACKAGE --component NAME --as png displays every variant of that component; view PACKAGE --components / --tokens lists all components and Tokens.",
   },
   output: {
     budgetBytes: 8192,

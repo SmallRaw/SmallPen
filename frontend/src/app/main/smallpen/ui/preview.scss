@@ -1,0 +1,357 @@
+// The preview chrome surrounds the existing viewer section. Keep its
+// controls and graph independent of the document's theme and zoom.
+.chrome {
+  --ink: #edf1f4;
+  --subtle: #aab4c1;
+  --mint: #77edc4;
+  --surface: #20242b;
+
+  color: var(--ink);
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+  color-scheme: dark;
+
+  button,
+  input,
+  select {
+    border: 1px solid transparent;
+    background: transparent;
+    color: inherit;
+    border-radius: 7px;
+    font: inherit;
+    padding: 6px 10px;
+    margin: 0;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  select,
+  input {
+    background: #303640;
+    max-width: 180px;
+    margin: 0;
+  }
+
+  input {
+    cursor: text;
+  }
+
+  button:hover,
+  button:focus-visible {
+    background: #363e49;
+  }
+
+  button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  button[aria-pressed="true"] {
+    background: #334c48;
+    color: var(--mint);
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--mint);
+  }
+
+  small {
+    color: var(--subtle);
+    font-size: 0.75rem;
+  }
+}
+
+.top,
+.bottom {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  padding-inline: 14px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.top {
+  top: 0;
+  height: 52px;
+  border-bottom: 1px solid #ffffff14;
+}
+
+.tabs {
+  display: flex;
+  margin-inline: auto;
+  padding: 3px;
+  background: #14171d;
+  border-radius: 10px;
+
+  button {
+    padding: 5px 18px;
+  }
+
+  button[aria-pressed="true"] {
+    background: var(--mint);
+    color: #12342e;
+    font-weight: 600;
+  }
+}
+
+.bottom {
+  bottom: 0;
+  height: 48px;
+  border-top: 1px solid #ffffff14;
+
+  > span {
+    color: var(--subtle);
+    flex: 1;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+
+  > small {
+    margin-inline-start: 12px;
+  }
+}
+
+.simulator {
+  display: flex;
+  gap: 14px;
+  color: var(--subtle);
+
+  select {
+    margin-inline-start: 8px;
+    color: var(--mint);
+  }
+}
+
+.pane {
+  position: absolute;
+  inset: 52px auto 48px 0;
+  z-index: 5;
+  background-color: #16191f;
+  background-image: radial-gradient(#ffffff18 1px, transparent 1px);
+  background-size: 18px 18px;
+
+  .divider {
+    position: absolute;
+    inset: 0 -4px 0 auto;
+    width: 8px;
+    background: #333943;
+    cursor: col-resize;
+    padding: 0;
+    touch-action: none;
+
+    &:hover {
+      background: var(--mint);
+    }
+  }
+}
+
+.graph {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.tools,
+.matches,
+.details,
+.dialog {
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid #ffffff1a;
+  border-radius: 12px;
+  box-shadow: 0 4px 18px #0003;
+}
+
+.tools {
+  display: flex;
+  align-self: start;
+  position: relative;
+  margin: 14px 14px 0;
+  z-index: 1;
+  max-width: calc(100% - 28px);
+
+  input {
+    min-width: 40px;
+    width: 140px;
+  }
+}
+
+.matches {
+  position: absolute;
+  top: 100%;
+  max-height: 40vh;
+  overflow: auto;
+
+  button {
+    display: block;
+  }
+}
+
+.scroll {
+  overflow: auto;
+  flex: 1;
+  cursor: grab;
+  touch-action: none;
+}
+
+.map {
+  position: relative;
+  margin-inline: auto;
+
+  > svg {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+
+    g {
+      color: #8391a5;
+    }
+
+    g[data-active="true"] {
+      color: var(--mint);
+    }
+
+    path {
+      stroke: currentcolor;
+    }
+
+    path:last-of-type {
+      fill: currentcolor;
+    }
+
+    text {
+      font: 12px system-ui;
+      fill: currentcolor;
+      stroke: #16191f;
+      stroke-width: 5px;
+      paint-order: stroke;
+    }
+  }
+
+  .board {
+    width: 146px;
+    height: 184px;
+    position: absolute;
+    border-radius: 10px;
+    border: 1px solid #ffffff26;
+    background: #282e37;
+    padding: 7px;
+    box-shadow: 0 5px 14px #0003;
+
+    > span,
+    small {
+      position: absolute;
+      inset: -25px 0 auto;
+      text-align: left;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
+
+    small {
+      inset: auto auto -23px 0;
+      color: var(--mint);
+    }
+
+    > div {
+      pointer-events: none;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    svg {
+      width: 100%;
+      height: 100%;
+    }
+
+    &[aria-current="true"] {
+      outline: 2px solid var(--mint);
+      color: var(--mint);
+    }
+  }
+}
+
+.details,
+.dialog {
+  padding: 16px;
+  line-height: 2;
+  max-height: 60vh;
+  overflow: auto;
+
+  button:first-child {
+    float: right;
+  }
+
+  button:last-child {
+    color: var(--mint);
+  }
+}
+
+.details {
+  margin: 12px;
+  max-height: 28vh;
+}
+
+.dialog::backdrop {
+  background: #080e1780;
+}
+
+.dialog {
+  width: min(380px, 92vw);
+  margin: auto;
+  color: var(--ink);
+
+  button:not(:first-child) {
+    display: block;
+    text-align: left;
+    width: 100%;
+    background: #313943;
+    margin-top: 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+
+    &:hover {
+      outline: 1px solid var(--mint);
+    }
+  }
+}
+
+@media (width <= 959px) {
+  .tabs button:last-child,
+  .bottom > small,
+  .bottom > span {
+    display: none;
+  }
+
+  .top,
+  .bottom {
+    padding-inline: 4px;
+    gap: 0;
+  }
+
+  .tabs {
+    order: -1;
+  }
+
+  .top select {
+    max-width: 96px;
+  }
+
+  .tabs button {
+    padding-inline: 10px;
+  }
+
+  .simulator label {
+    font-size: 0;
+  }
+
+  .simulator select {
+    font-size: 0.8125rem;
+  }
+}

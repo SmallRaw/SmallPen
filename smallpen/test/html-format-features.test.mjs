@@ -449,3 +449,141 @@ test("the App's shadow edits, eye buttons, mask and unmask save to the file", as
   page = await save(({ mod }) => [mod("Mask", [set("masked-group", null)])]);
   assert.match(page, /<div data-shape="group" data-name="Mask" class="left-\[400px\] w-\[64px\] h-\[64px\]">/);
 });
+
+test("custom results bind to page IDs and survive HTML round trips", async () => {
+  const value = "Menu; result: Accepted; result: 冻结%3D7%3B天=Home; result: Offline=Menu";
+  const home = (action) => `<body class="bg-[#ffffff]" data-click="${action}"></body>`;
+  const snapshot = await loadFiles(files(home(value)));
+  const page = encodePackage(snapshot).files.get("pages/Home.html");
+  assert.ok(page.includes(value), page);
+  const { prototypeConnections } = await import("@smallpen/core");
+  const screen = snapshot.entries["pages/Home"];
+  const { connections, issues } = prototypeConnections(snapshot, { screenId: screen.id });
+  assert.deepEqual(issues, []);
+  assert.equal(connections[0].result, "Accepted");
+  assert.deepEqual(connections[0].outcomes.map(o => [o.label, o.target.screenId]),
+    [["冻结=7;天", screen.id], ["Offline", snapshot.entries["pages/Menu"].id]]);
+  for (const invalid of ["Menu; result: =Home", "Menu; result: X=Gone",
+    "Menu; result: X; result: X=Menu", "back; result: X=Menu"]) {
+    assert.ok(errors(await checkPackageFiles(files(home(invalid)))).length, invalid);
+  }
+});
+
+test("interaction names round trip separately from layer names and results", async () => {
+  const click = "Menu; name: 退出%3B 50%25; result: Done; result: Retry=Home";
+  const body = (action) => `<body data-click="${action}" data-hover="back; name: Hover"></body>`;
+  const snapshot = await loadFiles(files(body(click)));
+  const page = encodePackage(snapshot).files.get("pages/Home.html");
+  assert.ok(page.includes(click), page);
+  assert.ok(page.includes('data-hover="back; name: Hover"'), page);
+  const { prototypeConnections } = await import("@smallpen/core");
+  const { connections, issues } = prototypeConnections(snapshot, { screenId: snapshot.entries["pages/Home"].id });
+  assert.deepEqual(issues, []);
+  assert.equal(connections.find(c => c.trigger === "click").label, "退出; 50%");
+  for (const invalid of ["Menu; name:", "Menu; name: A; name: B", "Menu; name: %XX", "Menu; name: a%0Ab"]) {
+    assert.ok(errors(await checkPackageFiles(files(body(invalid)))).length, invalid);
+  }
+});
+
+test("fixed scrolling survives saving a layer and clearing it in a variant", async () => {
+  const home = '<body><div data-name="Bar" class="w-[120px] h-[44px] fixed-scroll"></div></body>';
+  const component = `<sp-component name="Chip" props="State: pinned | plain">
+  <div class="w-[80px] h-[32px] fixed-scroll"></div>
+  <sp-variant when="State: plain" class="scroll-normal"></sp-variant>
+</sp-component>
+`;
+  const snapshot = await loadFiles(files(home, { "components/Chip.html": component }));
+  const written = encodePackage(snapshot).files;
+  assert.match(written.get("pages/Home.html"), /fixed-scroll/);
+  assert.match(written.get("components/Chip.html"), /when="State: plain" class="scroll-normal"/);
+  const { result, byName } = await decoded(home);
+  assert.deepEqual(errors(result), []);
+  assert.equal(byName("Bar")["fixed-scroll"], true);
+  const reset = await decoded(home.replace("fixed-scroll", "fixed-scroll scroll-normal"));
+  assert.deepEqual(errors(reset.result), []);
+  assert.equal(reset.byName("Bar")["fixed-scroll"], undefined);
+});
+
+test("SVG paint keeps alpha, width, alignment and style in either class order", async () => {
+  for (const stroke of ["stroke-[#123456cc] stroke-[4px]", "stroke-[4px] stroke-[#123456cc]"]) {
+    const home = `<body>
+  <svg data-name="Shape" class="w-[100px] h-[10px] fill-[#abcdef33] ${stroke} border-outside border-dashed">
+    <path d="M0 5 L100 5"></path>
+  </svg>
+</body>`;
+    const page = encodePackage(await loadFiles(files(home))).files.get("pages/Home.html");
+    for (const html of [home, page.match(/<body[^]*?<\/body>/)[0]]) {
+      const { result, byName } = await decoded(html);
+      assert.deepEqual(errors(result), []);
+      assert.deepEqual(byName("Shape").fills, [{ type: "solid", color: "#abcdef", opacity: 0.2 }]);
+      assert.deepEqual(byName("Shape").strokes, [{
+        type: "solid", color: "#123456", opacity: 0.8, width: 4, alignment: "outer", style: "dashed",
+      }]);
+    }
+  }
+});
+
+test("editable boolean groups keep ordered operands, editor settings and detailed strokes", async () => {
+  const exports = [{ type: "png", scale: 2, suffix: "@2x" }];
+  const grids = [{ type: "square", display: true, params: { size: 16, color: { color: "#111111", opacity: 0.2 } } }];
+  const stroke = { capStart: "round", capEnd: "line-arrow", dash: 6, gap: 3 };
+  for (const kind of ["union", "difference", "intersection", "exclude"]) {
+    const home = `<body data-background="#112233" data-pixel-grid-color="#334455" data-pixel-grid-opacity="0" data-grids='${JSON.stringify(grids)}'>
+  <div data-shape="group" data-name="Result" data-boolean="${kind}" data-locked="true" data-proportion-lock="true" data-exports='${JSON.stringify(exports)}' data-hide-fill-on-export="true" class="w-[140px] h-[80px]">
+    <div data-shape="rectangle" data-name="First" class="w-[100px] h-[80px]"></div>
+    <svg data-name="Second" data-stroke-details='[${JSON.stringify(stroke)}]' class="left-[40px] w-[100px] h-[80px] stroke-[#123456]">
+      <path d="M0 0 L100 0 L0 80 Z" fill-rule="evenodd"></path>
+    </svg>
+  </div>
+</body>`;
+    const html = encodePackage(await loadFiles(files(home))).files.get("pages/Home.html");
+    const { result, nodes, byName } = await decoded(html.match(/<body[^]*?<\/body>/)[0]);
+    assert.deepEqual(errors(result), []);
+    const page = result.values.get("pages/Home").presentations[0];
+    assert.equal(page.background, "#112233");
+    assert.equal(page["pixel-grid-color"], "#334455");
+    assert.equal(page["pixel-grid-opacity"], 0);
+    assert.deepEqual(nodes[page.rootId].grids, grids);
+    const group = byName("Result");
+    assert.equal(group["bool-type"], kind);
+    assert.deepEqual(group.children.map((id) => nodes[id].name), ["First", "Second"]);
+    assert.equal(group.locked, true);
+    assert.equal(group.proportionLock, true);
+    assert.equal(group["hide-fill-on-export"], true);
+    assert.deepEqual(group.exports, exports);
+    assert.equal(byName("Second").fillRule, "evenodd");
+    for (const [key, value] of Object.entries(stroke)) assert.equal(byName("Second").strokes[0][key], value);
+  }
+});
+
+test("boolean groups need a known operation and operands", async () => {
+  for (const [kind, code] of [["xor", "invalid_boolean_operation"], ["union", "invalid_boolean_group"]]) {
+    const { result } = await decoded(`<body><div data-shape="group" data-boolean="${kind}"></div></body>`);
+    assert(errors(result).some((issue) => issue.code === code));
+  }
+});
+
+test("local color and typography styles stay linked after the HTML is saved", async () => {
+  const color = { id: "color_primary", name: "Brand & ink", path: "Brand", paint: { type: "solid", color: "#112233" } };
+  const typography = { id: "typo_body", name: "Body", path: "Text", style: {
+    fontFamily: "Inter", fontId: "gfont-inter", fontSize: 16, fontStyle: "normal", fontVariantId: "regular",
+    fontWeight: 400, letterSpacing: 0, lineHeight: 1.4, textTransform: "none",
+  } };
+  const index = INDEX.replace("</head>", `<meta name="smallpen:color" content='${JSON.stringify(color).replaceAll("&", "&amp;")}'>
+<meta name="smallpen:typography" content='${JSON.stringify(typography)}'></head>`);
+  const home = `<body>
+    <p data-name="Title" data-typography="typo_body" data-fills-styles="color_primary" class="text-[#112233]">Hi</p>
+    <div data-shape="rectangle" data-name="Button" data-strokes-styles="color_primary" class="border border-[#112233] w-[24px] h-[32px]"></div>
+  </body>`;
+  const snapshot = await loadFiles(files(home, { "index.html": index }));
+  const encoded = encodePackage(snapshot).files;
+  const reopened = await loadFiles(encoded);
+  const assets = reopened.entries[reopened.manifest.entries.assets[0]];
+  assert.deepEqual(assets.colors, [color]);
+  assert.deepEqual(assets.typographies, [typography]);
+  const nodes = Object.values(reopened.entries["pages/Home"].presentations[0].nodes);
+  const title = nodes.find((node) => node.name === "Title");
+  assert.equal(title.textStyle.typographyRef, typography.id);
+  assert.equal(title.fills[0].colorRef, color.id);
+  assert.equal(nodes.find((node) => node.name === "Button").strokes[0].colorRef, color.id);
+});

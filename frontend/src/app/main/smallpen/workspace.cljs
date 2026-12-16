@@ -17,7 +17,7 @@
                                       workspace-state]]
    [app.main.smallpen.session :as local-session]
    [app.main.store :as st]
-   [app.util.i18n :as i18n :refer [tr]]
+   [app.util.i18n :refer [tr]]
    [beicon.v2.core :as rx]
    [clojure.string :as str]))
 
@@ -48,76 +48,10 @@
         ;; A full navigation also recovers a failed workspace bootstrap.
         (.replace js/location target)))))
 
-(defn- key-text
-  [k]
-  (if (keyword? k) (subs (str k) 1) (str k)))
-
-(defn- expand-design-system-refs
-  "Merge the compact wire form (\"compact-1\", web-projection.mjs
-  compactDesignSystemRefs) back into full component sample sources."
-  [{:keys [componentAxes componentBindings] :as refs}]
-  (if (not= "compact-1" (:format refs))
-    refs
-    (-> refs
-        (dissoc :componentAxes :componentBindings :format)
-        (update :componentSamples
-                (fn [samples]
-                  (mapv
-                   (fn [{:keys [ownerPackageId sources] :as compact}]
-                     (let [sample (-> compact
-                                      (dissoc :ownerPackageId :sources)
-                                      (assoc :axes (get componentAxes (keyword (:componentSetId compact)))))]
-                       (assoc sample :sources
-                              (into {}
-                                    (map (fn [[k item]]
-                                           (let [node-id (key-text k)]
-                                             [k (cond-> {:kind "component-sample"
-                                                         :componentId (:componentSetId sample)
-                                                         :variantId (:variantId sample)
-                                                         :ownerPackageId ownerPackageId
-                                                         :nodeId (or (:nodeId item) node-id)
-                                                         :displayNodeId node-id
-                                                         :combinationId (:combinationId sample)
-                                                         :combinationLabel (:combinationLabel sample)
-                                                         :familyName (:familyName sample)
-                                                         :selection (:selection sample)
-                                                         :occurrencePath (when (:occurrence item) node-id)
-                                                         :bindings (into {}
-                                                                         (map (fn [[field index]]
-                                                                                [field (nth componentBindings index)]))
-                                                                         (:bindings item))}
-                                                  (:allCombinations sample)
-                                                  (assoc :allCombinations true)
-
-                                                  (not (:occurrence item))
-                                                  (assoc :overrideNodeId nil)
-
-                                                  (and (:occurrence item) (some? (:overrideNodeId item)))
-                                                  (assoc :overrideNodeId (:overrideNodeId item)))])))
-                                    sources))))
-                   samples))))))
-
-(defn- with-design-system-refs
-  "The Background serves the generated Design System page data on its own
-  route; merge it into the snapshot the projection reads."
-  [snapshot]
-  (if (and (get-in snapshot [:runtime :designSystemRefsDeferred])
-           (some? (get-in snapshot [:runtime :designSystemPage])))
-    (-> (request (str "/v1/design-system-refs?revision="
-                      (js/encodeURIComponent (str (:revision snapshot)))
-                      "&locale="
-                      (js/encodeURIComponent (str i18n/*current-locale*))))
-        (.then (fn [{:keys [designSystemRefs designSystemPage]}]
-                 (-> snapshot
-                     (assoc-in [:runtime :designSystemRefs]
-                               (expand-design-system-refs designSystemRefs))
-                     (assoc-in [:runtime :designSystemTree] designSystemPage)))))
-    (js/Promise.resolve snapshot)))
-
 (defn workspace
   []
   (or @workspace-promise
-      (let [pending (.then (request "/v1/workspace") with-design-system-refs)]
+      (let [pending (request "/v1/workspace")]
         (reset! workspace-promise pending)
         (.catch pending
                 (fn [cause]
@@ -172,26 +106,6 @@
                   ;; the discarded `.catch` promise as an unhandled rejection.
                   nil))
         pending)))
-
-(defn figma-paste
-  "Figma's clipboard HTML as shapes to paste: {:objects :selected :losses}.
-  The Background reads the layers (nothing is written); the App projects
-  them with the Package's fonts and pastes them like copied shapes."
-  [html]
-  (-> (request "/v1/figma/paste" #js {:method "POST"
-                                      :headers #js {"content-type" "text/html"}
-                                      :body html})
-      (.then (fn [{:keys [nodes rootIds nodeIds losses]}]
-               (-> (workspace)
-                   (.then (fn [snapshot]
-                            (assoc (projection/project-fragment snapshot nodes rootIds nodeIds)
-                                   :losses losses))))))))
-
-(defn workspace-snapshot
-  "Public handle to the memoized Package workspace snapshot promise
-  (DSE-008). Rejects like the internal boot when the Package cannot load."
-  []
-  (workspace))
 
 (defn snapshot-result
   [f]

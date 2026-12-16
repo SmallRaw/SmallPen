@@ -167,74 +167,70 @@ export async function gateFiles(packagePath, accepted, files, check) {
   const changed = changedPaths(accepted, files);
   const candidate = new Map([...files].filter(([path]) => isPackagePath(path)));
   const rejected = new Map();
-  const acceptedVersion = async (path) => acceptedBytes(packagePath, accepted, path);
-  const without = async (map, path) => {
-    const next = new Map(map);
-    const bytes = await acceptedVersion(path);
-    if (bytes === undefined) next.delete(path);
-    else next.set(path, bytes);
-    return next;
+  const restore = async (map, path) => {
+    const bytes = await acceptedBytes(packagePath, accepted, path);
+    if (bytes === undefined) map.delete(path);
+    else map.set(path, bytes);
   };
   const errorsOf = async (map) => (await check(map)).issues.filter((issue) => issue.severity === "error");
   let last = await check(candidate);
   let errors = last.issues.filter((issue) => issue.severity === "error");
   for (let round = 0; errors.length && round <= changed.length; round += 1) {
-    // A changed file is to blame for its errors when its accepted content
-    // has fewer: an error it inherits from another change does not count.
-    // Every change is tried, so a page whose errors a component's revert
-    // also clears (a part or component renamed) is that change's victim.
-    const open = changed.filter((path) => !rejected.has(path)).slice(0, 24);
-    const cleared = new Map();
-    for (const path of open) {
-      const trial = await errorsOf(await without(candidate, path));
-      cleared.set(path, { trial, gone: minus(errors, trial) });
+    // Probe the remaining edits against the same candidate. A diagnostic
+    // can disappear from a page when the page goes back, or when a shared
+    // Token/component it uses goes back. Prefer the upstream edit. If two
+    // peers explain the same error, it cannot establish blame for either.
+    const open = changed.filter((path) => !rejected.has(path));
+    // For a large edit, test the named files and their likely dependencies
+    // first. All other changes form one trial: if restoring that group
+    // also clears an error, attribution of that error stays unresolved.
+    const named = new Set(errors.map((issue) => issue.file));
+    const probes = open.length <= 24 ? open : open
+      .filter((path) => named.has(path) || sharedFirst(path) < 4 || !candidate.has(path))
+      .sort((left, right) => Number(named.has(right)) - Number(named.has(left)) || sharedFirst(left) - sharedFirst(right))
+      .slice(0, 24);
+    const trials = new Map();
+    const causes = new Map();
+    for (const path of probes) {
+      const reverted = new Map(candidate);
+      await restore(reverted, path);
+      const trial = await errorsOf(reverted);
+      const gone = minus(errors, trial);
+      if (!gone.length) continue;
+      trials.set(path, { gone, remaining: trial.length });
+      const rank = sharedFirst(path);
+      for (const issue of gone) {
+        const key = said(issue);
+        const cause = causes.get(key);
+        if (!cause || rank < cause.rank) causes.set(key, { rank, path });
+        else if (rank === cause.rank && cause.path !== path) cause.path = undefined;
+      }
     }
-    const upstream = (left, right) => sharedFirst(left) < sharedFirst(right) || (sharedFirst(left) === sharedFirst(right) && left < right);
-    const blamed = open.filter((path) => {
-      const mine = cleared.get(path).gone.filter((issue) => issue.file === path);
-      if (!mine.length) return false;
-      const victim = mine.every((issue) => open.some((other) =>
-        other !== path && upstream(other, path) && cleared.get(other).gone.some((item) => said(item) === said(issue))));
-      return !victim;
-    });
-    if (blamed.length) {
-      for (const path of blamed) {
-        const { gone } = cleared.get(path);
-        // Its own errors, and the ones it causes in other files (pages that
-        // use what it changed).
-        const own = gone.filter((issue) => issue.file === path);
-        const elsewhere = gone.filter((issue) => issue.file !== path).map((issue) => ({ ...issue, causedBy: path }));
-        rejected.set(path, [...own, ...elsewhere]);
-        const bytes = await acceptedVersion(path);
-        if (bytes === undefined) candidate.delete(path);
-        else candidate.set(path, bytes);
+    if (probes.length < open.length && trials.size) {
+      const reverted = new Map(candidate);
+      for (const path of open) {
+        if (!probes.includes(path)) await restore(reverted, path);
       }
-    } else {
-      // The errors come from another file's change (a Token or component
-      // removed, a page renamed). The change whose accepted content clears
-      // the most of them goes back, one per round; on a tie, shared files
-      // (tokens.css, index.html, components, assets) go first.
-      const order = changed
-        .filter((path) => !rejected.has(path))
-        .sort((left, right) => sharedFirst(left) - sharedFirst(right) || (left < right ? -1 : 1));
-      let next = order[0];
-      let remaining;
-      for (const path of order.slice(0, 16)) {
-        const trial = await errorsOf(await without(candidate, path));
-        if (trial.length < (remaining ?? errors).length) {
-          remaining = trial;
-          next = path;
-        }
+      for (const issue of minus(errors, await errorsOf(reverted))) causes.delete(said(issue));
+    }
+
+    const blamed = [];
+    let indirect;
+    let fewest = errors.length;
+    for (const [path, { gone, remaining }] of trials) {
+      const attributable = gone.filter((issue) => causes.get(said(issue))?.path === path);
+      if (attributable.some((issue) => issue.file === path)) blamed.push(path);
+      else if (attributable.length && remaining < fewest) {
+        indirect = path;
+        fewest = remaining;
       }
-      if (!next) break;
-      // The errors it causes are the ones that go away with it.
-      const key = (issue) => `${issue.file}\0${issue.line}\0${issue.column}\0${issue.code}\0${issue.message}`;
-      const left = new Set((remaining ?? []).map(key));
-      const caused = remaining ? errors.filter((issue) => !left.has(key(issue))) : errors;
-      rejected.set(next, caused.map((issue) => ({ ...issue, causedBy: next })));
-      const bytes = await acceptedVersion(next);
-      if (bytes === undefined) candidate.delete(next);
-      else candidate.set(next, bytes);
+    }
+    if (!blamed.length && indirect) blamed.push(indirect);
+    if (!blamed.length) break;
+    for (const path of blamed) {
+      const issues = trials.get(path).gone.map((issue) => issue.file === path ? issue : { ...issue, causedBy: path });
+      rejected.set(path, issues);
+      await restore(candidate, path);
     }
     last = await check(candidate);
     errors = last.issues.filter((issue) => issue.severity === "error");
@@ -245,13 +241,13 @@ export async function gateFiles(packagePath, accepted, files, check) {
       : !files.has(path)
         ? "deleted"
         : "modified";
+  const remaining = changed.filter((path) => !rejected.has(path));
   return {
     changed,
-    accepted: changed.filter((path) => !rejected.has(path)),
     rejected: [...rejected].map(([path, issues]) => ({ path, change: kind(path), issues })),
-    candidate,
-    // What the accepted version holds once the rejected files go back.
-    summary: last.summary,
+    ...(errors.length
+      ? { accepted: [], unresolved: remaining }
+      : { accepted: remaining, candidate, summary: last.summary }),
   };
 }
 

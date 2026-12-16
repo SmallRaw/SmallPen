@@ -3,7 +3,6 @@ import {
   closestComponentVariant,
   findComponentVariant,
 } from "./components-domain.mjs";
-import { resolveContext } from "./contexts.mjs";
 import { fail } from "./errors.mjs";
 import {
   OVERRIDE_FIELDS,
@@ -929,7 +928,7 @@ export function projectComponentVariant(product, variant, options = {}) {
     : variant.nodes;
   const projected = projectNodes(sourceNodes, product, {
     ...options,
-    context: resolveContext(product, options.foundation, options.context ?? {}),
+    context: {},
     allowPreviewFallback: false,
   });
   reflowProjection(projected.nodes, variant.rootId);
@@ -946,11 +945,7 @@ export function projectScreen(product, screenId, options = {}) {
       screenId,
     });
   }
-  const context = resolveContext(
-    product,
-    options.foundation,
-    options.context ?? {},
-  );
+  const context = {};
   const projected = projectNodes(presentation.nodes, product, {
     allowPreviewFallback: options.allowPreviewFallback === true,
     context,

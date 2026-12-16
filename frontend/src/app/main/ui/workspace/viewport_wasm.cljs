@@ -1004,9 +1004,10 @@
            :objects base-objects
            :zoom zoom}])
 
-       (when show-selection-handlers?
+       (when (or show-selection-handlers?
+                 (and show-prototypes? (smallpen/enabled?) (not show-text-editor?)))
          [:g.selection-handlers {:clipPath "url(#clip-handlers)"}
-          (when-not text-editing?
+          (when (and show-selection-handlers? (not text-editing?))
             (if (and editing-shape path-editing?)
               [:> path-editor* {:shape editing-shape
                                 :state edit-path-state

@@ -6,6 +6,7 @@
 //         cache, and read when something renders them. A process cache keeps
 //         the last decoded state, so an unchanged package is not read again.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -331,30 +332,54 @@ async function snapshotOfState(packagePath, state, textFiles, assets) {
 // --- Drafts ---------------------------------------------------------------
 
 // A draft is a page kept outside the package for review (view, export or
-// check with --draft). While one is laid over a package, reads in this
-// process see it as one more page file; nothing about it is cached,
-// remembered or written, so the package never holds it.
-const draftOverlays = new Map();
+// check with --draft). Keep overlays local to the current read, including
+// nested async calls. Standalone consumers can still install a process overlay.
+const draftOverlays = new AsyncLocalStorage({ defaultValue: new Map() });
+
+export async function withDraftScope(read) {
+  const overlays = new Map();
+  try {
+    return await draftOverlays.run(overlays, read);
+  } finally {
+    // A worker or timer created by this read can outlive the request.
+    overlays.clear();
+  }
+}
 
 export async function overlayDraft(locator, draft) {
   const key = await realpath(resolve(locator));
-  draftOverlays.set(key, { path: draft.path, bytes: Buffer.from(draft.bytes) });
+  draftOverlays.getStore().set(key, { path: draft.path, bytes: Buffer.from(draft.bytes) });
   return key;
 }
 
 export function draftOverlay(packagePath) {
-  return draftOverlays.get(packagePath);
+  return draftOverlays.getStore().get(packagePath);
+}
+
+function cloneCachedSnapshot(cached) {
+  const base = cached.snapshot;
+  const copy = {
+    ...base,
+    entries: structuredClone(base.entries),
+    manifest: structuredClone(base.manifest),
+    blobs: cached.state.blobs.clone(),
+  };
+  Object.defineProperty(copy, "files", { value: cached.textFiles, enumerable: false });
+  Object.defineProperty(copy, "assets", { value: cached.assets, enumerable: false });
+  Object.defineProperty(copy, "warnings", { value: cached.state.warnings, enumerable: false });
+  return copy;
 }
 
 // Opens a package. Unchanged files (same stats) reuse the decoded state
 // from memory; only changed packages are read and decoded again.
 export async function openSnapshot(packagePath, options = {}) {
-  const draft = draftOverlays.get(packagePath);
+  const draft = draftOverlay(packagePath);
   const stats = await statPackageFiles(packagePath);
   const signature = statSignature(stats);
   const cached = !options.identity && !draft && processCache.get(packagePath);
   if (cached && cached.signature === signature) {
-    return snapshotOfState(packagePath, cached.state, cached.textFiles, cached.assets);
+    cached.snapshot ??= await snapshotOfState(packagePath, cached.state, cached.textFiles, cached.assets);
+    return cloneCachedSnapshot(cached);
   }
   const textFiles = new Map();
   let textBytes = 0;
@@ -370,7 +395,9 @@ export async function openSnapshot(packagePath, options = {}) {
   const assetPaths = new Map([...stats].map(([path, info]) => [path, info.absolute]));
   const { state, snapshot } = await decodeSnapshot(packagePath, sortedText, assets, { identity: options.identity, assetPaths });
   if (!options.identity && !draft) {
-    processCache.set(packagePath, { signature, state, textFiles: sortedText, assets, assetMemo: assets });
+    const entry = { signature, state, snapshot, textFiles: sortedText, assets, assetMemo: assets };
+    processCache.set(packagePath, entry);
+    return cloneCachedSnapshot(entry);
   }
   return snapshot;
 }

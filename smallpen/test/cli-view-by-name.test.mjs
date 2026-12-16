@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -8,8 +8,9 @@ import { pageHtml } from "./helpers/named.mjs";
 
 const cli = new URL("../apps/cli/bin/smallpen.mjs", import.meta.url);
 
-async function run(args, expected = 0) {
+async function run(args, expected = 0, cwd) {
   const child = spawn(process.execPath, [cli.pathname, ...args], {
+    cwd,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "",
@@ -125,4 +126,69 @@ test("view by name lists issues by name and names what it cannot find", async ()
   assert.equal(two.error.code, "too_many_view_targets");
   const tokenIssues = await run(["view", path, "--tokens", "--as", "issues", "--json"], 1);
   assert.equal(tokenIssues.error.code, "issues_not_for_tokens");
+});
+
+test("page PNGs retain the image for every page in a batch", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "smallpen-page-images-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "demo.smallpen");
+  await cp((await designed()).path, path, { recursive: true });
+  await writeFile(join(path, "pages/Small.html"), pageHtml('<body class="w-[240px] h-[140px]"></body>'));
+
+  const args = ["view", path, "--pages", "--as", "png"];
+  const { items } = await run(args);
+  assert.equal(items.length, 2);
+  assert.equal(new Set(items.map(item => item.output)).size, 2);
+  for (const item of items) {
+    const png = await readFile(item.output);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [item.width, item.height]);
+  }
+
+  const directory = join(await realpath(root), "review files", "pages");
+  const retained = [...args, "--output", "review files/pages"];
+  const first = await run(retained, 0, root);
+  assert.deepEqual(first.items.map(item => item.page), items.map(item => item.page));
+  assert.deepEqual(first.items.map(item => item.output), [
+    join(directory, "page-0001.png"), join(directory, "page-0002.png"),
+  ]);
+  for (const [index, item] of first.items.entries()) {
+    assert.deepEqual(await readFile(item.output), await readFile(items[index].output));
+  }
+
+  await writeFile(first.items[0].output, "old preview");
+  await writeFile(join(directory, "notes.txt"), "keep");
+  const again = await run(retained, 0, root);
+  assert.deepEqual(again.items, first.items);
+  assert.deepEqual(await readFile(again.items[0].output), await readFile(items[0].output));
+  assert.deepEqual((await readdir(directory)).sort(), ["notes.txt", "page-0001.png", "page-0002.png"]);
+  assert.equal(await readFile(join(directory, "notes.txt"), "utf8"), "keep");
+});
+
+test("batch PNG output rejects a file as its directory", async (t) => {
+  const { path } = await designed();
+  const root = await mkdtemp(join(tmpdir(), "smallpen-page-output-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "preview.png");
+  await writeFile(file, "keep");
+  const result = await run(["view", path, "--pages", "--as", "png", "--output", file], 1);
+  assert.equal(result.error.code, "invalid_output_directory");
+  assert.equal(await readFile(file, "utf8"), "keep");
+});
+
+test("page text lists only the selected platform and uses its own outline", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "smallpen-page-platform-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "demo.smallpen");
+  await cp((await designed()).path, path, { recursive: true });
+  await writeFile(join(path, "pages/Home.html"), pageHtml("<body></body>"));
+  await writeFile(join(path, "pages/Tasks/Board.mobile.html"), pageHtml(
+    '<body class="w-[360px] h-[800px]"><div data-name="Mobile toolbar" class="w-[300px] h-[40px]"></div></body>', { depth: 2 }));
+
+  const mobile = await run(["view", path, "--pages", "--platform", "mobile"]);
+  assert.equal(mobile.target.pages, 1);
+  assert.match(mobile.text, /Board — mobile 360×800\n\s+Mobile toolbar/);
+  assert.doesNotMatch(mobile.text, /desktop|Home|Sidebar/);
+  const absent = await run(["view", path, "--pages", "--platform", "tablet"]);
+  assert.equal(absent.target.pages, 0);
+  assert.equal(absent.text, "(no pages)");
 });

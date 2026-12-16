@@ -3,11 +3,10 @@
 ;; file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 (ns frontend-tests.smallpen.shell-test
-  "SmallPen hooks in the app shell: routing adapter, routes and the DS page
-  commit gate."
+  "SmallPen hooks in the app shell: routing adapter, routes and the commit
+  gate."
   (:require
    [app.common.uuid :as uuid]
-   [app.main.data.workspace.shapes :as-alias dwsh]
    [app.main.router :as rt]
    [app.main.smallpen.edit-policy :as policy]
    [app.main.smallpen.routing :as sprt]
@@ -19,7 +18,7 @@
    [potok.v2.core :as ptk]))
 
 (def ^:private test-routes
-  #{:workspace :viewer :smallpen-home :smallpen-design-system})
+  #{:workspace :viewer :smallpen-home})
 
 (def ^:private local-location
   #js {:search "?screen=workspace&file-id=old&smallpen-backend=http%3A%2F%2F127.0.0.1%3A43130&smallpen-package=session-2"})
@@ -60,10 +59,7 @@
 (t/deftest smallpen-screens-use-the-query-route-contract
   (let [router (rt/create routes/routes)]
     (t/is (= :smallpen-home
-             (get-in (rt/match router "?screen=smallpen-home") [:data :name])))
-    (t/is (= "f1"
-             (get-in (rt/match router "?screen=smallpen-design-system&file-id=f1")
-                     [:params :query :file-id])))))
+             (get-in (rt/match router "?screen=smallpen-home") [:data :name])))))
 
 (t/deftest redirect-rules
   (let [match (fn [screen] {:data {:name screen}})]
@@ -98,25 +94,22 @@
   (let [options (#'rasterizer/bitmap-resize-options 1024 768 "medium")]
     (t/is (= 768 (unchecked-get options "resizeHeight")))))
 
-;; --- DS page commit gate
+;; --- Commit gate
 
 (def ^:private page-id   #uuid "5e110000-0000-4000-8000-000000000001")
 (def ^:private source-id #uuid "5e110000-0000-4000-8000-000000000002")
-(def ^:private deco-id   #uuid "5e110000-0000-4000-8000-000000000003")
 
-(defn- ds-file
+(defn- smallpen-file
   [& {:keys [smallpen?] :or {smallpen? true}}]
   {:data
    (cond-> {:pages [page-id]
             :pages-index
             {page-id
              {:id page-id
-              :plugin-data {:smallpen {"design-system-page" true}}
+              :plugin-data {:smallpen {"components-page" true}}
               :objects
-              {uuid/zero {:id uuid/zero :type :frame :shapes [deco-id]}
-               deco-id   {:id deco-id :type :frame :shapes [source-id]}
-               source-id {:id source-id :type :rect
-                          :plugin-data {:smallpen {"design-system" "source"}}}}}}}
+              {uuid/zero {:id uuid/zero :type :frame :shapes [source-id]}
+               source-id {:id source-id :type :rect}}}}}
      smallpen? (assoc :plugin-data {:smallpen {"package-id" "p"}}))})
 
 (defn- modify
@@ -124,66 +117,14 @@
   {:type :mod-obj :page-id page-id :id id
    :operations (mapv (fn [attr] {:type :set :attr attr :val 1}) attrs)})
 
-(def ^:private propagation ::dwsh/update-shapes-buffer)
-
 (t/deftest gate-skips-files-that-are-not-smallpen-projections
-  (t/is (nil? (policy/commit-block-reason (ds-file :smallpen? false)
-                                          [{:type :del-obj :page-id page-id :id source-id}]))))
-
-(t/deftest gate-treats-propagation-reflow-as-bookkeeping
-  (let [file (ds-file)]
-    (t/is (= :position (policy/commit-block-reason file [(modify source-id :x :y)])))
-    (t/is (nil? (policy/commit-block-reason file [(modify source-id :x :y)] propagation))
-          "layout reflow moves children while tokens propagate")
-    (t/is (= :decoration (policy/commit-block-reason file [(modify deco-id :width :height)])))
-    (t/is (nil? (policy/commit-block-reason file [(modify deco-id :width :height :selrect)]
-                                            propagation))
-          "hugging containers resize while tokens propagate")
-    (t/is (= :structure (policy/commit-block-reason file [(modify source-id :layout-gap)])))
-    (t/is (nil? (policy/commit-block-reason file [(modify source-id :layout-gap)] propagation))
-          "spacing tokens write layout values")))
-
-(t/deftest gate-still-rejects-real-edits-during-propagation
-  (let [file (ds-file)]
-    (t/is (= :decoration (policy/commit-block-reason file [(modify deco-id :fills)] propagation)))
-    (t/is (= :structure (policy/commit-block-reason file [(modify source-id :layout)] propagation)))
-    (t/is (= :structure (policy/commit-block-reason
-                         file [{:type :del-obj :page-id page-id :id source-id}] propagation)))))
-
-;; A Product shows its Foundation's Token Cells and token sets, which belong
-;; to the Foundation: editing them in the Product is refused up front, with
-;; its own message, while theme switching stays allowed.
-(t/deftest gate-refuses-foundation-cells-and-token-sets
-  (let [set-id   #uuid "5e110000-0000-4000-8000-000000000010"
-        token-id #uuid "5e110000-0000-4000-8000-000000000011"
-        file     (-> (ds-file)
-                     (assoc-in [:data :pages-index page-id :objects source-id
-                                :plugin-data :smallpen "design-system-ref"]
-                               (js/JSON.stringify #js {:readOnly true}))
-                     (assoc-in [:data :plugin-data :smallpen "foundation-tokens"]
-                               (js/JSON.stringify
-                                (clj->js {:ids [(str set-id) (str token-id)]
-                                          :sets ["base" "theme/dark"]}))))]
-    (t/is (= :foundation (policy/commit-block-reason file [(modify source-id :fills)])))
-    (t/is (nil? (policy/commit-block-reason file [(modify source-id :position-data)])))
-    (t/is (= :foundation (policy/commit-block-reason
-                          file [{:type :set-token :set-id set-id :token-id token-id
-                                 :attrs {:value "#000000"}}])))
-    (t/is (= :foundation (policy/commit-block-reason
-                          file [{:type :move-token-set :from-path ["theme" "dark"]
-                                 :to-path ["dark"] :before-path nil}])))
-    (t/is (nil? (policy/commit-block-reason
-                 file [{:type :set-token :set-id (uuid/next) :token-id (uuid/next)
-                        :attrs {:value "#000000"}}]))
-          "the Product's own token sets stay editable")
-    (t/is (nil? (policy/commit-block-reason
-                 file [{:type :set-tokens-status :theme-ids [] :set-ids [set-id]}])))
-    (t/is (string? (policy/blocked-message :foundation)))))
+  (t/is (nil? (policy/commit-block-reason (smallpen-file :smallpen? false)
+                                          [{:type :del-page :id page-id}]))))
 
 (t/deftest gate-refuses-page-changes-on-generated-pages
   (let [components-id #uuid "5e110000-0000-4000-8000-000000000004"
         normal-id     #uuid "5e110000-0000-4000-8000-000000000005"
-        file          (-> (ds-file)
+        file          (-> (smallpen-file)
                           (assoc-in [:data :pages-index components-id]
                                     {:id components-id
                                      :plugin-data {:smallpen {"components-page" true}}
@@ -192,7 +133,6 @@
                                     {:id normal-id :objects {}}))
         rename        (fn [id] {:type :mod-page :id id :name "Renamed"})]
     (t/is (= :generated-page (policy/commit-block-reason file [(rename components-id)])))
-    (t/is (= :generated-page (policy/commit-block-reason file [(rename page-id)])))
     (t/is (= :generated-page (policy/commit-block-reason
                               file [{:type :del-page :id components-id}])))
     (t/is (= :generated-page (policy/commit-block-reason
@@ -208,7 +148,7 @@
         group-id      #uuid "5e110000-0000-4000-8000-000000000008"
         main-id       #uuid "5e110000-0000-4000-8000-000000000009"
         decoration    {:smallpen {"components-page" "decoration"}}
-        file          (assoc-in (ds-file) [:data :pages-index components-id]
+        file          (assoc-in (smallpen-file) [:data :pages-index components-id]
                                 {:id components-id
                                  :plugin-data {:smallpen {"components-page" true}}
                                  :objects
@@ -236,15 +176,6 @@
     (t/is (nil? (policy/commit-block-reason file [(edit main-id :x :y)]))
           "variant mains move freely")))
 
-(t/deftest drawing-is-blocked-only-on-ds-pages
-  (let [file-id (uuid/next)
-        state   {:current-file-id file-id
-                 :current-page-id page-id
-                 :files {file-id (ds-file)}}]
-    (t/is (policy/drawing-blocked? state :rect))
-    (t/is (not (policy/drawing-blocked? state :comments)))
-    (t/is (not (policy/drawing-blocked? (assoc state :current-page-id (uuid/next)) :rect)))))
-
 ;; Scenario: a component dropped from Assets is instantiated from its main,
 ;; plugin-data included. The copy must not keep the main's SmallPen
 ;; identity: its layout offset moved the dropped instance on save. A main
@@ -268,9 +199,9 @@
                          :plugin-data {:smallpen {"node-id" "node_card_instance"
                                                   "screen-id" "scr_a"
                                                   "presentation-id" "pres_a"}}}}
-        result    (policy/without-copied-identity (ds-file) [copy child main restored])]
+        result    (policy/without-copied-identity (smallpen-file) [copy child main restored])]
     (t/is (= [{} {} main-data (:plugin-data (:obj restored))]
              (mapv #(get-in % [:obj :plugin-data]) result)))
     (t/is (= [copy child]
-             (policy/without-copied-identity (ds-file :smallpen? false) [copy child]))
+             (policy/without-copied-identity (smallpen-file :smallpen? false) [copy child]))
           "plain Penpot files are untouched")))

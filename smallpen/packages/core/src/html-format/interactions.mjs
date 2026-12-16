@@ -112,6 +112,33 @@ export function parseInteraction(value, trigger) {
     const name = (colon === -1 ? optionText : optionText.slice(0, colon)).trim().toLowerCase();
     const optionValue = colon === -1 ? "" : optionText.slice(colon + 1).trim();
     switch (name) {
+      case "name": {
+        let label;
+        try { label = decodeURIComponent(optionValue); }
+        catch { return { error: "invalid percent escape in interaction name" }; }
+        if (interaction.label !== undefined || !label || label !== label.trim() || /[\r\n]/.test(label))
+          return { error: "use one nonempty, single-line interaction name" };
+        interaction.label = label;
+        break;
+      }
+      case "result": {
+        if (kind !== "navigate" || !["click", "after-delay"].includes(trigger))
+          return { error: "result needs a click or delay that goes to a page" };
+        const split = optionValue.indexOf("=");
+        let label, destination;
+        try {
+          label = decodeURIComponent((split < 0 ? optionValue : optionValue.slice(0, split)).trim());
+          if (split >= 0) destination = decodeURIComponent(optionValue.slice(split + 1).trim());
+        } catch { return { error: "invalid percent escape in result" }; }
+        if (!label.trim() || label !== label.trim() || destination === "" ||
+            interaction.result === label || interaction.outcomes?.some(item => item.label === label))
+          return { error: "use distinct, nonempty result names and pages" };
+        if (split < 0) {
+          if (interaction.result) return { error: "only one default result is allowed" };
+          interaction.result = label;
+        } else (interaction.outcomes ??= []).push({ label, destination });
+        break;
+      }
       case "delay": {
         if (trigger !== "after-delay") return { error: "delay works with data-after-delay only" };
         const ms = duration(optionValue);
@@ -192,10 +219,20 @@ export function formatInteraction(interaction, lookups, path) {
     parts.push(url);
   } else if (kind === "navigate") {
     parts.push(lookups.page(interaction.destination, path));
+    const escape = value => value.replace(/[%=;\n\r]/g, char => encodeURIComponent(char));
+    if (interaction.result) parts.push("result: " + escape(interaction.result));
+    for (const { label, destination } of interaction.outcomes ?? [])
+      parts.push("result: " + escape(label) + "=" + escape(lookups.page(destination, path)));
   } else if (OVERLAY_PREFIX[kind]) {
     if (kind === "close-overlay" && !interaction.destination) parts.push("close-overlay");
     else parts.push(`${OVERLAY_PREFIX[kind]}:${lookups.page(interaction.destination, path)}`);
   } else throw lookups.unsupported(`${path}: ${kind} links have no SmallPen HTML form`);
+  if (interaction.label !== undefined) {
+    const label = interaction.label;
+    if (typeof label !== "string" || !label || label !== label.trim() || /[\r\n]/.test(label))
+      throw lookups.unsupported(`${path}: use a nonempty, single-line interaction name`);
+    parts.splice(1, 0, "name: " + label.replace(/[%;]/g, char => encodeURIComponent(char)));
+  }
   if (trigger === "after-delay" && (interaction.delay ?? DEFAULT_DELAY) !== DEFAULT_DELAY) parts.push(`delay: ${interaction.delay}ms`);
   if (kind === "open-overlay" || kind === "toggle-overlay") {
     const position = interaction["overlay-pos-type"] ?? "center";

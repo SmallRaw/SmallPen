@@ -185,7 +185,7 @@
     i/svg))
 
 (defn is-shape? [type]
-  (contains? #{:shape :rect :circle :text :path :frame :group} type))
+  (contains? #{:shape :rect :circle :text :path :frame :group :image :bool :svg-raw} type))
 
 (defn parse-entry [{:keys [redo-changes] :as entry}]
   (->> (sp-history/paired-undo-changes entry)

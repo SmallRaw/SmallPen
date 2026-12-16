@@ -22,20 +22,7 @@ import { option, options } from "./args.mjs";
 import { packageOwners, screenById } from "./design-helpers.mjs";
 
 export async function readableWorkspace(packagePath) {
-  const resolution = await resolveWorkspace(packagePath);
-  if (resolution.status === "ready") return resolution.workspace;
-  if (resolution.conflicts.every(({ degraded }) => degraded === true)) {
-    return {
-      foundation: resolution.foundation,
-      libraries: resolution.libraries ?? [],
-      product: resolution.product,
-    };
-  }
-  throw new SmallPenError(
-    "repair_required",
-    "SmallPen workspace requires dependency Repair",
-    { conflicts: resolution.conflicts },
-  );
+  return (await resolveWorkspace(packagePath)).workspace;
 }
 
 export async function tokenWorkspace(packagePath, args = []) {
@@ -159,41 +146,21 @@ export function tokenUnder(path, prefix) {
 }
 
 // Each Token's value under the other theme options, where it differs.
-export async function optionValuesFor(packagePath, args, items, { context, libraries }) {
-  const raw = await readableWorkspace(packagePath);
-  const chosen = options(args, "--theme");
+export function optionValuesFor(workspace, items, context) {
   return tokenOptionValues(
-    raw.foundation ?? raw.product,
+    workspace.foundation ?? workspace.product,
     items.map((item) => ({ path: item.token.path, value: item.value })),
     (path) => {
-      const group = path.split("/")[0];
-      const selected = selectTokenThemes(
-        { foundation: raw.foundation, product: raw.product },
-        [...chosen.filter((theme) => theme.split("/")[0] !== group), path],
-      );
+      const selected = selectTokenThemes(workspace, [path]);
       return new Map(
         listEffectiveTokens(selected.product, {
           context,
           foundation: selected.foundation,
-          libraries,
+          libraries: workspace.libraries,
         }).map((item) => [item.token.path, item.value]),
       );
     },
   );
-}
-
-// A located component (made in the App on a page) by "Path / Name" or name.
-export function findLocatedComponent(workspace, name) {
-  const normal = (text) => String(text).split("/").map((part) => part.trim().toLowerCase()).filter(Boolean).join("/");
-  const wanted = normal(name);
-  for (const owner of packageOwners(workspace))
-    for (const component of owner.domain.locatedComponents?.values() ?? []) {
-      if (wanted !== normal([component.path, component.name].filter(Boolean).join("/")) && wanted !== normal(component.name)) continue;
-      const screen = screenById(owner, component.screenId);
-      const presentation = screen?.presentations.find(({ id }) => id === component.presentationId);
-      if (presentation) return { component, screen, presentation, name: component.name };
-    }
-  return undefined;
 }
 
 // Instances expose the descendants of their selected variants. Read their
@@ -245,12 +212,6 @@ export async function nameTargetArgs(packagePath, args, { every = false } = {}) 
     ];
   }
   if (component !== undefined) {
-    const located = findLocatedComponent(workspace, component);
-    if (located)
-      return [
-        "--screen-id", located.screen.id, "--presentation-id", located.presentation.id, "--node-id",
-        element !== undefined ? pageElementForRead(workspace, located.screen, located.presentation, element, located.component.mainNodeId) : located.component.mainNodeId,
-      ];
     const lookups = {
       foundation: workspace.foundation !== workspace.product ? workspace.foundation : undefined,
       libraries: workspace.libraries ?? [],

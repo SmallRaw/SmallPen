@@ -24,7 +24,6 @@
    [app.main.smallpen.runtime :as sp-runtime]
    [app.main.smallpen.session :as session]
    [app.main.smallpen.sync :as sp-sync]
-   [app.main.smallpen.token-import :as token-import]
    [app.main.smallpen.workspace :as sp-workspace]
    [app.main.store :as st]
    [app.util.i18n :refer [tr]]
@@ -1075,16 +1074,6 @@
                          (rx/push! stream (commit-event :source :remote))
                          (settle! timer))))))))
 
-(t/deftest token-import-applies-against-the-reviewed-revision
-  (t/is (= "rev-server" (#'token-import/review-revision {:revision "rev-server"} "rev-local")))
-  (t/is (= "rev-local" (#'token-import/review-revision {} "rev-local")))
-  (t/is (= (tr "smallpen.tokens.import.stale-review")
-           (#'token-import/apply-error-message
-            (ex-info "stale" {:type :smallpen-backend :code :stale_revision :status 409}))))
-  (t/is (= "Bad document"
-           (#'token-import/apply-error-message
-            (ex-info "Bad document" {:type :smallpen-backend :status 422})))))
-
 (defn- fake-session-storage
   []
   (let [items (atom {})]
@@ -1136,9 +1125,9 @@
         (unchecked-set js/globalThis "sessionStorage" previous)
         (restore)))))
 
-;; Scenario: a path edit on the Design System board. Penpot reports the
-;; copy's page-absolute geometry, so the commit carries the layout offset
-;; its tree is drawn with; other edits are sent unchanged.
+;; Scenario: a shape edit on a generated page. Penpot reports the copy's
+;; page-absolute geometry, so the commit carries the layout offset its tree
+;; is drawn with; other edits are sent unchanged.
 (t/deftest generated-page-edits-carry-their-layout-offset
   (let [file-id  (uuid/next)
         page-id  (uuid/next)
@@ -1149,7 +1138,7 @@
                           {:data
                            {:pages-index
                             {page-id
-                             {:plugin-data {:smallpen {"design-system-page" true}}
+                             {:plugin-data {:smallpen {"components-page" true}}
                               :objects
                               {copy-id {:id copy-id
                                         :plugin-data {:smallpen {"layout-offset" "500 -12.5"}}}
@@ -1157,7 +1146,7 @@
                                          :plugin-data {:smallpen {"node-id" "node_plain"}}}}}}}}}}
         changes  [{:type :mod-obj :id copy-id :page-id page-id :operations []}
                   {:type :mod-obj :id plain-id :page-id page-id :operations []}
-                  {:type :add-obj :id copy-id :page-id page-id :obj {}}]
+                  {:type :del-obj :id copy-id :page-id page-id}]
         result   (smallpen/with-layout-offsets state changes)]
     (t/is (= {:x 500 :y -12.5} (:smallpen-layout-offset (first result))))
     (t/is (= (rest changes) (rest result)))

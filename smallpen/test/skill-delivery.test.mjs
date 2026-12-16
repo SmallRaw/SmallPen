@@ -11,6 +11,9 @@ const root = new URL("../", import.meta.url).pathname;
 const cli = join(root, "apps/cli/bin/smallpen.mjs");
 
 test("CLI discovery returns a readable independent Skill for either design workflow", async () => {
+  const { stdout: schema } = await exec(process.execPath, [cli, "schema", "commands", "--json"]);
+  const { contractRevision } = JSON.parse(schema);
+  assert.match(contractRevision, /^[a-f0-9]{64}$/);
   for (const flags of [[], ["--full"]]) {
     const { stdout } = await exec(process.execPath, [cli, "help", "skills", "--json", ...flags]);
     const discovery = JSON.parse(stdout);
@@ -21,14 +24,16 @@ test("CLI discovery returns a readable independent Skill for either design workf
     assert.match(content, /^---\nname: smallpen-ui-design\n/);
     const version = JSON.parse(await readFile(join(root, "apps/cli/package.json"))).version;
     assert.ok(content.includes(`cli-version: "${version}"`));
+    assert.ok(content.includes(`cli-contract-revision: "${contractRevision}"`));
     assert.equal(dirname(skill.path), skill.directory);
   }
 });
 
-test("the npm CLI contains the same generated Skill as the independently installable directory", async (context) => {
+test("the npm CLI contains the same Skill as the independently installable directory", async (context) => {
   const temporary = await mkdtemp(join(tmpdir(), "smallpen-skill-delivery-"));
   context.after(() => rm(temporary, { recursive: true, force: true }));
-  await exec(process.execPath, [join(root, "scripts/build-skills.mjs")]);
+  const { cp } = await import("node:fs/promises");
+  await cp(join(root, "skills/smallpen-ui-design"), join(root, "apps/cli/skills/smallpen-ui-design"), { recursive: true });
   const { stdout } = await exec("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", temporary], {
     cwd: join(root, "apps/cli"),
   });

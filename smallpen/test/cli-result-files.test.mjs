@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   cp,
   mkdir,
@@ -9,12 +9,13 @@ import {
   readdir,
   realpath,
   rm,
+  stat,
   symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -234,6 +235,41 @@ test("old CLI files are removed after 30 minutes; fresh, active and unrelated fi
   assert.ok(await readFile(second.output));
   assert.ok(await readFile(retained));
   assert.equal(await readFile(unrelated, "utf8"), "keep me");
+});
+
+test("expired temporary Token exports are removed while active and retained exports survive", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "smallpen-token-retention-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const env = { TMPDIR: root, TEMP: root, TMP: root };
+  const args = ["token", "export", fileURLToPath(fixture), "--json"];
+  const exported = (await run(args, root, env)).value;
+  if (process.platform !== "win32")
+    assert.equal((await stat(exported.files[0].file)).mode & 0o777, 0o600 & ~process.umask());
+  const retained = (await run([...args, "--output", join(root, "retained")], root, env)).value;
+  const results = join(exported.directory, "..");
+  const id = randomUUID();
+  const legacy = join(results, `tokens-${id}`);
+  const unrelated = join(results, `tokens-${randomUUID()}`);
+  await mkdir(legacy);
+  await mkdir(unrelated);
+  await writeFile(join(legacy, "light.css"), ":root {}");
+  await writeFile(join(unrelated, "notes.txt"), "keep");
+  const old = new Date(Date.now() - 31 * 60 * 1000);
+  for (const path of [exported.files[0].file, exported.directory, retained.files[0].file, retained.directory,
+    join(legacy, "light.css"), legacy, join(unrelated, "notes.txt"), unrelated]) {
+    await utimes(path, old, old);
+  }
+  const prefix = basename(exported.directory).replace(/-tokens$/, "");
+  const marker = join(results, `${prefix}-owner-${process.pid}.json`);
+  await writeFile(marker, "");
+  await run(["version", "--json"], root, env);
+  await assert.rejects(readdir(legacy), { code: "ENOENT" });
+  assert.ok(await readFile(exported.files[0].file));
+  await rm(marker);
+  await run(["version", "--json"], root, env);
+  await assert.rejects(readdir(exported.directory), { code: "ENOENT" });
+  assert.ok(await readFile(retained.files[0].file));
+  assert.equal(await readFile(join(unrelated, "notes.txt"), "utf8"), "keep");
 });
 
 test("concurrent exports all succeed with separate matching PNGs in the same folder", async (t) => {

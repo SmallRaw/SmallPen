@@ -382,43 +382,7 @@ export function applySetDefaultScreen(snapshot, operation, inverseOperations) {
   };
 }
 
-export function applySetFoundationDependency(snapshot, operation, inverseOperations) {
-  if (snapshot.manifest.role !== "product") {
-    fail(
-      "foundation_dependency_requires_product",
-      "Only a Product Package can select a Foundation dependency",
-    );
-  }
-  const dependency = requireRecord(
-    operation.dependency,
-    "invalid_dependency",
-    "set-foundation-dependency requires dependency",
-  );
-  if (
-    Object.keys(dependency).some(
-      (field) => !["activeThemeIds", "packageId", "path"].includes(field),
-    ) ||
-    typeof dependency.packageId !== "string" ||
-    !dependency.packageId.startsWith("pkg_") ||
-    typeof dependency.path !== "string"
-  ) {
-    fail(
-      "invalid_dependency",
-      "Foundation dependency requires packageId and relative path (and optional activeThemeIds)",
-    );
-  }
-  inverseOperations.unshift({
-    dependency: structuredClone(snapshot.manifest.dependencies[0]),
-    type: "set-foundation-dependency",
-  });
-  snapshot.manifest.dependencies = [structuredClone(dependency)];
-  return {
-    affectedIds: [dependency.packageId],
-    entries: ["manifest.json"],
-  };
-}
-
-function dtcgTokenLocation(snapshot, tokenIdOrPath, byPath = false) {
+function tokenLocation(snapshot, tokenIdOrPath, byPath = false) {
   const token = byPath
     ? [...snapshot.domain.tokens.values()].find(
         (candidate) => candidate.path === tokenIdOrPath,
@@ -426,48 +390,19 @@ function dtcgTokenLocation(snapshot, tokenIdOrPath, byPath = false) {
     : snapshot.domain.tokens.get(tokenIdOrPath);
   if (!token) fail("missing_token", `Token does not exist: ${tokenIdOrPath}`);
   const root = snapshot.entries[token.filePath];
-  if (Array.isArray(root?.sets) && Array.isArray(root?.themes)) {
-    for (const tokenSet of root.sets) {
-      const definition = tokenSet.tokens.find(({ id }) => id === token.id);
-      if (definition) {
-        return {
-          definition,
-          entry: token.filePath,
-          format: "penpot",
-          token,
-        };
-      }
-    }
-    fail("missing_token_path", `Token path does not exist: ${token.path}`);
+  for (const tokenSet of root?.sets ?? []) {
+    const definition = tokenSet.tokens.find(({ id }) => id === token.id);
+    if (definition) return { definition, entry: token.filePath, token };
   }
-  let parent = root;
-  const segments = token.path.split(".");
-  for (const segment of segments.slice(0, -1)) {
-    parent = ownValue(parent, segment);
-  }
-  const definition = ownValue(parent, segments.at(-1));
-  if (!isRecord(definition)) {
-    fail("missing_token_path", `Token path does not exist: ${token.path}`);
-  }
-  return {
-    definition,
-    entry: token.filePath,
-    key: segments.at(-1),
-    parent,
-    token,
-  };
+  fail("missing_token_path", `Token path does not exist: ${token.path}`);
 }
 
 export function applySetTokenValue(snapshot, operation, inverseOperations) {
-  // Penpot-format libraries allow the same token name in several sets, so a
-  // path-only lookup is ambiguous; prefer the permanent tokenId and fall back
-  // to the path for DTCG documents and legacy callers.
   const location =
     typeof operation.tokenId === "string" && operation.tokenId.length > 0
-      ? dtcgTokenLocation(snapshot, operation.tokenId, false)
-      : dtcgTokenLocation(snapshot, operation.path, true);
+      ? tokenLocation(snapshot, operation.tokenId, false)
+      : tokenLocation(snapshot, operation.path, true);
   restoreEntryInverse(snapshot, "tokens", location.entry, inverseOperations);
-  location.definition[location.format === "penpot" ? "value" : "$value"] =
-    structuredClone(operation.value);
+  location.definition.value = structuredClone(operation.value);
   return { affectedIds: [location.token.id], entries: [location.entry] };
 }

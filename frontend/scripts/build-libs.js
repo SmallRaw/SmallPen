@@ -52,8 +52,6 @@ const config = {
   alias: {
     "smallpen-stroke-geometry":
       "../smallpen/packages/core/src/stroke-geometry.mjs",
-    "smallpen-token-authoring":
-      "../smallpen/packages/core/src/token-authoring.mjs",
   },
   bundle: true,
   format: "esm",

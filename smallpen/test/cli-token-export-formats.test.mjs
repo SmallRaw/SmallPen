@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -86,3 +86,62 @@ for (const format of [undefined, "flat"]) {
     assert.deepEqual(actual, expected);
   });
 }
+
+test("CSS export preserves its source package, including every theme block", async (t) => {
+  const { root, path } = await project(t);
+  const css = ':root { --color-page: #ffffff; }\n:root[data-appearance="dark"] { --color-page: #000000; }\n';
+  const source = join(path, "tokens.css");
+  await writeFile(source, css);
+  const outputs = [path];
+  if (process.platform !== "win32") {
+    const alias = join(root, "package-link");
+    await symlink(path, alias);
+    const retained = join(root, "retained");
+    await mkdir(retained);
+    await symlink(source, join(retained, "tokens.css"));
+    outputs.push(alias, retained);
+  }
+  for (const directory of outputs) {
+    const result = await run(["token", "export", path, "--format", "css", "--output", directory], 1);
+    assert.equal(result.error.code, "token_output_inside_package");
+    assert.equal(await readFile(source, "utf8"), css);
+  }
+  const revision = (await run(["check", path])).revision;
+  const review = await run(["token", "export", path, "--output", join(path, "review")]);
+  assert.deepEqual(JSON.parse(await readFile(review.files[0].file)), { color: { page: "#000000" } });
+  assert.equal((await run(["check", path])).revision, revision);
+});
+
+test("Token export protects package assets before writing any theme file", async (t) => {
+  const { root, path } = await project(t);
+  const css = ':root[data-mode="light"] { --color-page: #ffffff; }\n:root[data-mode="dark"] { --color-page: #000000; }\n';
+  await writeFile(join(path, "tokens.css"), css);
+  const args = ["token", "export", path, "--by", "mode", "--output"];
+  const assets = join(path, "assets");
+  const rejected = await run([...args, assets], 1);
+  assert.equal(rejected.error.code, "token_output_inside_package");
+  await assert.rejects(access(join(assets, "light.json")), { code: "ENOENT" });
+
+  const retained = join(root, "theme-files");
+  await mkdir(retained);
+  if (process.platform !== "win32") {
+    const alias = join(retained, "dark.json");
+    await symlink(join(path, "tokens.css"), alias);
+    assert.equal((await run([...args, retained], 1)).error.code, "token_output_inside_package");
+    await assert.rejects(access(join(retained, "light.json")), { code: "ENOENT" });
+    await rm(alias);
+  }
+  const result = await run([...args, retained]);
+  assert.equal(result.files.length, 2);
+  assert.deepEqual(JSON.parse(await readFile(join(retained, "dark.json"))), { color: { page: "#000000" } });
+});
+
+test("retained Token exports honor umask and keep an existing file's permissions", { skip: process.platform === "win32" }, async (t) => {
+  const { root, path } = await project(t);
+  const args = ["token", "export", path, "--output", join(root, "output")];
+  const { files } = await run(args);
+  assert.equal((await stat(files[0].file)).mode & 0o777, 0o666 & ~process.umask());
+  await chmod(files[0].file, 0o660);
+  await run(args);
+  assert.equal((await stat(files[0].file)).mode & 0o777, 0o660);
+});

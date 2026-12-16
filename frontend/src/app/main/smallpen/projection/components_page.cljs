@@ -19,7 +19,6 @@
                                                     project-variant-shapes
                                                     variant-container?
                                                     variant-properties]]
-   [app.main.smallpen.projection.pages :refer [presentation-page-name]]
    [app.main.smallpen.projection.styles :refer [board-text-metrics
                                                 project-text-content]]
    [cuerdas.core :as str]))
@@ -287,36 +286,6 @@
        (filter :id)
        (mapv (juxt :id identity))))
 
-(defn- located-components
-  "Components defined on a screen (their main lives on that screen's page),
-  in Package order."
-  [snapshot]
-  (->> (component-entries snapshot)
-       (remove #(sequential? (:componentSets %)))
-       (filterv :id)))
-
-(defn- located-page-name
-  [snapshot {:keys [screenId presentationId]}]
-  (some (fn [screen]
-          (when (= (:id screen) screenId)
-            (some #(when (= (:id %) presentationId)
-                     (presentation-page-name screen %))
-                  (:presentations screen))))
-        (map #(lookup (:entries snapshot) %)
-             (get-in snapshot [:manifest :entries :screens]))))
-
-(defn- located-card
-  [snapshot component x y]
-  (let [name  (str (:name component))
-        page  (tr "smallpen.components-page.located-page"
-                  (or (located-page-name snapshot component) "—"))
-        width (max 220 (+ 32 (label-width name 14)) (+ 32 (label-width page matrix-label-size)))]
-    {:width width
-     :height 64
-     :box {:x x :y y :width width :height 64}
-     :labels [(matrix-label name (+ x 16) (+ y 12) :size 14 :weight 600)
-              (matrix-label page (+ x 16) (+ y 36) :muted? true)]}))
-
 (defn- flowed
   "Items built by `build` (fn [item x y]) at the places a greedy row flow
   gives them, and the y below the last row."
@@ -326,14 +295,12 @@
      :end-y (if (seq items) end-y y)}))
 
 (defn components-page-layout
-  "The Components page from top to bottom: a header, one section per
+  "The Components page from top to bottom: a header and one section per
   component category with its Component Sets flowed in rows (both in
-  Package order; sets without a category come last), and a section of
-  cards for the components defined on screens. Positions are derived from
-  the Package on every projection and never stored."
+  Package order; sets without a category come last). Positions are derived
+  from the Package on every projection and never stored."
   [snapshot]
   (let [sets      (ordered-component-sets snapshot)
-        located   (located-components snapshot)
         category  #(let [value (str/trim (str (or (:category (second %)) "")))]
                      (when-not (str/blank? value) value))
         by-name   (->> (group-by category sets)
@@ -351,11 +318,11 @@
                    (matrix-label (tr "smallpen.components-page.summary"
                                      (count sets)
                                      (reduce + (map #(count (:variants (second %))) sets))
-                                     (count located))
+                                     0)
                                  0 48 :size 13 :muted? true)
                    (matrix-label (tr "smallpen.components-page.edit-note") 0 72 :size 13 :muted? true)
                    (matrix-label (tr "smallpen.components-page.theme-note") 0 96 :size 13 :muted? true)]
-        {:keys [sections y]}
+        {:keys [sections]}
         (reduce (fn [{:keys [y] :as acc} [name sets]]
                   (let [title  (or name (tr "smallpen.components-page.uncategorized"))
                         blocks (flowed (map sized sets)
@@ -370,22 +337,10 @@
                                  :blocks (:items blocks)})
                         (assoc :y (+ (:end-y blocks) page-section-gap)))))
                 {:sections [] :y 200}
-                by-name)
-        cards     (when (seq located)
-                    (flowed (map #(assoc (located-card snapshot % 0 0) :component %) located)
-                            (fn [{:keys [component]} x y]
-                              (assoc (located-card snapshot component x y) :component component))
-                            0 (+ y 100) width 16))]
+                by-name)]
     {:header header
      :sections sections
-     :blocks (vec (mapcat :blocks sections))
-     :located (when cards
-                {:labels [(matrix-label (tr "smallpen.components-page.located-title") 0 y
-                                        :size 22 :weight 600)
-                          (matrix-label (tr "smallpen.components-page.located-note") 0 (+ y 40)
-                                        :size 13 :muted? true)]
-                 :rule {:x 0 :y (+ y 64) :width width :height 1}
-                 :cards (:items cards)})}))
+     :blocks (vec (mapcat :blocks sections))}))
 
 (defn- variant-container-shape
   "The board Penpot draws around the variants of one Component Set: the
@@ -526,11 +481,10 @@
 
 (defn- components-page-decorations
   "The locked label groups of the Components page, one per page part: the
-  header, each category section (its title, a rule and one group of labels
-  per Component Set) and the located components with their cards. They sit
-  beside the variant containers, never inside them, and are never written
-  back to the Package."
-  [snapshot page-id {:keys [header sections located]}]
+  header and each category section (its title, a rule and one group of
+  labels per Component Set). They sit beside the variant containers, never
+  inside them, and are never written back to the Package."
+  [snapshot page-id {:keys [header sections]}]
   (let [labels (fn [key labels]
                  (map-indexed (fn [index label]
                                 (fn [parent]
@@ -546,36 +500,23 @@
                                           name parent rect fill stroke)]))
         rule   (fn [key rect]
                  (box (str key "/rule") (tr "smallpen.components-page.divider") rect "#c9ccd4" nil))]
-    (cond-> [(decoration-group page-id "header" (tr "smallpen.components-page.title")
-                               uuid/zero (labels "header" header))]
-      :always
-      (into (map (fn [{:keys [key name blocks] :as section}]
-                   (decoration-group
-                    page-id key name uuid/zero
-                    (concat (labels key (:labels section))
-                            [(rule key (:rule section))]
-                            (map (fn [{:keys [component-id component-set] :as block}]
-                                   (fn [parent]
-                                     (decoration-group
-                                      page-id (str "set/" component-id)
-                                      (tr "smallpen.components-page.labels-layer"
-                                          (:name component-set))
-                                      parent
-                                      (labels (str "set/" component-id) (:labels block)))))
-                                 blocks))))
-                 sections))
-
-      (some? located)
-      (conj (decoration-group
-             page-id "located" (tr "smallpen.components-page.located-title") uuid/zero
-             (concat (labels "located" (:labels located))
-                     [(rule "located" (:rule located))]
-                     (mapcat (fn [{:keys [component] :as card}]
-                               (let [key (str "located/" (:id component))]
-                                 (cons (box key (str (:name component)) (:box card)
-                                            "#ffffff" "#d1d5db")
-                                       (labels key (:labels card)))))
-                             (:cards located))))))))
+    (into [(decoration-group page-id "header" (tr "smallpen.components-page.title")
+                             uuid/zero (labels "header" header))]
+          (map (fn [{:keys [key name blocks] :as section}]
+                 (decoration-group
+                  page-id key name uuid/zero
+                  (concat (labels key (:labels section))
+                          [(rule key (:rule section))]
+                          (map (fn [{:keys [component-id component-set] :as block}]
+                                 (fn [parent]
+                                   (decoration-group
+                                    page-id (str "set/" component-id)
+                                    (tr "smallpen.components-page.labels-layer"
+                                        (:name component-set))
+                                    parent
+                                    (labels (str "set/" component-id) (:labels block)))))
+                               blocks))))
+               sections))))
 
 (defn project-components-page
   "One synthetic page holding the main instance of every Component Set variant.

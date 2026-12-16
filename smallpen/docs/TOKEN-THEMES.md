@@ -227,31 +227,14 @@ For a Product file, project one Penpot tokens-lib:
 
 For a self-contained Package the library projects as it is today.
 
-Generated Design System page (Penpot): `createWorkspaceRuntime(product,
-{foundation})` rebuilds the Product's runtime so `runtime.designSystemRefs`
-holds the Foundation's sets first, then the Product's, the combinations of
-both libraries' themes, and resolved values; the Foundation's sets are active
-per the Product's selection. Foundation Cells are `readOnly: true`,
-`writable: false`, `ownerPackageId` = the Foundation, and keyed
-`<foundation packageId>:<tokenId>`. A Product theme that repeats a Foundation
-theme id or group/name is left out with a `design_system_theme_conflict`
-diagnostic. The background server builds it on every commit and on every
-read of the page data, so a Foundation change shows without reopening the
-Product; a build failure falls back to the Product's own Cells with
-`design_system_foundation_unavailable`. Runtime ids of the Product do not
-change. `GET /v1/workspace` leaves `runtime.designSystemRefs` and
-`runtime.reverseDesignSystem` out and sets `runtime.designSystemRefsDeferred`;
-the page reads its data from `GET /v1/design-system-refs` (optional
-`revision`, answered with 409 `stale_revision` when it is not the current
-one, and `combination`, which keeps that combination's Cells and samples and
-those shown for all combinations). The answer is in the compact wire form
-`format: "compact-1"` (apps/background/src/web-projection.mjs
-`compactDesignSystemRefs`): each sample node's source keeps only its own
-fields, and the Web merges the sample's fields back. Background JSON answers
-and the Web host's bundles are compressed (br or gzip) when the client
-accepts it. Libraries travel without either field. A
-Component Set whose bound Tokens resolve alike in every combination gets one
-sample per variant with `combinationId: null` and `allCombinations: true`.
+Generated Design System page (CLI): `createWorkspaceRuntime(product,
+{foundation})` builds `runtime.designSystemRefs` on demand for `smallpen view
+--design-system` / `--components`. Web workspaces omit `designSystemRefs`
+entirely; component inspection in Web uses `GET /v1/ui/ds-workbench`.
+Background JSON answers and the Web host's bundles are compressed (br or gzip)
+when the client accepts it. A Component Set whose bound Tokens resolve alike in
+every combination gets one sample per variant with `combinationId: null` and
+`allCombinations: true`.
 
 Design System workbench and canvas (core): pass the Foundation as
 `options.foundation` to `enumerateWorkbenchCombinations`,

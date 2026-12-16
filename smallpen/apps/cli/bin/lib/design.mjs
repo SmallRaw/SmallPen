@@ -1,14 +1,11 @@
 import { createHash } from "node:crypto";
+import { extname } from "node:path";
 import {
-  buildDesignSystemPage,
   canonicalJSON,
   createSemanticTree,
-  createWorkspaceRuntime,
-  designSystemPageOptions,
   elementPath,
-  expandDesignSystemPage,
   findComponent,
-  locatedFamilySource,
+  listEffectiveTokens,
   variantLabel,
 } from "@smallpen/core";
 import {
@@ -73,61 +70,7 @@ function nameDiagnostics(diagnostics = [], projection) {
   });
 }
 
-async function designSystemProjection(workspace, args, part) {
-  const { foundation, libraries, product } = workspace;
-  const runtime = await createWorkspaceRuntime(product, { foundation });
-  const refs = { ...(runtime.designSystemRefs ?? {}) };
-  const locale = option(args, "--locale") ?? "en";
-  const sources = { foundation, libraries, locale };
-  if (part?.tokenPrefix)
-    refs.specimens = Object.fromEntries(
-      Object.entries(refs.specimens ?? {}).filter(([, specimen]) =>
-        tokenUnder(specimen.path, part.tokenPrefix),
-      ),
-    );
-  if (part?.only === "tokens") {
-    refs.componentSamples = [];
-    refs.families = [];
-  }
-  if (part?.componentSetIds) {
-    refs.componentSamples = (refs.componentSamples ?? []).filter((sample) =>
-      part.componentSetIds.includes(sample.componentSetId),
-    );
-    refs.families = [];
-  }
-  const page = buildDesignSystemPage(refs, runtime.designSystem ?? {}, {
-    ...designSystemPageOptions(product, sources),
-    transparentComponents: part?.only !== "tokens",
-    ...(part
-      ? {
-          only: part.only,
-          minWidth: part.only === "tokens" ? 1400 : 0,
-          minColumns: 1,
-          ...(part.allVariants
-            ? { allVariantsOf: new Set(part.componentSetIds) }
-            : {}),
-        }
-      : {}),
-  });
-  const tree = expandDesignSystemPage(page, refs, {
-    locatedNodes: (family) => locatedFamilySource(product, family, sources),
-  });
-  return tree;
-}
-
 export async function designForCommand(workspace, args) {
-  if (flag(args, "--design-system")) {
-    const projection = await designSystemProjection(workspace, args);
-    return {
-      projection,
-      tree: createSemanticTree(workspace.product, projection),
-      selection: {
-        designSystem: true,
-        locale: option(args, "--locale") ?? "en",
-        ...themeSettings(workspace).selection,
-      },
-    };
-  }
   return selectedDesign(workspace, designSelector(args), {
     componentId: option(args, "--component-id"),
     packageId: option(args, "--package-id"),
@@ -185,8 +128,8 @@ export async function designCommand(packagePath, args, override, suppliedWorkspa
     } : {}),
   };
   if (flag(args, "--evidence")) {
-    const prefix = option(args, "--output");
-    if (flag(args, "--base64") && !prefix) return {
+    const output = option(args, "--output");
+    if (flag(args, "--base64") && !output) return {
       ...receipt, renderHash: design.render.renderHash, semanticTree: design.tree,
       specification: inspectionText(report), wireframe: localWireframe(design),
       image: { imageBase64: Buffer.from(design.render.bytes).toString("base64"),
@@ -194,10 +137,13 @@ export async function designCommand(packagePath, args, override, suppliedWorkspa
         width: design.render.width, height: design.render.height,
         mimeType: "image/png", renderHash: design.render.renderHash },
     };
-    const path = (kind, extension) => prefix ? `${prefix}${kind ? `.${kind}` : ""}.${extension}` : artifactPath(kind || "render", extension);
-    const imagePath = await writeAtomic(path("", "png"), design.render.bytes);
-    const specPath = await writeAtomic(path("spec", "txt"), inspectionText(report));
-    const wireframePath = await writeAtomic(path("wireframe", "txt"), localWireframe(design));
+    // Accept the same PNG filename as a single-image export, or a shared stem.
+    const namedPng = output && extname(output).toLowerCase() === ".png";
+    const prefix = namedPng ? output.slice(0, -4) : output;
+    const image = namedPng ? output : prefix ? `${prefix}.png` : artifactPath("render", "png");
+    const imagePath = await writeAtomic(image, design.render.bytes);
+    const specPath = await writeAtomic(prefix ? `${prefix}.spec.txt` : artifactPath("spec", "txt"), inspectionText(report));
+    const wireframePath = await writeAtomic(prefix ? `${prefix}.wireframe.txt` : artifactPath("wireframe", "txt"), localWireframe(design));
     const regions = [];
     const viewport = design.layoutSnapshot.viewport;
     const scale = numberOption(args, "--scale") ?? 1;
@@ -360,38 +306,117 @@ export async function designCommand(packagePath, args, override, suppliedWorkspa
 }
 
 
-// A design-system style sheet (Tokens, components, variants) as a
-// wireframe or PNG.
+// Compact sheet layout for component variants or token lists (PNG / wireframe).
+function buildCompactSheet(items, { title, transparent = true, preview } = {}) {
+  const PAD = 24, GAP = 24, LABEL_H = 20, MAX_ROW = 960;
+  const nodes = {};
+  const children = [];
+  let seq = 0;
+  const addText = (x, y, w, text, size = 12, weight = 600) => {
+    const id = `node_sheet_${++seq}`;
+    nodes[id] = {
+      id, name: text, type: "TEXT", x, y, width: w, height: LABEL_H, children: [],
+      fills: [{ color: "#334155", type: "solid" }],
+      text, textStyle: { fontFamily: "Source Sans Pro", fontSize: size, fontWeight: weight, lineHeight: 1.3 },
+    };
+    children.push(id);
+  };
+  let x = PAD, y = PAD, rowH = 0, maxX = PAD + 160;
+  if (title) { addText(PAD, y, 400, title, 16, 700); y += 32; }
+  for (const item of items) {
+    const w = Math.max(120, Math.ceil(item.width ?? 120));
+    const h = Math.max(24, Math.ceil(item.height ?? 40));
+    const cellH = (item.label ? LABEL_H + 6 : 0) + h;
+    if (x > PAD && x + w > MAX_ROW) { x = PAD; y += rowH + GAP; rowH = 0; }
+    let iy = y;
+    if (item.label) { addText(x, iy, Math.max(w, 160), item.label, 12, 600); iy += LABEL_H + 6; }
+    if (item.source) {
+      const boxId = `node_sheet_${++seq}`;
+      const prefix = `${boxId}::`;
+      for (const [cid, child] of Object.entries(item.source.nodes)) {
+        nodes[prefix + cid] = {
+          ...structuredClone(child), id: prefix + cid,
+          children: (child.children ?? []).map((g) => prefix + g),
+          ...(cid === item.source.rootId ? { x: 0, y: 0 } : {}),
+        };
+      }
+      nodes[boxId] = { id: boxId, name: item.label ?? "Sample", type: "FRAME", x, y: iy, width: w, height: h, fills: [], children: [prefix + item.source.rootId] };
+      children.push(boxId);
+    } else if (item.swatch) {
+      const boxId = `node_sheet_${++seq}`;
+      nodes[boxId] = { id: boxId, name: item.label, type: "RECTANGLE", x, y: iy, width: w, height: h, cornerRadius: 6, fills: [{ color: item.swatch, type: "solid" }], children: [] };
+      children.push(boxId);
+    }
+    x += w + GAP;
+    rowH = Math.max(rowH, cellH);
+    maxX = Math.max(maxX, x - GAP + PAD);
+  }
+  const rootId = "node_sheet_root";
+  const height = Math.max(80, y + rowH + PAD);
+  nodes[rootId] = {
+    id: rootId, name: title ?? "Sheet", type: "FRAME", x: 0, y: 0, width: maxX, height,
+    fills: transparent ? [] : [{ color: "#f8fafc", type: "solid" }], children,
+  };
+  return { nodes, rootId, ...(preview ? { preview } : {}) };
+}
+
 export async function sheetDesign(args, workspace, part, target) {
+  const selector = designSelector(args);
   let projection;
-  if (part?.allVariants) {
-    // Named component previews use the same owner, themes and context as
-    // individual definition reads, including unused dependency components.
-    const { owner, set } = findComponent(workspace.product, option(args, "--component") ?? target.component, workspace);
-    const selector = designSelector(args);
-    const classification = set.variants.some((variant) => Object.values(variant.nodes).some((node) => node.instance))
-      ? "Composite" : "Primitive";
+  if (part?.only === "tokens") {
+    const items = listEffectiveTokens(workspace.product, workspace)
+      .filter((item) => !part.tokenPrefix || tokenUnder(item.token.path, part.tokenPrefix))
+      .map((item) => ({
+        label: `${item.token.path}: ${typeof item.value === "string" ? item.value : JSON.stringify(item.value)}`,
+        width: 180, height: item.token.type === "color" ? 44 : 24,
+        swatch: item.token.type === "color" && /^#[0-9a-f]{3,8}$/i.test(String(item.value)) ? String(item.value) : undefined,
+      }));
+    projection = buildCompactSheet(items, { title: "Tokens", transparent: false });
+  } else {
+    const sets = part?.allVariants
+      ? [findComponent(workspace.product, option(args, "--component") ?? target.component, workspace)]
+      : [...workspace.product.domain.componentSets.values()]
+          .filter((s) => !part?.componentSetIds || part.componentSetIds.includes(s.id))
+          .map((set) => ({ owner: workspace.product, set }));
     let context;
-    const componentSamples = set.variants.map((variant, variantIndex) => {
-      const design = selectedDesign(workspace, selector, {
-        componentId: set.id, packageId: owner.manifest.packageId, variantId: variant.id,
+    const items = [];
+    const components = [];
+    for (const { owner, set } of sets) {
+      const chosen = part?.allVariants ? set.variants : set.variants.slice(0, 1);
+      const propsOf = (v) => Object.fromEntries((set.axes ?? []).map((a) => [a.name, v.selection?.[a.id]]));
+      components.push({
+        component: set.name,
+        mode: part?.allVariants ? "all-variants" : "representative",
+        shownVariants: chosen.length,
+        totalVariants: set.variants.length,
+        shownSamples: chosen.length,
+        totalSamples: set.variants.length,
+        omittedVariants: set.variants.slice(chosen.length).map(propsOf),
+        backdrops: [],
       });
-      context ??= design.projection.context;
-      return {
-        componentSetId: set.id, familyName: set.name, axes: set.axes, classification,
-        variantId: variant.id, variantIndex, selection: variant.selection,
-        rootId: design.projection.rootId, nodes: design.projection.nodes,
-        combinationIndex: 0,
-      };
-    });
-    const refs = { componentSamples };
-    const page = buildDesignSystemPage(refs, {}, {
-      locale: option(args, "--locale") ?? "en", only: "components", minColumns: 1,
-      transparentComponents: true,
-      allVariantsOf: new Set([set.id]),
-    });
-    projection = { ...expandDesignSystemPage(page, refs), context };
-  } else projection = await designSystemProjection(workspace, args, part);
+      for (const variant of chosen) {
+        const design = selectedDesign(workspace, selector, {
+          componentId: set.id, packageId: owner.manifest.packageId, variantId: variant.id,
+        });
+        context ??= design.projection.context;
+        const root = design.projection.nodes[design.projection.rootId];
+        items.push({
+          label: part?.allVariants ? (variantLabel(set, variant) || set.name) : set.name,
+          width: root?.width ?? 120,
+          height: root?.height ?? 40,
+          source: { nodes: design.projection.nodes, rootId: design.projection.rootId },
+        });
+      }
+    }
+    projection = {
+      ...buildCompactSheet(items, {
+        title: part?.allVariants ? sets[0]?.set.name : "Components",
+        transparent: true,
+        preview: { kind: "component-catalog", components },
+      }),
+      ...(context ? { context } : {}),
+    };
+  }
   return {
     projection,
     tree: createSemanticTree(workspace.product, projection),

@@ -22,6 +22,12 @@
    [cuerdas.core :as str]
    [rumext.v2 :as mf]))
 
+(defn has-visibility-props?
+  [{:keys [opacity blend-mode visibility]}]
+  (or (and (number? opacity) (< opacity 1))
+      (and blend-mode (not= :normal blend-mode))
+      visibility))
+
 (defn get-css-rule-humanized [property]
   (as-> property $
     (d/name $)

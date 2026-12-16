@@ -20,6 +20,9 @@
    [app.main.data.viewer.shortcuts :as sc]
    [app.main.fonts :as fonts]
    [app.main.refs :as refs]
+   [app.main.smallpen :as smallpen]
+   [app.main.smallpen.preview :as preview]
+   [app.main.smallpen.ui.preview :as sp-ui]
    [app.main.store :as st]
    [app.main.ui.context :as ctx]
    [app.main.ui.ds.buttons.icon-button :refer [icon-button*]]
@@ -224,16 +227,17 @@
 (mf/defc viewer-wrapper
   {::mf/wrap-props false}
   [{:keys [wrapper-size orig-frame orig-viewport-ref orig-size page file users current-viewport-ref
-           size frame interactions-mode overlays zoom section index]}]
+           size frame interactions-mode overlays zoom section index preview-mode]}]
 
   [:*
-   [:& viewer-pagination-and-sidebar
-    {:section section
-     :index index
-     :page page
-     :users users
-     :frame frame
-     :interactions-mode interactions-mode}]
+   (when-not preview-mode
+     [:& viewer-pagination-and-sidebar
+      {:section section
+       :index index
+       :page page
+       :users users
+       :frame frame
+       :interactions-mode interactions-mode}])
 
    [:div {:class (stl/css :viewer-wrapper)
           :style {:width (:width wrapper-size)
@@ -324,10 +328,18 @@
               (vals)
               (filter cfh/text-shape?)))
 
-        zoom      (:zoom local)
+        frames    (:frames page)
+        mode      (sp-ui/use-mode (and (smallpen/enabled?) (= section :interactions)))
+        preview-mode (when-not (= mode :classic) mode)
+        zoom      (if (and preview-mode (= :fit (:zoom-type local)) (get frames index))
+                    (let [size (:viewport-size local)
+                          rect (:selrect (get frames index))]
+                      (if (and (pos? (:width size)) (pos? (:height size)))
+                        (min (/ (:width size) (:width rect)) (/ (:height size) (:height rect)))
+                        (:zoom local)))
+                    (:zoom local))
         zoom-type (:zoom-type local)
 
-        frames    (:frames page)
         frame     (get frames index)
 
         fullscreen? (mf/deref header/fullscreen-ref)
@@ -424,6 +436,12 @@
     (mf/with-effect []
       (when (not allowed)
         (st/emit! (dv/go-to-section :interactions))))
+
+    (mf/with-effect [preview-mode]
+      (when preview-mode
+        (let [observer (js/ResizeObserver. set-up-new-size)]
+          (.observe observer (mf/ref-val viewer-section-ref))
+          #(.disconnect observer))))
 
     ;; Set the page title
     (mf/use-effect
@@ -555,7 +573,7 @@
               :force-visible (:show-thumbnails local)
               :viewer-layout (not= section :inspect)
               :inspect-layout (= section :inspect))
-      :data-fullscreen fullscreen?
+      :data-fullscreen (and (not preview-mode) fullscreen?)
       :data-force-visible (:show-thumbnails local)}
 
 
@@ -564,20 +582,24 @@
 
       [:button {:on-click on-thumbnails-close
                 :class (stl/css-case :thumbnails-close true
-                                     :invisible (not (:show-thumbnails local false)))}]
+                                     :invisible (or preview-mode (not (:show-thumbnails local false))))}]
 
-      [:> thumbnails-panel* {:frames frames
-                             :show (:show-thumbnails local false)
-                             :page page
-                             :index index
-                             :thumbnail-data (:thumbnails file)}]
+      (when-not preview-mode
+        [:> thumbnails-panel* {:frames frames
+                               :show (:show-thumbnails local false)
+                               :page page
+                               :index index
+                               :thumbnail-data (:thumbnails file)}])
 
       [:section#viewer-section {:ref viewer-section-ref
                                 :data-viewer-section true
+                                :style (sp-ui/section-style preview-mode)
                                 :class (stl/css-case :viewer-section true
                                                      :fullscreen fullscreen?)
                                 :on-click click-on-screen}
        (cond
+         (= preview-mode :flow) nil
+
          (empty? frames)
          [:section {:class (stl/css :empty-state)}
           [:span (tr "viewer.empty-state")]]
@@ -603,7 +625,8 @@
 
            [:& (mf/provider ctx/current-zoom) {:value zoom}
             [:& viewer-wrapper
-             {:wrapper-size wrapper-size
+             {:preview-mode preview-mode
+              :wrapper-size wrapper-size
               :orig-frame orig-frame
               :orig-viewport-ref orig-viewport-ref
               :orig-size orig-size
@@ -619,22 +642,33 @@
               :section section
               :index index}]]))]]
 
-     [:& header/header {:project project
-                        :index index
-                        :file file
-                        :page page
-                        :frame frame
-                        :permissions permissions
-                        :zoom zoom
-                        :section section
-                        :shown-thumbnails (:show-thumbnails local)
-                        :interactions-mode interactions-mode
-                        :share share}]]))
+     (when (= mode :classic)
+       [:button {:style {:position "absolute" :bottom 8 :left 48 :z-index 20}
+                 :on-click #(swap! preview/session assoc :mode :split)}
+        (tr "smallpen.preview.split")])
+     (if preview-mode
+       [:> sp-ui/chrome* {:data data :current (:id frame) :mode preview-mode
+                          :page-id page-id :interactions-mode interactions-mode
+                          :can-edit (:can-edit permissions)}]
+       [:& header/header {:project project
+                          :index index
+                          :file file
+                          :page page
+                          :frame frame
+                          :permissions permissions
+                          :zoom zoom
+                          :section section
+                          :shown-thumbnails (:show-thumbnails local)
+                          :interactions-mode interactions-mode
+                          :share share}])]))
 
 ;; --- Component: Viewer
 
 (mf/defc viewer*
   [{:keys [file-id share-id page-id] :as props}]
+  (mf/with-effect [file-id]
+    (when (smallpen/enabled?)
+      #(reset! preview/session {})))
   (mf/with-effect [file-id page-id share-id]
     (let [params {:file-id file-id
                   :page-id page-id

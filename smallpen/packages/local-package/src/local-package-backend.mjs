@@ -472,14 +472,7 @@ export class LocalPackageBackend {
           // its (possibly stale) inverse must not enter local history.
           return result;
         }
-        if (historyMode === "normal") {
-          this.#undoStack.push(result.inverseBatch);
-          this.#redoStack = [];
-        } else if (historyMode === "undo") {
-          this.#redoStack.push(result.inverseBatch);
-        } else if (historyMode === "redo") {
-          this.#undoStack.push(result.inverseBatch);
-        }
+        this.#updateUndoRedo(result, historyMode);
         this.#recordChange({
           affectedIds: result.affectedIds,
           batchId: result.batchId,
@@ -514,8 +507,7 @@ export class LocalPackageBackend {
           return written.result;
         });
         if (result.alreadyApplied) return value ?? result;
-        this.#undoStack.push(result.inverseBatch);
-        this.#redoStack = [];
+        this.#updateUndoRedo(result, "normal");
         this.#recordChange({
           affectedIds: result.affectedIds,
           batchId: result.batchId,
@@ -582,6 +574,19 @@ export class LocalPackageBackend {
       readOnly: false,
       state: "ready",
     };
+  }
+
+  #updateUndoRedo(result, historyMode) {
+    // A save can have operations and a receipt even when its files are identical.
+    if (result.changedFiles.length === 0 && result.deletedFiles.length === 0) return;
+    if (historyMode === "normal") {
+      this.#undoStack.push(result.inverseBatch);
+      this.#redoStack = [];
+    } else if (historyMode === "undo") {
+      this.#redoStack.push(result.inverseBatch);
+    } else if (historyMode === "redo") {
+      this.#undoStack.push(result.inverseBatch);
+    }
   }
 
   #recordChange(change) {

@@ -125,7 +125,6 @@ test("Background refuses JSON bodies that are not objects explicitly", async (co
     "/v1/packages/open",
     "/v1/operations",
     "/v1/penpot/commit",
-    "/v1/tokens/import",
     "/v1/font/variant",
   ]) {
     for (const body of ["null", "[]", "7", '"text"']) {

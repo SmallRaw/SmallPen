@@ -83,6 +83,7 @@ const PENPOT_ADDED_ATTRIBUTES = PENPOT_WRITE.attributes.filter(
       "r4",
       "rotation",
       "strokes",
+      "type",
       "touched",
       "width",
       "x",
@@ -122,7 +123,7 @@ export function canonicalAddedNode(
   ) {
     fail("invalid_node_rotation", "Penpot rotation must be finite");
   }
-  const path = type === "PATH";
+  const path = type === "PATH" || normalizeType(value.type) === "bool";
   if (!(path && finiteRect(value.selrect))) {
     for (const axis of ["x", "y"]) {
       if (!Number.isFinite(value[axis])) {

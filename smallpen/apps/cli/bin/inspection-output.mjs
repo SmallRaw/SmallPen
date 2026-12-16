@@ -102,19 +102,14 @@ export function inspectionReport(
     }
     if (!reference) {
       if (!raw.componentId && !raw.sourceNodeId) return null;
-      const owner = owners.find((candidate) =>
-        candidate.domain.locatedComponents?.has(raw.componentId),
-      );
-      const located = owner?.domain.locatedComponents.get(raw.componentId);
       return {
-        name: located?.name ?? "unknown shared component",
-        package: ownerName(owner),
+        name: "unknown shared component",
         element: "unknown source element",
         variant: [],
         overrides: [],
         overridesKnown: false,
         status: "partial",
-        reason: "located_component_field_chain_not_exposed",
+        reason: "component_definition_unavailable",
       };
     }
     const set = components?.(reference);

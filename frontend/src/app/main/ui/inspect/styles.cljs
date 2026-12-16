@@ -16,6 +16,7 @@
    [app.common.types.tokens-lib :as ctob]
    [app.main.data.style-dictionary :as sd]
    [app.main.refs :as refs]
+   [app.main.ui.inspect.attributes.common :as cmm]
    [app.main.ui.inspect.exports :as exports]
    [app.main.ui.inspect.styles.panels.blur :refer [blur-panel*]]
    [app.main.ui.inspect.styles.panels.fill :refer [fill-panel*]]
@@ -55,7 +56,8 @@
 (def type->panel-group
   {:multiple [:fill :stroke :text :shadow :blur :layout-element]
    :frame    [:visibility :geometry :fill :stroke :shadow :blur :layout :layout-element]
-   :group    [:visibility :geometry :svg :layout-element]
+   :group    [:visibility :geometry :shadow :blur :svg :layout-element]
+   :image    [:visibility :geometry :shadow :blur :layout-element]
    :rect     [:visibility :geometry :fill :stroke :shadow :blur :svg :layout-element]
    :circle   [:visibility :geometry :fill :stroke :shadow :blur :svg :layout-element]
    :path     [:visibility :geometry :fill :stroke :shadow :blur :svg :layout-element]
@@ -124,14 +126,6 @@
                              (when (and tokens-status tokens-lib)
                                (cfo/get-tokens-in-active-sets tokens-status tokens-lib)))
         resolved-active-tokens (sd/use-resolved-tokens* active-tokens)
-        has-visibility-props? (mf/use-fn
-                               (fn [shape]
-                                 (let [shape-type (:type shape)]
-                                   (and
-                                    (not (or (= shape-type :text) (= shape-type :group)))
-                                    (or (:opacity shape)
-                                        (:blend-mode shape)
-                                        (:visibility shape))))))
         shorthands* (mf/use-state #(do {:fill nil
                                         :stroke nil
                                         :text nil
@@ -235,7 +229,7 @@
 
            ;; VISIBILITY PANEL
            :visibility
-           (let [shapes (filter has-visibility-props? shapes)]
+           (let [shapes (filter cmm/has-visibility-props? shapes)]
              (when (seq shapes)
                [:> style-box* {:panel :visibility}
                 [:> visibility-panel* {:shapes shapes

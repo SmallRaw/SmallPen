@@ -8,7 +8,10 @@
   (:require
    [app.common.data.macros :as dm]
    [app.common.types.shape.layout :as ctl]
+   [app.main.data.workspace.media :as dwm]
    [app.main.refs :as refs]
+   [app.main.ui.components.file-uploader :refer [file-uploader]]
+   [app.main.ui.ds.buttons.button :refer [button*]]
    [app.main.ui.workspace.sidebar.options.menus.blur :refer [blur-menu*]]
    [app.main.ui.workspace.sidebar.options.menus.constraints :refer [constraint-attrs constraints-menu*]]
    [app.main.ui.workspace.sidebar.options.menus.exports :refer [exports-menu* exports-attrs]]
@@ -21,7 +24,20 @@
    [app.main.ui.workspace.sidebar.options.menus.shadow :refer [shadow-menu*]]
    [app.main.ui.workspace.sidebar.options.menus.stroke :refer [stroke-attrs stroke-menu*]]
    [app.main.ui.workspace.sidebar.options.menus.svg-attrs :refer [svg-attrs-menu*]]
+   [app.util.dom :as dom]
+   [app.util.i18n :refer [tr]]
    [rumext.v2 :as mf]))
+
+(mf/defc replace-image*
+  {::mf/private true}
+  [{:keys [id file-id page-id]}]
+  (let [input (mf/use-ref nil)]
+    [:*
+     [:> button* {:variant "secondary" :on-click #(dom/click (mf/ref-val input))}
+      (tr "smallpen.image.replace")]
+     [:& file-uploader {:ref input
+                        :accept dwm/accept-image-types
+                        :on-selected #(when % (dwm/replace-image file-id page-id id %))}]]))
 
 (mf/defc options*
   [{:keys [shape file-id page-id]}]
@@ -83,6 +99,8 @@
         (mf/deref parents-by-ids-ref)]
 
     [:*
+     (when (= type :image)
+       [:> replace-image* {:key id :id id :file-id file-id :page-id page-id}])
      [:> layer-menu* {:ids ids
                       :type type
                       :applied-tokens applied-tokens
@@ -93,12 +111,13 @@
                          :applied-tokens applied-tokens
                          :shapes shapes}]
 
-     [:> layout-container-menu*
-      {:type type
-       :ids ids
-       :values layout-container-values
-       :applied-tokens applied-tokens
-       :multiple false}]
+     (when (= type :rect)
+       [:> layout-container-menu*
+         {:type type
+          :ids ids
+          :values layout-container-values
+          :applied-tokens applied-tokens
+          :multiple false}])
 
      (when (and (= (count ids) 1) is-layout-child? is-grid-parent?)
        [:> grid-cell/options*
@@ -121,24 +140,28 @@
        [:> constraints-menu* {:ids ids
                               :values constraint-values}])
 
-     [:> fill/fill-menu*
-      {:ids ids
-       :type type
-       :values shape
-       :applied-tokens applied-tokens}]
+     (when (= type :rect)
+       [:*
+        [:> fill/fill-menu*
+         {:ids ids
+          :type type
+          :values shape
+          :applied-tokens applied-tokens}]
 
-     [:> stroke-menu* {:ids ids
-                       :type type
-                       :values stroke-values
-                       :applied-tokens applied-tokens}]
+        [:> stroke-menu* {:ids ids
+                          :type type
+                          :values stroke-values
+                          :applied-tokens applied-tokens}]])
 
      [:> shadow-menu* {:ids ids :values (get shape :shadow)}]
 
      [:> blur-menu* {:ids ids
                      :values (select-keys shape [:blur :background-blur])}]
 
-     [:> svg-attrs-menu* {:ids ids
-                          :values (select-keys shape [:svg-attrs])}]
+     (when (= type :rect)
+       [:> svg-attrs-menu* {:ids ids
+                             :values (select-keys shape [:svg-attrs])}])
+
      [:> exports-menu* {:type type
                         :ids ids
                         :shapes shapes

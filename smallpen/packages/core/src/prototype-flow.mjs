@@ -20,6 +20,9 @@ export const PROTOTYPE_ACTIONS = Object.freeze([
 ]);
 const DESTINATION_ACTIONS = ["navigate", "open-overlay", "toggle-overlay"];
 const FIELDS = [
+  "label",
+  "result",
+  "outcomes",
   "event-type",
   "action-type",
   "destination",
@@ -117,6 +120,28 @@ function checkPrototypeInteraction(
   sourceTarget,
 ) {
   record(interaction, FIELDS, "interaction");
+  if (interaction.label !== undefined &&
+      (typeof interaction.label !== "string" || !interaction.label ||
+       interaction.label !== interaction.label.trim() || /[\r\n]/.test(interaction.label)))
+    fail("invalid_interaction_option", "Use a nonempty, single-line interaction name");
+  if (interaction.result !== undefined || interaction.outcomes !== undefined) {
+    if (interaction["action-type"] !== "navigate" ||
+        !["click", "after-delay"].includes(interaction["event-type"]) ||
+        !Array.isArray(interaction.outcomes ?? []))
+      fail("invalid_interaction_option", "Results require click or delayed navigation");
+    const labels = new Set();
+    const checkLabel = label => {
+      if (typeof label !== "string" || !label.trim() || label !== label.trim() || labels.has(label))
+        fail("invalid_interaction_option", "Result names must be distinct and nonempty");
+      labels.add(label);
+    };
+    if (interaction.result !== undefined) checkLabel(interaction.result);
+    for (const outcome of interaction.outcomes ?? []) {
+      record(outcome, ["label", "destination"], "outcome");
+      checkLabel(outcome.label);
+      runtimeTarget(snapshot, outcome.destination);
+    }
+  }
   if (!PROTOTYPE_EVENTS.includes(interaction["event-type"]))
     fail(
       "invalid_interaction_trigger",
@@ -332,6 +357,10 @@ export function prototypeConnections(snapshot, selector = {}, options = {}) {
           ? { delay: native.delay ?? 600 }
           : {}),
         ...(native["action-type"] === "open-url" ? { url: native.url } : {}),
+        ...(native.label ? { label: native.label } : {}),
+        ...(native.result ? { result: native.result } : {}),
+        ...(native.outcomes?.length ? { outcomes: native.outcomes.map(({ label, destination }) =>
+          ({ label, target: runtimeTarget(snapshot, destination) })) } : {}),
         configuration: structuredClone(native),
       });
     } catch (error) {

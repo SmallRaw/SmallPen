@@ -87,11 +87,6 @@ const SEQUENCE = [
   "replace-token-library",
   "set-active-token-themes",
   "replace-asset-library",
-  // A Foundation dependency exists only in the foundation-product layout.
-  { name: "set-foundation-dependency", pair: true },
-  "add-component",
-  "update-component",
-  "delete-component",
   "delete-presentation-node",
   "delete-presentation",
   "delete-screen",

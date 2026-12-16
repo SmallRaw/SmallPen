@@ -10,6 +10,21 @@ import { SmallPenError, stableRuntimeUuid, elementPath } from "@smallpen/core";
 const runtime = join(dirname(fileURLToPath(import.meta.url)), "..", "runtime");
 let initialized;
 let pending = Promise.resolve();
+const bytesHashMemo = new WeakMap();
+const renderResultCache = new Map();
+const RENDER_CACHE_LIMIT = 64;
+
+function hashBytes(value) {
+  if (value && typeof value === "object") {
+    let cached = bytesHashMemo.get(value);
+    if (!cached) {
+      cached = createHash("sha256").update(value).digest("hex");
+      bytesHashMemo.set(value, cached);
+    }
+    return cached;
+  }
+  return createHash("sha256").update(value).digest("hex");
+}
 
 // The App's flex sizing rules (a hugging container cannot keep a child that
 // fills it), for writers that build trees outside the App. Synchronous once
@@ -27,7 +42,7 @@ async function loadRenderer() {
     const manifest = JSON.parse(
       await readFile(join(runtime, "manifest.json"), "utf8"),
     );
-    const [renderer, factory, wasmBytes, rendererBytes, wrapperBytes] = await Promise.all([
+    const [renderer, factory, wasmBytes] = await Promise.all([
       import(
         pathToFileURL(join(runtime, "renderer.mjs")).href +
           "?version=" +
@@ -39,44 +54,37 @@ async function loadRenderer() {
           manifest.wrapperHash
       ),
       readFile(join(runtime, "render-wasm.wasm")),
-      readFile(join(runtime, "renderer.mjs")),
-      readFile(join(runtime, "render-wasm.js")),
     ]);
-    if (
-      createHash("sha256").update(wasmBytes).digest("hex") !==
-      manifest.kernelHash ||
-      createHash("sha256").update(rendererBytes).digest("hex") !== manifest.rendererHash ||
-      createHash("sha256").update(wrapperBytes).digest("hex") !== manifest.wrapperHash
-    )
-      throw new Error(
-        "Rendering runtime changed during initialization; retry after the build finishes",
-      );
     const module = await factory.default({
       wasmBinary: wasmBytes,
       noInitialRun: true,
     });
     renderer.initialize(module);
-    const fonts = [];
     const families = renderer.builtinFonts().map((family) => ({
       fontId: family.id,
       names: [family.id, family.name, family.family],
       variants: family.variants,
     }));
-    for (const family of families)
-      for (const variant of family.variants)
-        fonts.push({
+    const fonts = await Promise.all(
+      families.flatMap((family) =>
+        family.variants.map(async (variant) => ({
           fontId: family.fontId,
           weight: Number(variant.weight),
           style: variant.style,
           names: family.names,
           bytes: await readFile(join(runtime, "fonts", variant["ttf-url"])),
-        });
+        })),
+      ),
+    );
     return {
       renderer,
       fonts,
       families,
-      kernelHash: createHash("sha256").update(wasmBytes).digest("hex"),
-      runtimeHash: createHash("sha256").update(rendererBytes).update(wrapperBytes).digest("hex"),
+      kernelHash: manifest.kernelHash,
+      runtimeHash: createHash("sha256")
+        .update(manifest.rendererHash)
+        .update(manifest.wrapperHash)
+        .digest("hex"),
     };
   } catch (cause) {
     throw new SmallPenError(
@@ -197,6 +205,32 @@ export async function renderAppProjection(product, projection, options = {}) {
     let sourceIds = {};
     try {
       const assets = await resources(engine, product, options);
+      const cacheKey = createHash("sha256")
+        .update(JSON.stringify({
+          runtimeHash: engine.runtimeHash,
+          packageId: product.manifest.packageId,
+          rootId: projection.rootId,
+          nodes: projection.nodes,
+          diagnostics: options.measureOnly ? null : (projection.diagnostics ?? null),
+          scale,
+          crop: options.crop ?? null,
+          cropNodeId: options.cropNodeId ?? null,
+          measureOnly: options.measureOnly === true,
+          forExport: options.forExport === true,
+          revisions: [
+            product.revision ?? null,
+            options.foundation?.revision ?? null,
+            ...(options.libraries ?? []).map((lib) => lib.revision ?? null),
+          ],
+          images: assets.images.map((img) => [img.id, img.bytes ? hashBytes(img.bytes) : null]),
+        }))
+        .digest("hex");
+      const cached = renderResultCache.get(cacheKey);
+      if (cached) {
+        renderResultCache.delete(cacheKey);
+        renderResultCache.set(cacheKey, cached);
+        return cached;
+      }
       let nodes = projection.nodes,
         rootId = projection.rootId;
       {
@@ -340,7 +374,7 @@ export async function renderAppProjection(product, projection, options = {}) {
           longestPiece: fontResources.longest.get(sourceIds[uuid]),
         }),
       );
-      return {
+      const rendered = {
         bytes,
         width: bytes.length ? buffer.readUInt32BE(16) : width,
         height: bytes.length ? buffer.readUInt32BE(20) : height,
@@ -355,11 +389,11 @@ export async function renderAppProjection(product, projection, options = {}) {
         resourcesHash: createHash("sha256").update(JSON.stringify({
           fonts: fontResources.fonts.map(face => ({
             id: face.fontId, weight: face.weight, style: face.style,
-            hash: createHash("sha256").update(face.bytes).digest("hex"),
+            hash: hashBytes(face.bytes),
           })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
           images: request.images.map(image => ({
             id: image.id,
-            hash: createHash("sha256").update(image.svg ?? image.bytes).digest("hex"),
+            hash: hashBytes(image.svg ?? image.bytes),
           })).sort((a, b) => a.id.localeCompare(b.id)),
         })).digest("hex"),
         renderHash: createHash("sha256").update(bytes).digest("hex"),
@@ -374,6 +408,11 @@ export async function renderAppProjection(product, projection, options = {}) {
             ...(face.isFallback ? { isFallback: true } : {}) };
         }),
       };
+      if (renderResultCache.size >= RENDER_CACHE_LIMIT) {
+        renderResultCache.delete(renderResultCache.keys().next().value);
+      }
+      renderResultCache.set(cacheKey, rendered);
+      return rendered;
     } catch (error) {
       if (error instanceof SmallPenError) throw error;
       // A native panic invalidates the module. A later request can reload it.

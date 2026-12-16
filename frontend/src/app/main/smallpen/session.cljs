@@ -125,7 +125,7 @@
   [snapshot]
   {:id (runtime-id snapshot :project)
    :team-id local-team-id
-   :name "SmallPen Local Package"
+   :name "SmallPen"
    :count 1
    :is-default true})
 

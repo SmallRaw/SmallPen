@@ -72,6 +72,8 @@ export async function decodePackageFiles(files, options = {}) {
   let packageId;
   let defaultPage;
   const emptyCanvases = [];
+  const sharedStyles = { colors: [], typographies: [] };
+  const styleIds = new Set();
   const defaults = new Map();
   if (!files.has("index.html")) {
     report("index.html", "missing_file", "The package needs index.html");
@@ -100,6 +102,19 @@ export async function decodePackageFiles(files, options = {}) {
       const name = attributeValue(meta, "name");
       if (name === "smallpen:package-id") packageId = attributeValue(meta, "content");
       if (name === "smallpen:default-page") defaultPage = attributeValue(meta, "content");
+      if (name === "smallpen:color" || name === "smallpen:typography") {
+        const color = name === "smallpen:color";
+        let style;
+        try { style = JSON.parse(attributeValue(meta, "content")); } catch { /* reported below */ }
+        const idPattern = color ? /^color_[a-zA-Z0-9_-]+$/ : /^typo_[a-zA-Z0-9_-]+$/;
+        if (!idPattern.test(style?.id) || typeof style.name !== "string" ||
+            !style[color ? "paint" : "style"] || styleIds.has(style.id)) {
+          report("index.html", "invalid_shared_style", `Invalid or duplicate ${name} definition`, meta.offset);
+        } else {
+          styleIds.add(style.id);
+          sharedStyles[color ? "colors" : "typographies"].push(style);
+        }
+      }
       if (name === "smallpen:canvas") {
         const canvas = attributeValue(meta, "content")?.trim();
         if (canvas) emptyCanvases.push(canvas);
@@ -389,6 +404,15 @@ export async function decodePackageFiles(files, options = {}) {
           return undefined;
         }
         const { interaction, target, relativeTo } = parsed;
+        for (const outcome of interaction.outcomes ?? []) {
+          const screen = pageIndex.get(outcome.destination);
+          if (!screen) {
+            report(file, "unknown_link_target", `${where}: no page pages/${outcome.destination}.html`, element.offset);
+            return undefined;
+          }
+          const presentation = screen.presentations.get(extra.platform) ?? screen.presentations.get("desktop") ?? [...screen.presentations.values()][0];
+          pendingInteractions.push({ interaction: outcome, field: "destination", screen, presentation });
+        }
         if (target !== undefined) {
           const screen = pageIndex.get(target);
           if (!screen) {
@@ -827,6 +851,15 @@ export async function decodePackageFiles(files, options = {}) {
         rootId,
         viewport: { height: ctx.nodes[rootId].height, width: ctx.nodes[rootId].width },
       };
+      for (const key of ["background", "pixel-grid-color", "pixel-grid-opacity"]) {
+        const value = attributeValue(body, `data-${key}`);
+        if (value === undefined) continue;
+        if (key === "pixel-grid-opacity") {
+          if (value.trim() && Number(value) >= 0 && Number(value) <= 1) presentation[key] = Number(value);
+          else report(entry.file, "invalid_presentation_opacity", "Pixel grid opacity must be between 0 and 1", body.offset);
+        } else if (/^#[0-9a-f]{6}$/i.test(value)) presentation[key] = value;
+        else report(entry.file, "invalid_presentation_color", `data-${key} requires #rrggbb`, body.offset);
+      }
       const flow = attributeValue(body, "data-flow");
       if (flow !== undefined) {
         if (!flow.trim()) report(entry.file, "invalid_flow", "data-flow needs a flow name", body.offset);
@@ -926,9 +959,9 @@ export async function decodePackageFiles(files, options = {}) {
     componentEntryKeys.push(file);
   }
   values.set(TOKENS_ENTRY, decodedTokens.library);
-  const hasAssets = media.length > 0 || fonts.length > 0;
+  const hasAssets = media.length > 0 || fonts.length > 0 || styleIds.size > 0;
   if (hasAssets) {
-    values.set(ASSETS_ENTRY, { colors: [], fonts, id: "alib_default", media, typographies: [] });
+    values.set(ASSETS_ENTRY, { ...sharedStyles, fonts, id: "alib_default", media });
   }
   for (const [path, bytes] of blobs) values.set(path, bytes);
 

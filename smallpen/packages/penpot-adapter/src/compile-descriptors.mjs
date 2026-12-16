@@ -283,8 +283,10 @@ export function canonicalNodeType(value) {
   switch (normalizeType(value)) {
     case "frame":
       return "FRAME";
+    case "circle":
     case "ellipse":
       return "ELLIPSE";
+    case "bool":
     case "group":
       return "GROUP";
     case "image":
