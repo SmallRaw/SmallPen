@@ -200,7 +200,7 @@ test("shadow spread grows and shrinks the shadow shape", async () => {
   assert.equal(shrunk.ink(180, 220), 0);
 });
 
-test("shadow blur is a CSS blur radius: Gaussian sigma = blur / 2", async () => {
+test("a translucent card clips the shadow underneath its fill", async () => {
   const { ink } = await renderNodes(shadowedCard({
     blur: 8,
     color: "#000000",
@@ -208,16 +208,31 @@ test("shadow blur is a CSS blur radius: Gaussian sigma = blur / 2", async () => 
     offsetY: 0,
     spread: 0,
   }));
+  assert.ok(ink(79, 146) > 0.3);
+  assert.equal(ink(81, 146), 0);
+  assert.equal(ink(180, 146), 0);
+});
+
+test("shadow blur is a CSS blur radius: Gaussian sigma = blur / 2", async () => {
+  const offsetY = 120;
+  const sampleY = 146 + offsetY;
+  const { ink } = await renderNodes(shadowedCard({
+    blur: 8,
+    color: "#000000",
+    offsetX: 0,
+    offsetY,
+    spread: 0,
+  }));
   const sigma = 4;
   let worst = 0;
-  // Across the left edge (x = 80) at the card's vertical middle.
+  // Across the left edge (x = 80) at the center of the shifted shadow.
   for (let x = 66; x <= 94; x += 1) {
     const expected = normalCdf((x + 0.5 - 80) / sigma);
-    worst = Math.max(worst, Math.abs(ink(x, 146) - expected));
+    worst = Math.max(worst, Math.abs(ink(x, sampleY) - expected));
   }
   assert.ok(worst < 0.05, `largest deviation from sigma 4: ${worst}`);
   // Nothing beyond about three sigma.
-  assert.ok(ink(64, 146) < 0.01, `far tail: ${ink(64, 146)}`);
+  assert.ok(ink(64, sampleY) < 0.01, `far tail: ${ink(64, sampleY)}`);
 });
 
 test("a shadow inside a clipping frame does not paint outside the frame", async () => {
@@ -356,16 +371,18 @@ test("native shadow silhouettes follow painted geometry", async () => {
 });
 
 test("a small blur uses a true Gaussian, not boxes rounded to nothing", async () => {
+  const offsetY = 120;
+  const sampleY = 146 + offsetY;
   const { ink } = await renderNodes(shadowedCard({
     blur: 2,
     color: "#000000",
     offsetX: 0,
-    offsetY: 0,
+    offsetY,
     spread: 0,
   }));
   // sigma 1 across the left edge at x = 80.
   for (const x of [77, 78, 79, 80, 81]) {
     const expected = normalCdf((x + 0.5 - 80) / 1);
-    assert.ok(Math.abs(ink(x, 146) - expected) < 0.03, `x ${x}: ${ink(x, 146)} vs ${expected}`);
+    assert.ok(Math.abs(ink(x, sampleY) - expected) < 0.03, `x ${x}: ${ink(x, sampleY)} vs ${expected}`);
   }
 });

@@ -174,11 +174,18 @@ test("the local renderer wraps bounded text without losing words or explicit lin
         presentation.nodes.node_canvas.children.push(node.id);
         presentation.nodes[node.id] = node;
         const wrapped = await createEvidence(product, { scale });
-        // break-spaces retains the space at the end of the first visual line.
-        node.text = "Hello \nworld\n\nHello \nworld";
+        // A soft wrap consumes the separator. Explicit trailing spaces
+        // remain part of the line width for center and right alignment.
+        node.text = "Hello\nworld\n\nHello\nworld";
         const explicit = await createEvidence(product, { scale });
         assert.equal(wrapped.render.renderHash, explicit.render.renderHash);
         assert.deepEqual(wrapped.render.bytes, explicit.render.bytes);
+
+        if (textAlign !== "left") {
+          node.text = "Hello \nworld\n\nHello \nworld";
+          const trailing = await createEvidence(product, { scale });
+          assert.notEqual(trailing.render.renderHash, wrapped.render.renderHash);
+        }
 
         node.growType = "auto-width";
         node.text = "Hello world\n\nHello world";

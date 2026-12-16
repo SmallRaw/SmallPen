@@ -948,9 +948,7 @@ test("the local HTTP bridge reloads official local editing attributes", async (c
   const node =
     onlyScreen(reloaded).presentations[0].nodes
       .node_rectangle;
-  // Blend mode and viewer visibility are design; guides and export
-  // settings are editor state the package does not keep, and clipping
-  // (show-content) applies to boards, not to this rectangle.
+  // JSON keeps the grid and export settings. Only boards use show-content.
   assert.deepEqual(
     {
       blendMode: node["blend-mode"],
@@ -961,8 +959,10 @@ test("the local HTTP bridge reloads official local editing attributes", async (c
     },
     {
       blendMode: "multiply",
-      grids: undefined,
-      hideFillOnExport: undefined,
+      grids: [
+        { color: "#22d3ee", display: true, params: { size: 8 }, type: "square" },
+      ],
+      hideFillOnExport: true,
       hideInViewer: true,
       showContent: undefined,
     },

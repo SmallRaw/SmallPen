@@ -404,7 +404,7 @@
                       (get-in [:file :data :pages-index page-id
                                :objects rectangle-id]))]
     (t/is (= {:blend-mode :multiply
-              :grids [grid]
+              :grids [(assoc grid :type :square)]
               :hide-fill-on-export true
               :hide-in-viewer true
               :masked-group true
