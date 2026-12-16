@@ -14,9 +14,11 @@
    [app.main.data.workspace :as dw]
    [app.main.data.workspace.texts :as dwt]
    [app.main.data.workspace.undo :as dwu]
+   [app.main.errors :as errors]
    [app.main.refs :as refs]
    [app.main.store :as st]
    [app.main.ui.css-cursors :as cur]
+   [app.main.ui.hooks.wasm-effect :refer [with-wasm-effect]]
    [app.render-wasm.api :as wasm.api]
    [app.render-wasm.text-editor :as text-editor]
    [app.util.dom :as dom]
@@ -148,6 +150,31 @@
     (or (.-isComposing native)
         (= 229 (.-keyCode event)))))
 
+(defn- caret-abandon-key?
+  "True for a key that moves or resets the caret, Ctrl+A included."
+  [^js event]
+  (let [key (.-key event)]
+    (or (contains? caret-abandon-keys key)
+        (and (or (.-ctrlKey event) (.-metaKey event))
+             (= (str/lower key) "a")))))
+
+(defn abandon-caret-on-key-down
+  "On a key that moves the caret, drops the pending caret style and empties the
+   capture surface `node`: the accent menu cannot replace a character there.
+   Runs only outside an IME composition."
+  [^js event ^js node]
+  (when (caret-abandon-key? event)
+    (text-editor/clear-pending-caret-styles!)
+    (reset-input-node node)))
+
+(defn abandon-caret-on-pointer-down
+  "Drops the pending caret style and empties the capture surface `node`, unless
+   an IME composition, which pointer events do not report, is in progress."
+  [^js node composing?]
+  (text-editor/clear-pending-caret-styles!)
+  (when-not composing?
+    (reset-input-node node)))
+
 (defn- secondary-button?
   "True for a secondary click, which opens the context menu: the right button,
    or the macOS Ctrl+Click that stands in for it and reports button 0."
@@ -202,6 +229,14 @@
 
         deferred-press-ref (mf/use-ref nil)
 
+        ;; True during an IME composition. Pointer events carry no
+        ;; `isComposing`, so `on-pointer-down` reads this one.
+        composing-ref (mf/use-ref false)
+
+        ;; Set by ⌘/Ctrl+Shift+V so the native paste it fires keeps only the
+        ;; words, in the caret style. Any other key, or the key release, clears it.
+        without-formatting-ref (mf/use-ref false)
+
         fallback-fonts    (wasm.api/fonts-from-text-content (:content shape) false)
         fallback-families (map (fn [font]
                                  (font-family-from-font-id (:font-id font))) fallback-fonts)
@@ -235,6 +270,7 @@
         on-composition-start
         (mf/use-fn
          (fn [_event]
+           (mf/set-ref-val! composing-ref true)
            ;; IME composition supplies its own text; drop any pending caret style.
            (text-editor/clear-pending-caret-styles!)
            (text-editor/text-editor-composition-start)))
@@ -254,6 +290,7 @@
         on-composition-end
         (mf/use-fn
          (fn [^js event]
+           (mf/set-ref-val! composing-ref false)
            (let [data (or (.-data event) "")]
              (text-editor/text-editor-composition-end data)
              (sync-wasm-text-editor-content!)
@@ -264,9 +301,12 @@
         (mf/use-fn
          (fn [^js event]
            (dom/prevent-default event)
-           (when-let [data (.-clipboardData event)]
-             (st/emit! (dwt/v3-paste (.getData data "text/html")
-                                     (.getData data "text/plain"))))
+           (let [without-formatting (mf/ref-val without-formatting-ref)]
+             (mf/set-ref-val! without-formatting-ref false)
+             (when-let [data (.-clipboardData event)]
+               (st/emit! (dwt/v3-paste (.getData data "text/html")
+                                       (.getData data "text/plain")
+                                       :without-formatting without-formatting))))
            (reset-input-node (mf/ref-val contenteditable-ref))))
 
         on-copy
@@ -292,15 +332,13 @@
         on-key-down
         (mf/use-fn
          (fn [^js event]
+           (mf/set-ref-val! without-formatting-ref (kbd/paste-without-formatting? event))
            (when (and (text-editor/text-editor-has-focus?)
                       (not (composing-event? event)))
              (let [key    (.-key event)
                    ctrl?  (or (.-ctrlKey event) (.-metaKey event))
                    shift? (.-shiftKey event)]
-               ;; Ctrl+A adds select-all to the caret-abandon-keys set.
-               (when (or (contains? caret-abandon-keys key)
-                         (and ctrl? (= (str/lower key) "a")))
-                 (text-editor/clear-pending-caret-styles!))
+               (abandon-caret-on-key-down event (mf/ref-val contenteditable-ref))
                (cond
                  ;; NOTE: Escape is handled in a document key-up listener (see effect below).
 
@@ -393,6 +431,11 @@
                  :else
                  (ensure-input-caret (mf/ref-val contenteditable-ref)))))))
 
+        on-key-up
+        (mf/use-fn
+         (fn [_]
+           (mf/set-ref-val! without-formatting-ref false)))
+
         ;; Native `beforeinput` listener (see the use-effect that registers it).
         ;; We use the native event, not React's synthetic `onBeforeInput`, because
         ;; only the native event reliably exposes `getTargetRanges()`.
@@ -455,9 +498,9 @@
            (when-not (secondary-button? event)
              (let [native-event (dom/event->native-event event)
                    off-pt       (dom/get-offset-position native-event)]
-               ;; Repositioning the caret abandons the pending caret style (also
-               ;; covers click and double-click, which fire pointer-down first).
-               (text-editor/clear-pending-caret-styles!)
+               ;; Also covers click and double-click, which fire pointer-down first.
+               (abandon-caret-on-pointer-down (mf/ref-val contenteditable-ref)
+                                              (mf/ref-val composing-ref))
                (if (.-shiftKey event)
                  (do
                    (mf/set-ref-val! dragging-ref true)
@@ -607,48 +650,48 @@
            (.removeEventListener node "beforeinput" on-before-input)))))
 
     ;; Focus contenteditable on mount
-    (mf/use-effect
-     (mf/deps contenteditable-ref)
-     (fn []
-       ;; Group the whole editing session (edits, reflow resizes, finalize) into a single
-       ;; undo entry. Nested transactions (e.g. style shortcuts) are ref-counted and fold in.
-       (st/emit! (dwu/start-undo-transaction shape-id :timeout nil))
-       (when-let [node (mf/ref-val contenteditable-ref)]
-         ;; Focus and select all text on mount (this will trigger on-focus)
-         (.focus node)
-         (text-editor/text-editor-select-all)
-         (wasm.api/request-render-preserving-target "text-editor-select-all-on-mount"))
-       ;; On unmount, finalize the editor content and then dispose the WASM editor.
-       ;; We finalize on unmount instead of relying on the browser blur event, because
-       ;; it was not being reliable (timing issues, Firefox issues…)
-       (fn []
-         (on-blur)
-         (st/emit! dw/hide-context-menu
-                   (dwt/v3-stop-text-layout-preview shape-id)
-                   (dwu/commit-undo-transaction shape-id))
-         (text-editor/text-editor-dispose)
-         (wasm.api/request-render-preserving-target "text-editor-dispose"))))
-
-    (mf/use-effect
-     (mf/deps)
-     (fn []
-       (let [timeout-id (atom nil)
-             schedule-blink (fn schedule-blink []
-                              ;; The caret only blinks for a collapsed cursor. With an active
-                              ;; selection there is nothing to animate, so skip the repaint:
-                              ;; re-compositing every interval would otherwise redraw the
-                              ;; selection over and over (a visible flicker at high zoom).
-                              (when (and (text-editor/text-editor-has-focus?)
-                                         (not (text-editor/text-editor-has-selection?)))
-                                ;; Redraw only the caret (cached frame + overlay) instead of a
-                                ;; full `request-render`, which flashes on zoomed-in views by
-                                ;; kicking off a progressive tile-by-tile shape re-render.
-                                (wasm.api/render-text-editor-overlay!))
-                              (reset! timeout-id (js/setTimeout schedule-blink caret-blink-interval-ms)))]
-         (schedule-blink)
+    (with-wasm-effect [contenteditable-ref]
+      ;; Group the whole editing session (edits, reflow resizes, finalize) into a single
+      ;; undo entry. Nested transactions (e.g. style shortcuts) are ref-counted and fold in.
+      (st/emit! (dwu/start-undo-transaction shape-id :timeout nil))
+      (when-let [node (mf/ref-val contenteditable-ref)]
+        ;; Focus and select all text on mount (this will trigger on-focus)
+        (.focus node)
+        ;; Guarded apart so a recoverable error still returns the cleanup below,
+        ;; which commits the undo transaction opened above.
+        (errors/wrap-wasm-effect
          (fn []
-           (when @timeout-id
-             (js/clearTimeout @timeout-id))))))
+           (text-editor/text-editor-select-all)
+           (wasm.api/request-render-preserving-target "text-editor-select-all-on-mount"))))
+      ;; On unmount, finalize the editor content and then dispose the WASM editor.
+      ;; We finalize on unmount instead of relying on the browser blur event, because
+      ;; it was not being reliable (timing issues, Firefox issues…)
+      (fn []
+        (on-blur)
+        (st/emit! dw/hide-context-menu
+                  (dwt/v3-stop-text-layout-preview shape-id)
+                  (dwu/commit-undo-transaction shape-id))
+        (text-editor/text-editor-dispose)
+        (wasm.api/request-render-preserving-target "text-editor-dispose")))
+
+    (with-wasm-effect []
+      (let [timeout-id (atom nil)
+            schedule-blink (fn schedule-blink []
+                             ;; The caret only blinks for a collapsed cursor. With an active
+                             ;; selection there is nothing to animate, so skip the repaint:
+                             ;; re-compositing every interval would otherwise redraw the
+                             ;; selection over and over (a visible flicker at high zoom).
+                             (when (and (text-editor/text-editor-has-focus?)
+                                        (not (text-editor/text-editor-has-selection?)))
+                               ;; Redraw only the caret (cached frame + overlay) instead of a
+                               ;; full `request-render`, which flashes on zoomed-in views by
+                               ;; kicking off a progressive tile-by-tile shape re-render.
+                               (wasm.api/render-text-editor-overlay!))
+                             (reset! timeout-id (js/setTimeout schedule-blink caret-blink-interval-ms)))]
+        (schedule-blink)
+        (fn []
+          (when @timeout-id
+            (js/clearTimeout @timeout-id)))))
 
     ;; Composition and input events
     [:g.text-editor {:clip-path (dm/fmt "url(#%)" clip-id)
@@ -682,6 +725,7 @@
          :on-composition-update on-composition-update
          :on-composition-end on-composition-end
          :on-key-down on-key-down
+         :on-key-up on-key-up
          :on-input on-input
          :on-paste on-paste
          :on-copy on-copy

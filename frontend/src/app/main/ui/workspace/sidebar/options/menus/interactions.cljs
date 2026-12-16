@@ -25,8 +25,10 @@
    [app.main.ui.ds.buttons.button :refer [button*]]
    [app.main.ui.ds.buttons.icon-button :refer [icon-button*]]
    [app.main.ui.ds.controls.checkbox :refer [checkbox*]]
+   [app.main.ui.ds.controls.combobox :refer [combobox*]]
    [app.main.ui.ds.controls.input :refer [input*]]
    [app.main.ui.ds.controls.numeric-input :refer [numeric-input*]]
+   [app.main.ui.ds.controls.select :refer [select*]]
    [app.main.ui.ds.foundations.assets.icon :as i]
    [app.main.ui.ds.product.empty-state :refer [empty-state*]]
    [app.util.dom :as dom]
@@ -77,7 +79,7 @@
 (defn- get-shared-frames-options
   [shared-frames]
   (map (fn [frame]
-         {:value (str (:id frame))
+         {:id (str (:id frame))
           :label (:name frame)}) shared-frames))
 
 (mf/defc prototype-pill*
@@ -268,16 +270,15 @@
         change-destination
         (mf/use-fn
          (mf/deps index update-interaction)
-         (fn [event]
-           (let [value event
-                 value (when (not= value "") (uuid/parse value))]
+         (fn [id]
+           (let [value (when (not= id "none") (uuid/parse id))]
              (update-interaction index #(ctsi/set-destination % value)))))
 
         change-position-relative-to
         (mf/use-fn
          (mf/deps index update-interaction)
-         (fn [event]
-           (let [value (uuid/parse* event)]
+         (fn [id]
+           (let [value (when (not= id "auto") (uuid/parse id))]
              (update-interaction index #(ctsi/set-position-relative-to % value)))))
 
         change-preserve-scroll
@@ -305,8 +306,9 @@
         change-overlay-pos-type
         (mf/use-fn
          (mf/deps shape update-interaction)
-         (fn [value]
-           (let [shape-id (:id shape)]
+         (fn [id]
+           (let [value    (keyword id)
+                 shape-id (:id shape)]
              (update-interaction index #(ctsi/set-overlay-pos-type % value shape objects))
              (when (= value :manual)
                (update-interaction index #(ctsi/set-position-relative-to % shape-id))))))
@@ -337,10 +339,8 @@
         change-animation-type
         (mf/use-fn
          (mf/deps index update-interaction)
-         (fn [event]
-           (let [value (if (= "" event)
-                         nil
-                         (keyword event))]
+         (fn [id]
+           (let [value (when (not= id "none") (keyword id))]
              (update-interaction index #(ctsi/set-animation-type % value)))))
 
         change-duration
@@ -378,20 +378,26 @@
              (update-interaction index #(ctsi/set-offset-effect % value)))))
 
 
-        event-type-options   (-> [{:value :click       :label (tr "workspace.options.interaction-on-click")}
-                                  {:value :mouse-over  :label (tr "workspace.options.interaction-while-hovering")}
-                                  {:value :mouse-press :label (tr "workspace.options.interaction-while-pressing")}
-                                  {:value :mouse-enter :label (tr "workspace.options.interaction-mouse-enter")}
-                                  {:value :mouse-leave :label (tr "workspace.options.interaction-mouse-leave")}]
-                                 (cond-> (cfh/frame-shape? shape)
-                                   (conj {:value :after-delay :label (tr "workspace.options.interaction-after-delay")})))
+        is-frame?            (cfh/frame-shape? shape)
 
-        action-type-options [{:value :navigate       :label (tr "workspace.options.interaction-navigate-to")}
-                             {:value :open-overlay   :label (tr "workspace.options.interaction-open-overlay")}
-                             {:value :toggle-overlay :label (tr "workspace.options.interaction-toggle-overlay")}
-                             {:value :close-overlay  :label (tr "workspace.options.interaction-close-overlay")}
-                             {:value :prev-screen    :label (tr "workspace.options.interaction-prev-screen")}
-                             {:value :open-url       :label (tr "workspace.options.interaction-open-url")}]
+        event-type-options
+        (mf/with-memo [is-frame?]
+          (-> [{:id "click"       :label (tr "workspace.options.interaction-on-click")}
+               {:id "mouse-over" :label (tr "workspace.options.interaction-while-hovering")}
+               {:id "mouse-press" :label (tr "workspace.options.interaction-while-pressing")}
+               {:id "mouse-enter" :label (tr "workspace.options.interaction-mouse-enter")}
+               {:id "mouse-leave" :label (tr "workspace.options.interaction-mouse-leave")}]
+              (cond-> is-frame?
+                (conj {:id "after-delay" :label (tr "workspace.options.interaction-after-delay")}))))
+
+        action-type-options
+        (mf/with-memo []
+          [{:id "navigate"       :label (tr "workspace.options.interaction-navigate-to")}
+           {:id "open-overlay"   :label (tr "workspace.options.interaction-open-overlay")}
+           {:id "toggle-overlay" :label (tr "workspace.options.interaction-toggle-overlay")}
+           {:id "close-overlay"  :label (tr "workspace.options.interaction-close-overlay")}
+           {:id "prev-screen"    :label (tr "workspace.options.interaction-prev-screen")}
+           {:id "open-url"       :label (tr "workspace.options.interaction-open-url")}])
 
         frames-opts         (if (and local? (= :navigate (:action-type interaction)))
                               targets
@@ -403,42 +409,54 @@
         destination-options
         (mf/with-memo [frames-opts default-opts]
           (let [sorted-frames-opts (sort-by :label frames-opts)]
-            (d/concat-vec default-opts sorted-frames-opts)))
+            ;; "none" stands for the blank value: combobox* shows a blank
+            ;; id as an empty field
+            (mapv (fn [{:keys [value label]}]
+                    {:id (if (= value "") "none" value) :label label})
+                  (d/concat-vec default-opts sorted-frames-opts))))
 
-        shape-parents-opts (get-shared-frames-options shape-parents)
+        shape-id   (:id shape)
+        shape-name (:name shape)
+        manual?    (= overlay-pos-type :manual)
 
         relative-to-opts
-        (mf/with-memo [shape-parents-opts]
-          (if (not= (:overlay-pos-type interaction) :manual)
-            (d/concat-vec [{:value "" :label (tr "workspace.options.interaction-auto")}]
-                          shape-parents-opts
-                          [{:value (str (:id shape)) :label (str (:name shape) " (" (tr "workspace.options.interaction-self") ")")}])
-            [{:value (str (:id shape)) :label (str (:name shape) " (" (tr "workspace.options.interaction-self") ")")}]))
+        (mf/with-memo [shape-parents manual? shape-id shape-name]
+          (let [self {:id (str shape-id)
+                      :label (str shape-name " (" (tr "workspace.options.interaction-self") ")")}]
+            (if manual?
+              [self]
+              (d/concat-vec [{:id "auto" :label (tr "workspace.options.interaction-auto")}]
+                            (get-shared-frames-options shape-parents)
+                            [self]))))
 
-        overlay-position-opts [{:value :manual        :label (tr "workspace.options.interaction-pos-manual")}
-                               {:value :center        :label (tr "workspace.options.interaction-pos-center")}
-                               {:value :top-left      :label (tr "workspace.options.interaction-pos-top-left")}
-                               {:value :top-right     :label (tr "workspace.options.interaction-pos-top-right")}
-                               {:value :top-center    :label (tr "workspace.options.interaction-pos-top-center")}
-                               {:value :bottom-left   :label (tr "workspace.options.interaction-pos-bottom-left")}
-                               {:value :bottom-right  :label (tr "workspace.options.interaction-pos-bottom-right")}
-                               {:value :bottom-center :label (tr "workspace.options.interaction-pos-bottom-center")}]
+        overlay-position-opts
+        (mf/with-memo []
+          [{:id "manual"        :label (tr "workspace.options.interaction-pos-manual")}
+           {:id "center"        :label (tr "workspace.options.interaction-pos-center")}
+           {:id "top-left"      :label (tr "workspace.options.interaction-pos-top-left")}
+           {:id "top-right"     :label (tr "workspace.options.interaction-pos-top-right")}
+           {:id "top-center"    :label (tr "workspace.options.interaction-pos-top-center")}
+           {:id "bottom-left"   :label (tr "workspace.options.interaction-pos-bottom-left")}
+           {:id "bottom-right"  :label (tr "workspace.options.interaction-pos-bottom-right")}
+           {:id "bottom-center" :label (tr "workspace.options.interaction-pos-bottom-center")}])
 
-        basic-animation-opts [{:value ""        :label (tr "workspace.options.interaction-animation-none")}
-                              {:value :dissolve :label (tr "workspace.options.interaction-animation-dissolve")}
-                              {:value :slide    :label (tr "workspace.options.interaction-animation-slide")}]
+        allow-push? (ctsi/allow-push? (:action-type interaction))
 
         animation-opts
-        (mf/with-memo [basic-animation-opts]
-          (if (ctsi/allow-push? (:action-type interaction))
-            (d/concat-vec basic-animation-opts [{:value :push :label (tr "workspace.options.interaction-animation-push")}])
-            basic-animation-opts))
+        (mf/with-memo [allow-push?]
+          (cond-> [{:id "none"     :label (tr "workspace.options.interaction-animation-none")}
+                   {:id "dissolve" :label (tr "workspace.options.interaction-animation-dissolve")}
+                   {:id "slide"    :label (tr "workspace.options.interaction-animation-slide")}]
+            allow-push?
+            (conj {:id "push" :label (tr "workspace.options.interaction-animation-push")})))
 
-        easing-options [{:icon :easing-linear      :value :linear      :label (tr "workspace.options.interaction-easing-linear")}
-                        {:icon :easing-ease        :value :ease        :label (tr "workspace.options.interaction-easing-ease")}
-                        {:icon :easing-ease-in     :value :ease-in     :label (tr "workspace.options.interaction-easing-ease-in")}
-                        {:icon :easing-ease-out    :value :ease-out    :label (tr "workspace.options.interaction-easing-ease-out")}
-                        {:icon :easing-ease-in-out :value :ease-in-out :label (tr "workspace.options.interaction-easing-ease-in-out")}]]
+        easing-options
+        (mf/with-memo []
+          [{:icon i/easing-linear      :id "linear"      :label (tr "workspace.options.interaction-easing-linear")}
+           {:icon i/easing-ease        :id "ease"        :label (tr "workspace.options.interaction-easing-ease")}
+           {:icon i/easing-ease-in     :id "ease-in"     :label (tr "workspace.options.interaction-easing-ease-in")}
+           {:icon i/easing-ease-out    :id "ease-out"    :label (tr "workspace.options.interaction-easing-ease-out")}
+           {:icon i/easing-ease-in-out :id "ease-in-out" :label (tr "workspace.options.interaction-easing-ease-in-out")}])]
 
     [:div {:class (stl/css :interaction-item)}
      (if editing?
@@ -498,9 +516,12 @@
           [:div {:class (stl/css :interaction-row-name)}
            (tr "workspace.options.interaction-trigger")]]
          [:div {:class (stl/css :interaction-row-select)}
-          [:& select {:default-value (:event-type interaction)
-                      :options (if local? (remove #(used (:value %)) event-type-options) event-type-options)
-                      :on-change change-event-type}]]]
+          [:> select* {:default-selected (d/name (:event-type interaction))
+                       :has-portal true
+                       :options (if local?
+                                    (filterv #(not (used (keyword (:id %)))) event-type-options)
+                                    event-type-options)
+                       :on-change change-event-type}]]]
 
         ;; Delay
         (when (ctsi/has-delay interaction)
@@ -521,9 +542,10 @@
           [:div {:class (stl/css :interaction-row-name)}
            (tr "workspace.options.interaction-action")]]
          [:div {:class (stl/css :interaction-row-select)}
-          [:& select {:default-value (:action-type interaction)
-                      :options action-type-options
-                      :on-change change-action-type}]]]
+          [:> select* {:default-selected (d/name (:action-type interaction))
+                       :has-portal true
+                       :options action-type-options
+                       :on-change change-action-type}]]]
 
         ;; Destination
         (when (and (ctsi/has-destination interaction) (not (and local? (seq (:outcomes interaction)))))
@@ -532,11 +554,13 @@
             [:div {:class (stl/css :interaction-row-name)}
              (tr "workspace.options.interaction-destination")]]
            [:div {:class (stl/css :interaction-row-select)}
-            [:& select {:default-value (str (:destination interaction))
-                        :options destination-options
-                        :on-change change-destination
-                        :searchable? true
-                        :search-placeholder (tr "workspace.options.interaction-destination")}]]])
+            [:> combobox* {:default-selected (if-let [destination (:destination interaction)]
+                                               (str destination)
+                                               "none")
+                           :options destination-options
+                           :on-change change-destination
+                           :strict true
+                           :placeholder (tr "workspace.options.interaction-destination")}]]])
 
         (when (and local? (:destination interaction) (outcomes/supported? interaction))
           [:> outcomes/editor* {:interaction interaction :editing? editing?
@@ -575,9 +599,12 @@
              [:div {:class (stl/css :interaction-row-name)}
               (tr "workspace.options.interaction-position")]]
             [:div {:class (stl/css :interaction-row-select)}
-             [:& select {:default-value (:overlay-pos-type interaction)
-                         :options overlay-position-opts
-                         :on-change change-overlay-pos-type}]]]
+             ;; The position is optional in the schema; the viewer
+             ;; centers the overlay when it is missing.
+             [:> select* {:default-selected (d/name (d/nilv overlay-pos-type :center))
+                          :has-portal true
+                          :options overlay-position-opts
+                          :on-change change-overlay-pos-type}]]]
 
            ;; Overlay position relative-to (select)
            [:div {:class (stl/css :interaction-row)}
@@ -585,9 +612,10 @@
              [:div {:class (stl/css :interaction-row-name)}
               (tr "workspace.options.interaction-relative-to")]]
             [:div {:class (stl/css :interaction-row-select)}
-             [:& select {:default-value  (str (:position-relative-to interaction))
-                         :options relative-to-opts
-                         :on-change change-position-relative-to}]]]
+             [:> select* {:default-selected (d/nilv (some-> (:position-relative-to interaction) str) "auto")
+                          :has-portal true
+                          :options relative-to-opts
+                          :on-change change-position-relative-to}]]]
 
            ;; Overlay position (buttons)
            [:div {:class (stl/css :interaction-row)}
@@ -671,10 +699,10 @@
              [:div {:class (stl/css :interaction-row-name)}
               (tr "workspace.options.interaction-animation")]]
             [:div {:class (stl/css :interaction-row-select)}
-             [:& select {:class (stl/css :animation-select)
-                         :default-value (or (-> interaction :animation :animation-type) "")
-                         :options animation-opts
-                         :on-change change-animation-type}]]]
+             [:> select* {:default-selected (d/nilv (some-> interaction :animation :animation-type d/name) "none")
+                          :has-portal true
+                          :options animation-opts
+                          :on-change change-animation-type}]]]
 
            ;; Direction
            (when (ctsi/has-way? interaction)
@@ -732,11 +760,10 @@
                [:div {:class (stl/css :interaction-row-name)}
                 (tr "workspace.options.interaction-easing")]]
               [:div {:class (stl/css :interaction-row-select)}
-               [:& select {:class (stl/css :easing-select)
-                           :dropdown-class (stl/css :dropdown-upwards)
-                           :default-value (-> interaction :animation :easing)
-                           :options easing-options
-                           :on-change change-easing}]]])
+               [:> select* {:default-selected (d/name (-> interaction :animation :easing))
+                            :has-portal true
+                            :options easing-options
+                            :on-change change-easing}]]])
 
            ;; Offset effect
            (when (ctsi/has-offset-effect? interaction)

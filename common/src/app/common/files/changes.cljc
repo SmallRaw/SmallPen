@@ -61,6 +61,11 @@
      [:val ::sm/any]
      [:ignore-touched {:optional true} :boolean]
      [:ignore-geometry {:optional true} :boolean]]]
+   [:set-token-values
+    [:map {:title "SetTokenValuesOperation"}
+     [:type [:= :set-token-values]]
+     ;; Token attribute to value, nil to mark it stale
+     [:values [:map-of :keyword ::sm/any]]]]
    [:set-touched
     [:map {:title "SetTouchedOperation"}
      [:type [:= :set-touched]]
@@ -480,6 +485,13 @@
   to the processor backend."
   nil)
 
+(def ^:dynamic *reject-invalid-moves*
+  "When true, a `:mov-objects` change whose parent or moved shapes do not
+  exist raises `:invalid-move` instead of being skipped. Other refused
+  moves (see `valid-move?`) are still skipped. Bound by the backend save
+  path."
+  false)
+
 (defmulti process-change (fn [_ change] (:type change)))
 (defmulti process-operation (fn [_ op] (:type op)))
 
@@ -661,12 +673,37 @@
 
     (update state :media-refs into xform media-refs)))
 
+(def ^:private token-values-kept-attrs
+  "Shape attributes whose writes keep the `:token-values` of the shape."
+  #{:name :applied-tokens :token-values :touched :remote-synced :position-data
+    :selrect :points :transform :transform-inverse})
+
+(defn- mark-token-values-stale
+  "Mark stale every token of `shape` that keeps `:token-values`: the
+  editors that keep them recompute the shape."
+  [shape]
+  (cond-> shape
+    (contains? shape :token-values)
+    (assoc :token-values {})))
+
+(defn- writes-token-attrs?
+  "True when `operations` write a shape attribute that may not match the
+  `:token-values` of the shape."
+  [operations]
+  (some (fn [{:keys [type attr value]}]
+          (case type
+            :set    (not (contains? token-values-kept-attrs attr))
+            :assign (some #(not (contains? token-values-kept-attrs %)) (keys value))
+            false))
+        operations))
+
 (defmethod process-change :add-obj
   [data {:keys [id obj page-id component-id frame-id parent-id index ignore-touched]}]
   ;; NOTE: we only perform hard validation on backend
   #?(:clj (validate-shape obj page-id))
 
-  (let [update-container #(ctst/add-shape id obj % frame-id parent-id index ignore-touched)]
+  (let [obj              (mark-token-values-stale obj)
+        update-container #(ctst/add-shape id obj % frame-id parent-id index ignore-touched)]
 
     (when *state*
       (swap! *state* collect-shape-media-refs obj page-id))
@@ -678,7 +715,9 @@
 (defn- process-operations
   [objects {:keys [page-id id operations] :as change}]
   (if-let [shape (get objects id)]
-    (let [shape    (reduce process-operation shape operations)
+    (let [shape    (cond-> (reduce process-operation shape operations)
+                     (writes-token-attrs? operations)
+                     (mark-token-values-stale))
           touched? (-> shape meta ::ctn/touched)]
       ;; NOTE: processing operation functions can assign
       ;; the ::ctn/touched metadata on shapes, in this case we
@@ -808,40 +847,44 @@
       (d/update-in-when data [:pages-index page-id :objects] reg-objects)
       (d/update-in-when data [:components component-id :objects] reg-objects))))
 
+(defn- calculate-invalid-targets
+  [objects shape-id]
+  (let [reduce-fn #(into %1 (calculate-invalid-targets objects %2))]
+    (->> (get-in objects [shape-id :shapes])
+         (reduce reduce-fn #{shape-id}))))
+
+(defn valid-move?
+  "True when `shape-id` can be moved into `parent-id` in `objects`: both
+  exist, the target is not the shape or one of its descendants, the move
+  creates no component nesting loop and, unless `allow-altering-copies`
+  (or the deprecated `syncing`) is set, neither the origin nor the target
+  is inside a component copy. The worker replays this on trimmed shapes:
+  see `app.worker.trim`."
+  [objects parent-id shape-id & {:keys [allow-altering-copies syncing]}]
+  (let [shape  (get objects shape-id)
+        parent (get objects parent-id)]
+    (and (some? shape)
+         (some? parent)
+         (not ((calculate-invalid-targets objects shape-id) parent-id))
+         (not (cfh/components-nesting-loop? objects shape-id parent-id))
+         (or
+          ;; In some cases (like a component swap) it's allowed to
+          ;; change the structure of a copy
+          allow-altering-copies
+
+          ;; DEPRECATED, remove once v2.12 released
+          syncing
+
+          (and
+           ;; We don't want to change the structure of component copies
+           (not (ctk/in-component-copy? (get objects (:parent-id shape))))
+           ;; We need to check the origin and target frames
+           (not (ctk/in-component-copy? parent)))))))
+
 (defmethod process-change :mov-objects
   ;; FIXME: ignore-touched is no longer used, so we can consider it deprecated
   [data {:keys [parent-id shapes index page-id component-id #_ignore-touched after-shape allow-altering-copies syncing]}]
-  (letfn [(calculate-invalid-targets [objects shape-id]
-            (let [reduce-fn #(into %1 (calculate-invalid-targets objects %2))]
-              (->> (get-in objects [shape-id :shapes])
-                   (reduce reduce-fn #{shape-id}))))
-
-          ;; Avoid placing a shape as a direct or indirect child of itself, or
-          ;; inside its main component if it's in a copy, or inside a copy, or
-          ;; from a copy
-          ;; The worker replays this on trimmed shapes: see `app.worker.trim`.
-          (is-valid-move? [objects shape-id]
-            (let [invalid-targets (calculate-invalid-targets objects shape-id)
-                  shape (get objects shape-id)]
-              (and shape
-                   (not (invalid-targets parent-id))
-                   (not (cfh/components-nesting-loop? objects shape-id parent-id))
-                   (or
-                    ;; In some cases (like a component
-                    ;; swap) it's allowed to change the
-                    ;; structure of a copy
-                    allow-altering-copies
-
-                    ;; DEPRECATED, remove once v2.12 released
-                    syncing
-
-                    (and
-                     ;; We don't want to change the structure of component copies
-                     (not (ctk/in-component-copy? (get objects (:parent-id shape))))
-                     ;; We need to check the origin and target frames
-                     (not (ctk/in-component-copy? (get objects parent-id))))))))
-
-          (insert-items [prev-shapes index shapes]
+  (letfn [(insert-items [prev-shapes index shapes]
             (let [prev-shapes (or prev-shapes [])]
               (if index
                 (d/insert-at-index prev-shapes index shapes)
@@ -869,7 +912,11 @@
                                         (d/vec-without-nils)))))))
 
           (update-parent-id [objects id]
-            (d/update-when objects id assoc :parent-id parent-id))
+            (d/update-when objects id
+                           (fn [shape]
+                             (cond-> (assoc shape :parent-id parent-id)
+                               (not= (:parent-id shape) parent-id)
+                               (mark-token-values-stale)))))
 
           ;; Updates the frame-id references that might be outdated
           (update-frame-id [frame-id objects id]
@@ -890,12 +937,20 @@
                       (validate-shape shape page-id)))
             objects)
 
+          (invalid-shape-ids [objects]
+            (into []
+                  (remove #(valid-move? objects parent-id %
+                                        :allow-altering-copies allow-altering-copies
+                                        :syncing syncing))
+                  shapes))
+
           (move-objects [objects]
-            (let [parent (get objects parent-id)]
+            (let [parent      (get objects parent-id)
+                  invalid-ids (when (seq shapes) (invalid-shape-ids objects))]
               ;; Do not proceed with the move if parent does not
               ;; exists; this can happen on a race condition when an
               ;; inflight move operations lands when parent is deleted
-              (if (and (seq shapes) (every? (partial is-valid-move? objects) shapes) parent)
+              (if (and (seq shapes) (empty? invalid-ids))
                 (let [index    (or (some-> (d/index-of (:shapes parent) after-shape) inc) index)
                       frame-id (if (cfh/frame-shape? parent)
                                  (:id parent)
@@ -919,7 +974,24 @@
                     ;; Perform validation of the affected shapes
                     (reduce validate-shape $ shapes)))
 
-                objects)))]
+                (do
+                  (when (and *reject-invalid-moves* (seq shapes))
+                    (let [missing (into [] (remove #(contains? objects %)) shapes)
+                          reason  (cond
+                                    (nil? parent)   :parent-not-found
+                                    (seq missing)   :shape-not-found)]
+                      (when reason
+                        (ex/raise :type :validation
+                                  :code :invalid-move
+                                  :hint "move cannot be applied"
+                                  :details [{:code :invalid-move
+                                             :hint "move cannot be applied"
+                                             :page-id page-id
+                                             :component-id component-id
+                                             :parent-id parent-id
+                                             :shape-ids (if (= reason :parent-not-found) shapes missing)
+                                             :reason reason}]))))
+                  objects))))]
 
     (if page-id
       (d/update-in-when data [:pages-index page-id :objects] move-objects)
@@ -930,6 +1002,13 @@
   (when (and id name page)
     (ex/raise :type :conflict
               :hint "id+name or page should be provided, never both"))
+
+  ;; NOTE: we only perform hard validation on backend. The page arrives
+  ;; whole (duplicate page, undo of a page deletion), as the client holds
+  ;; it, so each of its shapes is validated as `:add-obj` validates one.
+  #?(:clj (doseq [shape (vals (:objects page))]
+            (validate-shape shape (:id page))))
+
   (let [page (if (and (string? name) (uuid? id))
                (ctp/make-empty-page {:id id :name name})
                page)]
@@ -1188,6 +1267,17 @@
                       (:val op)
                       :ignore-touched (:ignore-touched op)
                       :ignore-geometry (:ignore-geometry op)))
+
+(defmethod process-operation :set-token-values
+  [shape {:keys [values]}]
+  (update shape :token-values
+          (fn [token-values]
+            (reduce-kv (fn [token-values attr value]
+                         (if (nil? value)
+                           (dissoc token-values attr)
+                           (assoc token-values attr value)))
+                       (or token-values {})
+                       values))))
 
 (defmethod process-operation :set-touched
   [shape op]

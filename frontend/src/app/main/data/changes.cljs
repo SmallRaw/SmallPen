@@ -9,6 +9,7 @@
    [app.common.data :as d]
    [app.common.data.macros :as dm]
    [app.common.files.changes :as cpc]
+   [app.common.files.changes-merge :as mch]
    [app.common.logging :as log]
    [app.common.time :as ct]
    [app.common.types.shape :as cts]
@@ -94,14 +95,17 @@
         (let [objects (dsh/lookup-page-objects state)
               shapes
               (into []
-                    (keep (fn [{:keys [type id parent-id]}]
-                            (when (contains? wasm-structural-change-types type)
-                              (get objects (case type
-                                             :add-obj id
-                                             :mov-objects parent-id)))))
+                    (comp
+                     (keep (fn [{:keys [type id parent-id]}]
+                             (when (contains? wasm-structural-change-types type)
+                               (case type
+                                 :add-obj id
+                                 :mov-objects parent-id))))
+                     (distinct)
+                     (keep #(wasm.api/get-render-shape objects %)))
                     redo-changes)]
 
-          (wasm.api/process-objects shapes)
+          (wasm.api/process-objects shapes objects)
           (wasm.api/request-render "sync-wasm-structural-changes"))))))
 
 (defn- apply-changes-localy
@@ -172,6 +176,14 @@
   (let [commit-id (or commit-id (uuid/next))
         source    (d/nilv source :local)
         local?    (= source :local)
+        ;; The component sync emits a `reg-objects` per touched shape, so a
+        ;; component swap or a wide group edit fills the batch with hundreds of
+        ;; them for a handful of groups. Fusing per container keeps the batch
+        ;; equivalent and much smaller. It runs here so every commit is already
+        ;; fused on its way to the store, the undo stack and the save queue,
+        ;; redo and undo alike.
+        redo-changes (mch/merge-reg-objects redo-changes)
+        undo-changes (mch/merge-reg-objects undo-changes)
         commit    {:id commit-id
                    :created-at (ct/now)
                    :source source
@@ -269,6 +281,51 @@
   [state file-id]
   (:vern (dsh/lookup-file state file-id)))
 
+(defn- get-stacked-undo-group
+  "The undo group of the history entry that a `stack-undo?` commit is
+   added to: the entry at the current undo index, unless an open undo
+   transaction already holds changes (then the commit joins the
+   transaction instead). Mirrors `app.main.data.workspace.undo/append-undo`."
+  [state]
+  (let [{:keys [items index transaction]} (:workspace-undo state)]
+    (when (and (empty? (:undo-changes transaction))
+               (empty? (:redo-changes transaction))
+               (some? index)
+               (>= index 0))
+      (dm/get-in items [index :undo-group]))))
+
+(defn- changed-ids
+  "Ids of the shapes `changes` modify."
+  [changes]
+  (into #{} (keep #(when (= :mod-obj (:type %)) (:id %))) changes))
+
+(defn action-undo-group
+  "The undo group of the pending or late undo action (see
+   `app.main.data.workspace.undo/start-action`) a commit derived from
+   earlier ones belongs to, given the ids of the shapes it changes: the
+   action of the newest applied history entry that changed one of them,
+   unless the edit being made (the open transaction) did too. An edit
+   made since that changed one of them is newer, so the commit follows
+   it rather than the action. Lets a late commit (a text resized once its
+   font loads, a layout reflown) join the action that caused it rather
+   than an edit made since."
+  [state ids]
+  (let [{:keys [transaction items index actions late-actions]} (:workspace-undo state)
+        groups (into (or actions #{}) late-actions)]
+    (when (and (seq groups) (seq ids))
+      (let [touches? #(some ids (changed-ids (:redo-changes %)))]
+        (when-not (touches? transaction)
+          (let [items (or items [])
+                index (or index (dec (count items)))
+                item  (->> (subvec items 0 (max 0 (inc index)))
+                           (rseq)
+                           (filter touches?)
+                           (first))]
+            (when (some? item)
+              (if (contains? groups (:undo-group item))
+                (:undo-group item)
+                (some groups (:undo-groups item))))))))))
+
 (defn commit-changes
   "Schedules a list of changes to execute now, and add the corresponding undo changes to
    the undo stack.
@@ -277,7 +334,10 @@
    - save-undo?: if set to false, do not add undo changes.
    - undo-group: if some consecutive changes (or even transactions) share the same
                  undo-group, they will be undone or redone in a single step. Without
-                 it, a commit made while an undo transaction is open joins the
+                 it, a `stack-undo?` commit that records undo takes the group of
+                 the pending undo action it derives from (see
+                 `action-undo-group`) or of the history entry it is added to, a
+                 commit made while an undo transaction is open joins the
                  transaction's group, and any other gets a new one.
    - ignore-save-lock: commit even while the save-failure lock holds. Only for
                  commits that are not user edits: the undo of rolled-back
@@ -316,9 +376,20 @@
             (log/trace :hint "commit-changes" :redo-changes redo-changes)
             (let [selected   (dm/get-in state [:workspace-local :selected])
                   tx         (dm/get-in state [:workspace-undo :transaction])
-                  ;; Inside an undo transaction, the group of its history entry
-                  ;; (taken from its first commit), or the one it was opened with
-                  undo-group (or undo-group (:undo-group tx) (:commit-group tx) (uuid/next))]
+                  ;; A stacked commit that records undo belongs to the action
+                  ;; of the entry it is added to, and so do the commits it
+                  ;; starts, so one undo reverts them all. A commit that
+                  ;; records no undo joins no entry, so it keeps a group of
+                  ;; its own. Inside an undo transaction, the group of its
+                  ;; history entry (taken from its first commit), or the one
+                  ;; it was opened with
+                  undo-group (or undo-group
+                                 (when (and stack-undo? save-undo? (seq undo-changes))
+                                   (or (action-undo-group state (changed-ids rchg))
+                                       (get-stacked-undo-group state)))
+                                 (:undo-group tx)
+                                 (:commit-group tx)
+                                 (uuid/next))]
               (rx/of (-> params
                          (assoc :undo-group undo-group)
                          (assoc :features features)

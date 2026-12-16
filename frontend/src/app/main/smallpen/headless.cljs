@@ -286,7 +286,7 @@
                             (if (flex? parent)
                               (let [children (map objects (:shapes parent))]
                                 (reduce (fn [objects child]
-                                          (update objects (:id child) #(ctl/fix-child-sizing parent children %)))
+                                          (update objects (:id child) #(ctl/fix-flex-child-sizing parent children %)))
                                         objects (filter some? children)))
                               objects)))
                         objects

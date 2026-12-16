@@ -20,6 +20,7 @@ Center](https://help.penpot.app/).
     - [Title format](#title)
     - [Description](#description)
   - [Review process](#review-process)
+  - [Merging](#merging)
   - [What we won't accept](#what-we-wont-accept)
   - [Good first issues](#good-first-issues)
 - [Commit Guidelines](#commit-guidelines)
@@ -36,9 +37,7 @@ Center](https://help.penpot.app/).
 - **Language**: Penpot is written primarily in Clojure (backend), ClojureScript
   (frontend/exporter), and Rust (render-wasm). Familiarity with the Clojure
   ecosystem is expected for most contributions.
-- **Issue tracker**: We use [GitHub Issues](https://github.com/penpot/penpot/issues)
-  for public bugs and [Taiga](https://tree.taiga.io/project/penpot/) for
-  internal project management. Changelog entries reference both.
+- **Issue tracker**: We use [GitHub Issues](https://github.com/penpot/penpot/issues) for public bug reports and feature requests.
 - **AI coding agents**: guidance lives in `AGENTS.md` and the skills in
   `.agents/skills/`, which Codex, opencode, Cursor, Zed, Amp, omp and pi read
   without setup. Claude Code reads `AGENTS.md` from 2.1.277, but only in a
@@ -91,12 +90,7 @@ Advisories](https://github.com/penpot/penpot/security/advisories)
 
 1. **Read the DCO** — see [Developer's Certificate of Origin](#developers-certificate-of-origin-dco)
    below. All code patches must include a `Signed-off-by` line.
-2. **Discuss before building** — open a [GitHub
-   Issue](https://github.com/penpot/penpot/issues) before starting work on
-   a new feature or significant change. For planned features on the roadmap,
-   reference the corresponding Taiga story. Do not expect your contribution
-   to be accepted if you submit it without prior discussion — this applies
-   to new features, planned features, and quick wins alike.
+2. **Discuss before building** — open a [GitHub Issue](https://github.com/penpot/penpot/issues) before starting work on a new feature or significant change. Do not expect your contribution to be accepted if you submit it without prior discussion — this applies to new features, planned features, and quick wins alike.
 3. **Bug fixes** — you may submit a PR directly, but we still recommend
    filing an issue first so we can track it independently of your fix.
 4. **Format and lint** — run the checks described in
@@ -111,8 +105,8 @@ Branch names are not enforced, but we recommend the following:
 - Otherwise, use a short, descriptive name with words separated by hyphens
   and no slashes (e.g. `fix-ellipse-icon-typo`, `feat-auto-link-libraries`).
 
-Since PRs are squash-merged, the branch name does not survive into the
-commit history — what matters is the [PR title](#title).
+Since PRs are squash-merged by default, the branch name does not survive
+into the commit history — what matters is the [PR title](#title).
 
 ### Format
 
@@ -136,8 +130,7 @@ Every pull request should include a description that helps reviewers
 understand the change quickly:
 
 1. **What and why** — describe the change and its motivation.
-2. **Link related issues** — use `Closes #1234` or reference a Taiga
-   story (e.g. `Taiga #5678`).
+2. **Link related issues** — use `Closes #1234` or `Relates to #1234`.
 3. **Screenshots or recordings** — required for any UI-visible change.
 4. **Testing notes** — how did you verify the change? Any edge cases?
 5. **Breaking changes** — call out anything that affects existing users
@@ -156,8 +149,26 @@ for more concrete information.
 - Address review feedback by **pushing new commits** — do not
   force-push during review, as it breaks comment threads.
 - PRs require at least **one approval** before merge.
-- We use **squash-merge** by default. The PR title becomes the final
+- We **squash-merge** by default; see [Merging](#merging) for the reason
+  and for how to ask for a regular merge. The PR title becomes the final
   commit message, so follow the [title format](#title) above.
+
+### Merging
+
+PRs are **squash-merged** by default. One PR lands as one commit, which keeps
+the change atomic: the history stays readable, and `git bisect` never stops
+on an intermediate commit that fails the tests or the linter.
+
+This is the default, not a hard rule. If you keep your commits atomic and
+self-contained — each one builds, passes the linter and makes sense on its
+own — you may ask for a regular merge instead. Put the request in the first
+line of the PR description, above everything else:
+
+> **Merge:** do not squash; each commit is self-contained.
+
+Maintainers honor the request when the commits hold up, and squash-merge
+otherwise. After a squash merge the PR title becomes the commit subject on
+the main branch; see [Title format](#title).
 
 ### What we won't accept
 
@@ -225,8 +236,11 @@ Commit messages must follow this format:
   those prefixes to an existing subject)
 - **Wrap body lines at 80 characters or fewer** (trailers and URLs excepted)
 - Separate the subject from the body with a **blank line**
-- Never add a `Co-authored-by` trailer — it is forbidden and fails
-  `./scripts/check-commit`
+- Use `Co-authored-by:` only for a human co-author
+  (`Co-authored-by: Name <email>`). AI providers, agents and bots are not
+  allowed there; for AI participation add an `AI-assisted-by: <model-name>`
+  trailer instead. `./scripts/check-commit` rejects the trailer when its value
+  names one of them.
 
 You can check a commit against these rules with `./scripts/check-commit`.
 CI runs the same script on every new commit in

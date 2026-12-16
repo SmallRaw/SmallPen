@@ -21,6 +21,7 @@
    [app.config :as cf]
    [app.db :as db]
    [app.features.fdata :as fdata]
+   [app.features.file-changes :as fchanges]
    [app.features.file-snapshots :as fsnap]
    [app.features.logical-deletion :as ldel]
    [app.http.errors :as errors]
@@ -308,7 +309,7 @@
   [{:keys [::db/conn ::timestamp] :as cfg}
    {:keys [profile-id file team features changes commits session-id skip-validate] :as params}]
 
-  (fdata/with-tracked-pointers cfg (:id file)
+  (fdata/with-tracked-pointers cfg
 
     (let [file (assoc file :features
                       (-> features
@@ -338,6 +339,12 @@
 
           deleted-at
           (ct/plus timestamp (ct/duration {:hours 1}))
+
+          ;; The id of the change row (xlog) goes to the audit event
+          ;; too: a consumer that reads the event needs to know what the
+          ;; save changed, and that row is the only place with it.
+          file-change-id
+          (uuid/next)
 
           repair
           (::repair file)
@@ -371,6 +378,7 @@
         (when repair
           (db/insert! conn :file-change
                       {:id (uuid/next)
+                       :kind fchanges/revision-kind
                        :session-id repair-session-id
                        :profile-id profile-id
                        :created-at timestamp
@@ -379,7 +387,6 @@
                        :file-id (:id file)
                        :revn (:revn repair)
                        :version (:version file)
-                       :features (into-array (:features file))
                        :changes (blob/encode (:changes repair))}
                       {::db/return-keys false})
           (l/wrn :hint "file auto-repaired"
@@ -391,8 +398,13 @@
 
         ;; Insert change (xlog) with deleted_at in a future data for
         ;; make them automatically eleggible for GC once they expires
+        ;;
+        ;; The revision carries only the delta of the save: the features of the
+        ;; file are not repeated here (nobody reads them from a revision, and
+        ;; they are duplicated on every save).
         (db/insert! conn :file-change
-                    {:id (uuid/next)
+                    {:id file-change-id
+                     :kind fchanges/revision-kind
                      :session-id session-id
                      :profile-id profile-id
                      :created-at change-created-at
@@ -401,7 +413,6 @@
                      :file-id (:id file)
                      :revn (:revn file)
                      :version (:version file)
-                     :features (into-array (:features file))
                      :changes (blob/encode changes)}
                     {::db/return-keys false})
 
@@ -419,23 +430,46 @@
                    (some? rejected)
                    (assoc :rejected rejected))
         {::audit/replace-props
-         {:id          (:id file)
-          :name        (:name file)
-          :features    (:features file)
-          :project-id  (:project-id file)
-          :team-id     (:team-id file)
-          ;; NOTE: `file` carries the post-update revn here (`revn`
-          ;; above is the pre-update one kept for the response), and
-          ;; `modified-at` mirrors `persist-file!`: same `::timestamp`
-          ;; fallback, so both agree to the millisecond when the
-          ;; request timestamp exists.
-          :revn        (if saved? (:revn file) revn)
-          :modified-at (or timestamp (ct/now))}}))))
+         (cond-> {:id          (:id file)
+                  :name        (:name file)
+                  :features    (:features file)
+                  :project-id  (:project-id file)
+                  :team-id     (:team-id file)
+                  ;; NOTE: `file` carries the post-update revn here (`revn`
+                  ;; above is the pre-update one kept for the response).
+                  :revn        (if saved? (:revn file) revn)
+                  ;; How the save ended: every change written, the accepted
+                  ;; prefix written and the rest rejected, or nothing
+                  ;; written. A consumer must not read `update-file` as a
+                  ;; state change without looking at this.
+                  :outcome     (cond
+                                 (not saved?)     "rejected"
+                                 (some? rejected) "partial"
+                                 :else            "saved")
+                  ;; A rejected save does not call `persist-file!`, so the
+                  ;; row keeps its previous instant: mirror the persisted
+                  ;; value instead of claiming a modification.
+                  :modified-at (if saved?
+                                 (or timestamp (ct/now))
+                                 (:modified-at file))}
+
+           ;; The id of the change row inserted above: what the save
+           ;; changed lives in that row, not in the event. A fully rejected
+           ;; save writes no row, and an id that resolves to nothing cannot
+           ;; be told apart from one the GC already purged.
+           saved?
+           (assoc :file-change-id file-change-id))}))))
 
 (defn get-file
-  "Get not-decoded file, only decodes the features set."
+  "Get not-decoded file, only decodes the features set.
+
+  The read takes the `file` row with FOR UPDATE: the save persists the
+  map it read, so it must hold the row from the read to the write. The
+  lock is exclusive, not shared, because the migration-on-read path may
+  re-read the same row with FOR UPDATE, and a shared lock that upgrades
+  deadlocks two concurrent readers."
   [cfg id]
-  (bfc/get-file cfg id :decode? false :lock-for-share? true))
+  (bfc/get-file cfg id :decode? false :lock-for-update? true))
 
 (defn persist-file!
   "Function responsible of persisting already encoded file. Should be
@@ -487,10 +521,9 @@
   same transaction); nothing is written to `file_data` here."
 
   [cfg {:keys [id] :as file} update-fn & args]
-  (let [file (update file :data (fn [data]
-                                  (-> data
-                                      (blob/decode)
-                                      (assoc :id id))))
+  ;; 2.20 only: decode legacy pointers with their owning file id on saves.
+  (let [file (-> (fdata/decode-file-data cfg file)
+                 (update :data assoc :id id))
         libs (delay (bfc/get-resolved-file-libraries cfg file))
 
         need-migration?
@@ -499,26 +532,34 @@
         take-snapshot?
         (take-snapshot? file)
 
+        ;; Captured before anything mutates the data so pages that remain
+        ;; value-equal can keep their original fragment ids. Nothing is
+        ;; loaded here.
+        original
+        (fdata/original-pointers (:data file))
+
         ;; Attach the snapshot before migrating: a migration can rebuild a
         ;; page and give its PointerMap a new id with `modified?` set, and a
         ;; snapshot taken after that would keep the very pointer the save
         ;; then rewrites, ending up with post-save content.
-        ;;
-        ;; For avoid unnecesary overhead of creating multiple
-        ;; pointers and handly internally with objects map in their
-        ;; worst case (when probably all shapes and all pointers
-        ;; will be readed in any case), we just realize/resolve them
-        ;; before applying the migration to the file
         file
         (cond-> file
-          ;; need-migration?
-          ;; (->> (fdata/realize cfg))
-
           take-snapshot?
-          (->> (attach-snapshot))
+          (->> (attach-snapshot)))
 
-          need-migration?
-          (fmg/migrate-file libs))]
+        ;; A migration may create modified pointers that reattach-unchanged
+        ;; discards. Do not track those intermediate pointers; encode-file
+        ;; tracks the pointers that remain in the final data.
+        file
+        (if need-migration?
+          (fdata/with-untracked
+            (fmg/migrate-file file libs))
+          file)
+
+        file
+        (if need-migration?
+          (fdata/reattach-unchanged original file)
+          file)]
 
     (apply update-fn cfg file args)))
 
@@ -561,7 +602,7 @@
   "Validates the entities `changes` affect and the schema of the data they
   modify."
   [cfg file libs changes skip-validate]
-  (binding [pmap/*tracked* nil]
+  (fdata/with-untracked
     (when (contains? cf/flags :soft-file-validation)
       (with-validation-timing cfg :soft-validate-affected-ms "soft-validate-affected"
         (soft-validate-file! file libs changes)))
@@ -623,9 +664,10 @@
     (some-> (get-debug-fault changes) (raise-debug-fault)))
   (let [file (with-validation-timing cfg :process-changes-ms "process-changes"
                (update file :data (fn [data]
-                                    (-> data
-                                        (cpc/process-changes changes)
-                                        (d/without-nils)))))]
+                                    (binding [cpc/*reject-invalid-moves* true]
+                                      (-> data
+                                          (cpc/process-changes changes)
+                                          (d/without-nils))))))]
     (validate-file cfg file libs changes skip-validate)
     file))
 
@@ -661,7 +703,7 @@
   `changes` touch, before they are applied."
   [file libs changes skip-validate]
   (try
-    (binding [pmap/*tracked* nil]
+    (fdata/with-untracked
       (when (and (contains? cf/flags :file-validation)
                  (not skip-validate))
         (val/validate-file-affected! file libs changes))
@@ -774,7 +816,7 @@
   (let [libs (or libs {})]
     (try
       (let [pre-errors
-            (binding [pmap/*tracked* nil]
+            (fdata/with-untracked
               (val/validate-file-affected original libs changes))]
 
         (when (empty? pre-errors)
@@ -787,7 +829,7 @@
                 (cfr/repair-file-until-valid
                  original libs
                  (fn [file applied]
-                   (binding [pmap/*tracked* nil]
+                   (fdata/with-untracked
                      (val/validate-file-affected file libs (into applied changes))))
                  :initial-errors pre-errors))
 
@@ -801,12 +843,13 @@
           (let [repaired (with-validation-timing cfg :reprocess-changes-ms "reprocess-changes"
                            (update (:file result) :data
                                    (fn [data]
-                                     (-> data
-                                         (cpc/process-changes changes)
-                                         (d/without-nils)))))
+                                     (binding [cpc/*reject-invalid-moves* true]
+                                       (-> data
+                                           (cpc/process-changes changes)
+                                           (d/without-nils))))))
                 scope    (into repair-changes changes)]
 
-            (binding [pmap/*tracked* nil]
+            (fdata/with-untracked
               (val/validate-file-affected! repaired libs scope)
 
               (when (contains? cf/flags :file-schema-validation)

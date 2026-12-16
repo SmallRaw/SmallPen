@@ -29,6 +29,7 @@
    [app.rpc.commands.teams :as teams]
    [app.rpc.doc :as-alias doc]
    [app.rpc.helpers :as rph]
+   [app.rpc.nitrate.organization-helper :as noh]
    [app.rpc.quotes :as quotes]
    [app.setup :as-alias setup]
    [app.tokens :as tokens]
@@ -200,7 +201,7 @@
         (if organization
           ;; Insert the invited member to the organization
           (when (contains? cf/flags :admin-console)
-            (teams/initialize-user-in-organization cfg (:id member) (:id organization) email))
+            (teams/initialize-user-in-organization cfg (:id member) (:id organization) email role))
           ;; Insert the invited member to the team
           (teams/add-profile-to-team! cfg params
                                       {::db/on-conflict-do-nothing? true}
@@ -226,6 +227,10 @@
                                 (ct/in-future "876000h")  ;; Organization invitations doesn't expire
                                 (ct/in-future "168h")) ;; 7 days
               recent?         (recently-invited? cfg (:id team) (:id organization) email)
+              previous-role   (when organization
+                                (noh/get-pending-organization-role conn (:id organization)
+                                                                   (or (:team-ids params) [])
+                                                                   email))
               invitation      (db/exec-one! conn (if organization
                                                    [sql:upsert-organization-invitation id
                                                     (:id organization)
@@ -276,6 +281,14 @@
           (when (contains? cf/flags :log-invitation-tokens)
             (l/info :hint "invitation token" :token itoken))
 
+          ;; A person invited to the organization as a Viewer can only be
+          ;; viewer in its teams, also in the teams that invited them.
+          (when (and organization (= :viewer role))
+            (teams/limit-invitations-to-viewer cfg {::rpc/profile-id profile-id
+                                                    :organization-id (:id organization)
+                                                    :email email
+                                                    :team-ids (:team-ids params)}))
+
           (let [props  (audit/clean-props audit-props)
                 evname (cond
                          (and updated? organization) "update-organization-invitation"
@@ -286,6 +299,16 @@
                           (assoc :name evname)
                           (assoc :props props))]
             (audit/submit cfg event))
+
+          ;; Sending the invitation again with another org role changes
+          ;; the one of the pending invitation.
+          (when (and previous-role (not= previous-role role))
+            (audit/submit cfg (-> (audit/event-from-rpc-params params)
+                                  (assoc :name "update-organization-invitation-role"
+                                         :props {:organization-id (:id organization)
+                                                 :email email
+                                                 :previous-value previous-role
+                                                 :new-value role}))))
 
           (when (and (allow-invitation-emails? member)
                      (not recent?))
@@ -298,6 +321,7 @@
                                         :invited-by (:fullname profile)
                                         :user-name (:fullname member)
                                         :organization organization
+                                        :invited-as-viewer (= :viewer role)
                                         :token itoken
                                         :extra-data ptoken}))
               (eml/send-template cfg {::eml/reuse-conn true
@@ -313,12 +337,15 @@
           itoken)))))
 
 (defn create-organization-invitation
-  [cfg {:keys [::rpc/profile-id] :as params}]
+  "Invites `email` to the organization with the org `role`, Editor when
+  absent. `team-ids` are the teams of the organization: a Viewer's
+  pending invitations to them become viewer invitations."
+  [cfg {:keys [::rpc/profile-id role] :as params}]
   (let [profile  (db/get-by-id cfg :profile profile-id)]
     (create-invitation cfg
                        (assoc params
                               :profile profile
-                              :role :editor))))
+                              :role (or role :editor)))))
 
 (defn- add-member-to-team
   [{:keys [::db/conn] :as cfg} profile team role member event-opts]
@@ -385,8 +412,11 @@
   - invitations (vector of {:email :role} maps)
 
   `team` must already carry its organization info when nitrate is
-  active (see `nitrate/add-organization-info-to-team-strict`)."
-  [{:keys [::db/conn] :as cfg} {:keys [profile team role emails invitations] :as params}]
+  active (see `nitrate/add-organization-info-to-team-strict`),
+  `organization-viewer-ids` the Viewers of that organization and
+  `organization-team-ids` its teams. Viewers, and people invited to the
+  organization as Viewers, are invited as viewers."
+  [{:keys [::db/conn] :as cfg} {:keys [profile team role emails invitations organization-viewer-ids organization-team-ids] :as params}]
   (let [organization              (:organization team)
         organization-id           (:id organization)
         restricted?      (and organization-id (not (cto/allowed? :add-anybody-to-team {:organization-perms organization})))
@@ -411,6 +441,21 @@
 
                            :else
                            (throw (ex-info "Invalid parameters: must provide either emails+role or invitations" {})))
+
+        ;; A Viewer of the organization, or a person invited to it as
+        ;; a Viewer, is invited as viewer, whatever the role chosen for
+        ;; the rest: no error, no extra step.
+        invitation-data  (if organization-id
+                           (mapv (fn [{:keys [email] :as invitation}]
+                                   (let [member (profile/get-profile-by-email conn email)]
+                                     (cond-> invitation
+                                       (or (contains? organization-viewer-ids (:id member))
+                                           (and (not (contains? all-organization-member-ids (:id member)))
+                                                (= :viewer (noh/get-chosen-organization-role
+                                                            conn organization-id organization-team-ids email))))
+                                       (assoc :role :viewer))))
+                                 invitation-data)
+                           invitation-data)
 
         invitation-emails (into #{} (map :email) invitation-data)
 
@@ -474,6 +519,31 @@
   "The number of invitations can be sent in a single rpc request"
   25)
 
+(defn- check-send-invitations-policy
+  "Raises `:insufficient-permissions` when the organization of the team does
+  not let the profile send invitations. The policy covers the pending
+  invitations too: changing their role, deleting them and minting their token
+  manage the same access that sending one grants.
+
+  Only applies with the `:admin-console` flag. Then it returns the team with
+  its organization info, so the caller reuses the same Nitrate answer."
+  [cfg profile-id team-id perms]
+  (when (contains? cf/flags :admin-console)
+    (let [team         (db/get-by-id cfg :team team-id)
+          ;; Strict lookup: a failed Nitrate call must not skip the
+          ;; organization policy by looking like a team without one.
+          team         (nitrate/add-organization-info-to-team-strict cfg team {::rpc/profile-id profile-id})
+          organization (:organization team)]
+      (when (and organization
+                 (not (cto/allowed? :send-invitations
+                                    {:organization-perms organization
+                                     :profile-id profile-id
+                                     :team-perms perms})))
+        (ex/raise :type :validation
+                  :code :insufficient-permissions
+                  :hint "Organization policy does not allow you to send invitations"))
+      team)))
+
 (sv/defmethod ::create-team-invitations
   "A rpc call that allows to send single or multiple invitations to join the team.
 
@@ -484,14 +554,12 @@
    ::doc/module :teams
    ::sm/params schema:create-team-invitations}
   [cfg {:keys [::rpc/profile-id team-id role emails] :as params}]
-  (let [perms    (teams/get-permissions cfg profile-id team-id)
+  (let [perms    (teams/check-invitation-permissions cfg profile-id team-id)
         profile  (db/get-by-id cfg :profile profile-id)
-        team     (db/get-by-id cfg :team team-id)
-        ;; Strict lookup: a failed Nitrate call must not skip the
-        ;; organization policy below by looking like a team without one.
-        team-with-org (when (contains? cf/flags :admin-console)
-                        (nitrate/add-organization-info-to-team-strict cfg team {::rpc/profile-id profile-id}))
-        organization (:organization team-with-org)
+        ;; Reuse the organization lookup of the policy check, so every
+        ;; organization rule below sees the same Nitrate answer.
+        team     (or (check-send-invitations-policy cfg profile-id team-id perms)
+                     (db/get-by-id cfg :team team-id))
         ;; Determine which format is being used
         using-emails-format? (and emails role)
         ;; Handle both parameter formats
@@ -502,20 +570,6 @@
         invitation-count (if using-emails-format?
                            (count emails)
                            (count (:invitations params)))]
-
-    (when-not (:is-admin perms)
-      (ex/raise :type :validation
-                :code :insufficient-permissions))
-
-    (when (and (contains? cf/flags :admin-console)
-               organization
-               (not (cto/allowed? :send-invitations
-                                  {:organization-perms organization
-                                   :profile-id profile-id
-                                   :team-perms perms})))
-      (ex/raise :type :validation
-                :code :insufficient-permissions
-                :hint "Organization policy does not allow you to send invitations"))
 
     ;; Don't allow promote to owner to admin users.
     (when (and (not (:is-owner perms))
@@ -540,17 +594,21 @@
     ;; Check if the current profile is allowed to send emails
     (teams/check-profile-muted cfg profile)
 
-    (let [;; Reuse the strict organization lookup made for the policy
-          ;; check above, so every rule sees the same Nitrate answer.
-          team        (or team-with-org team)
-          ;; NOTE: Is important pass RPC method params down to the
+    (let [;; NOTE: Is important pass RPC method params down to the
           ;; `create-team-invitations` because it uses the implicit
           ;; RPC properties from params for fill necessary data on
           ;; emiting an entry to the audit-log
+          ;; Asked before the transaction: it is an HTTP call to Nitrate.
+          viewer-ids  (when (:organization team)
+                        (nitrate/get-team-organization-viewer-ids-strict cfg team-id))
+          org-teams   (when-let [organization-id (get-in team [:organization :id])]
+                        (noh/get-organization-team-ids cfg organization-id))
           invitations (db/tx-run! cfg create-team-invitations
                                   (-> params
                                       (assoc :profile profile)
                                       (assoc :team team)
+                                      (assoc :organization-viewer-ids viewer-ids)
+                                      (assoc :organization-team-ids org-teams)
                                       ;; Pass parameters in the correct format for the unified function
                                       (cond-> using-emails-format?
                                         ;; If using emails+role format, ensure both are present
@@ -633,26 +691,46 @@
    ::doc/module :teams
    ::sm/params schema:get-team-invitation-token}
   [{:keys [::db/pool] :as cfg} {:keys [::rpc/profile-id team-id email] :as params}]
-  (teams/check-edition-permissions! cfg profile-id team-id)
-  (let [email (profile/clean-email email)
+  ;; The token is a bearer credential that accepts the invitation with the
+  ;; role of the invitation row, so it takes the same permissions as the
+  ;; rest of the invitation commands.
+  (let [perms (teams/check-invitation-permissions cfg profile-id team-id)
+        email (profile/clean-email email)
         invit (-> (db/get pool :team-invitation
                           {:team-id team-id
                            :email-to email})
-                  (update :role keyword))
+                  (update :role keyword))]
 
-        member (profile/get-profile-by-email pool (:email-to invit))
-        token  (create-invitation-token cfg {:team-id (:team-id invit)
-                                             ;; The inviter is the creator of
-                                             ;; the invitation row, not the
-                                             ;; profile requesting the token.
-                                             :profile-id (or (:created-by invit)
-                                                             profile-id)
-                                             :valid-until (:valid-until invit)
-                                             :role (:role invit)
-                                             :member-id (:id member)
-                                             :member-email (or (:email member)
-                                                               (profile/clean-email (:email-to invit)))})]
-    {:token token}))
+    ;; An admin cannot create nor promote an owner invitation, so it
+    ;; cannot mint its token either: only the team owner can.
+    (when (and (= :owner (:role invit))
+               (not (:is-owner perms)))
+      (ex/raise :type :validation
+                :code :cant-promote-to-owner
+                :hint "only the team owner can get an owner invitation token"))
+
+    ;; Handing out the link invites as much as sending the email does.
+    (check-send-invitations-policy cfg profile-id team-id perms)
+
+    (let [member (profile/get-profile-by-email pool (:email-to invit))
+          token  (create-invitation-token cfg {:team-id (:team-id invit)
+                                               ;; The inviter is the creator of
+                                               ;; the invitation row, not the
+                                               ;; profile requesting the token.
+                                               :profile-id (or (:created-by invit)
+                                                               profile-id)
+                                               :valid-until (:valid-until invit)
+                                               :role (:role invit)
+                                               :member-id (:id member)
+                                               :member-email (or (:email member)
+                                                                 (profile/clean-email (:email-to invit)))})]
+      ;; The event is named as an action and carries the granted role, so
+      ;; the minting of the token is traceable in the audit log.
+      (rph/with-meta
+        {:token token}
+        {::audit/name "create-team-invitation-token"
+         ::audit/props {:role (:role invit)
+                        :invitation-id (:id invit)}}))))
 
 ;; --- Mutation: Update invitation role
 
@@ -665,21 +743,23 @@
 (sv/defmethod ::update-team-invitation-role
   {::doc/added "1.17"
    ::doc/module :teams
-   ::sm/params schema:update-team-invitation-role
-   ::db/transaction true}
-  [{:keys [::db/conn]} {:keys [::rpc/profile-id team-id email role] :as params}]
-  (let [perms (teams/get-permissions conn profile-id team-id)]
-
-    (when-not (:is-admin perms)
-      (ex/raise :type :validation
-                :code :insufficient-permissions))
+   ::sm/params schema:update-team-invitation-role}
+  [cfg {:keys [::rpc/profile-id team-id email role] :as params}]
+  (let [perms (teams/check-invitation-permissions cfg profile-id team-id)]
 
     ;; Don't allow promote to owner to admin users.
     (when (and (not (:is-owner perms)) (= role :owner))
       (ex/raise :type :validation
                 :code :cant-promote-to-owner))
 
-    (db/update! conn :team-invitation
+    ;; Checked outside a transaction: it may call Nitrate over HTTP, and the
+    ;; update below is a single statement.
+    (check-send-invitations-policy cfg profile-id team-id perms)
+
+    (when-let [member (profile/get-profile-by-email cfg email)]
+      (teams/check-organization-viewer-role cfg team-id (:id member) role))
+
+    (db/update! cfg :team-invitation
                 {:role (name role) :updated-at (ct/now)}
                 {:team-id team-id :email-to (profile/clean-email email)})
 
@@ -694,16 +774,15 @@
 
 (sv/defmethod ::delete-team-invitation
   {::doc/added "1.17"
-   ::sm/params schema:delete-team-invition
-   ::db/transaction true}
-  [{:keys [::db/conn]} {:keys [::rpc/profile-id team-id email] :as params}]
-  (let [perms (teams/get-permissions conn profile-id team-id)]
+   ::sm/params schema:delete-team-invition}
+  [cfg {:keys [::rpc/profile-id team-id email] :as params}]
+  (let [perms (teams/check-invitation-permissions cfg profile-id team-id)]
 
-    (when-not (:is-admin perms)
-      (ex/raise :type :validation
-                :code :insufficient-permissions))
+    ;; Checked outside a transaction: it may call Nitrate over HTTP, and the
+    ;; delete below is a single statement.
+    (check-send-invitations-policy cfg profile-id team-id perms)
 
-    (let [invitation (db/delete! conn :team-invitation
+    (let [invitation (db/delete! cfg :team-invitation
                                  {:team-id team-id
                                   :email-to (profile/clean-email email)}
                                  {::db/return-keys true})]
@@ -765,6 +844,9 @@
     (-> file
         (dissoc :data)
         (dissoc :deleted-at)
+        ;; The storage pointer is internal bookkeeping: it never leaves the
+        ;; backend in a response.
+        (bfc/file->response)
         (assoc :page-id (-> file :data :pages first)))))
 
 (def ^:private schema:create-team-access-request

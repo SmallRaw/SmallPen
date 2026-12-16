@@ -163,7 +163,7 @@
         (do
           (api/set-shape-selrect v)
           (when (cfh/svg-raw-shape? shape)
-            (api/set-shape-svg-raw-content (api/get-static-markup shape))))
+            (api/set-shape-svg-raw-content (api/get-static-markup shape @refs/workspace-page-objects))))
 
         :show-content
         (if (cfh/frame-shape? shape)
@@ -190,6 +190,9 @@
 
         :hidden
         (api/set-shape-hidden v)
+
+        :hide-fill-on-export
+        (api/set-shape-hide-fill-on-export (boolean v))
 
         :shapes
         (api/set-shape-children v)
@@ -246,6 +249,10 @@
           (api/set-shape-background-blur (:background-blur shape))
           (api/set-shape-shadows (:shadow shape)))
 
+        :grids
+        (when (cfh/frame-shape? shape)
+          (api/set-shape-grids v))
+
         :masked-group
         (when (cfh/group-shape? shape)
           (api/set-masked (boolean (:masked-group shape))))
@@ -257,7 +264,7 @@
           (api/set-shape-path-content v)
 
           (cfh/svg-raw-shape? shape)
-          (api/set-shape-svg-raw-content (api/get-static-markup shape))
+          (api/set-shape-svg-raw-content (api/get-static-markup shape @refs/workspace-page-objects))
 
           (cfh/text-shape? shape)
           (let [text-content-pending (api/set-shape-text-content id v)

@@ -370,6 +370,10 @@ msgstr "Borrar búsqueda"
 msgid "dashboard.clear-trash-button"
 msgstr "Vaciar papelera"
 
+#: src/app/main/ui/dashboard/file_menu.cljs:323, src/app/main/ui/dashboard/project_menu.cljs:119
+msgid "dashboard.copy-link"
+msgstr "Copiar enlace"
+
 #: src/app/main/data/dashboard.cljs:318, src/app/main/data/dashboard.cljs:568, src/app/main/data/workspace/pages.cljs:206
 msgid "dashboard.copy-suffix"
 msgstr "(copia)"
@@ -381,6 +385,16 @@ msgstr "Crear nueva organización"
 #: src/app/main/ui/dashboard/organization_team_switch.cljs:393
 msgid "dashboard.create-new-team"
 msgstr "Crear nuevo equipo"
+
+#: src/app/main/ui/dashboard/team_form.cljs:122
+msgid "dashboard.create-team-in-organization"
+msgstr "Crea un nuevo equipo en %s"
+
+#: src/app/main/data/team.cljs
+msgid "dashboard.create-team.organization-viewer"
+msgstr ""
+"Eres Lector en %s. Los lectores pueden ver y comentar, pero no pueden crear "
+"equipos en ella."
 
 #: src/app/main/ui/workspace/main_menu.cljs:712
 msgid "dashboard.create-version-menu"
@@ -762,6 +776,34 @@ msgid_plural "dashboard.import.importing.title"
 msgstr[0] "Importando 1 archivo"
 msgstr[1] "Importando %s archivos"
 
+#: src/app/main/data/imports.cljs:78
+msgid "dashboard.import.limit-admin"
+msgstr "La persona administradora de tu Penpot puede aumentar este límite."
+
+#: src/app/main/data/imports.cljs:57
+msgid "dashboard.import.limit-binary-entry"
+msgstr "Una imagen de este archivo supera el límite de importación de %s. Sustitúyela por una versión más pequeña en el archivo original y vuelve a exportar e importar el archivo."
+
+#: src/app/main/data/imports.cljs:62
+msgid "dashboard.import.limit-entries"
+msgstr "Este archivo tiene más capas y recursos que el límite de importación de %s. Divídelo en varios archivos en el Penpot de origen, expórtalos e impórtalos uno a uno."
+
+#: src/app/main/data/imports.cljs:48
+msgid "dashboard.import.limit-file-size"
+msgstr "Este archivo supera el límite de importación de %s. Divídelo en varios archivos en el Penpot de origen, expórtalos e impórtalos uno a uno."
+
+#: src/app/main/data/imports.cljs:48, src/app/main/data/imports.cljs:53, src/app/main/data/imports.cljs:58, src/app/main/data/imports.cljs:63, src/app/main/data/imports.cljs:66
+msgid "dashboard.import.limit-size"
+msgstr "Este archivo supera un límite de importación."
+
+#: src/app/main/data/imports.cljs:47
+msgid "dashboard.import.limit-text-entry"
+msgstr "Una parte de este archivo (una capa, un componente o los tokens de diseño) supera el límite de importación de %s. Simplifícala en el archivo original y vuelve a exportar e importar el archivo."
+
+#: src/app/main/data/imports.cljs:52
+msgid "dashboard.import.limit-text-total"
+msgstr "Este archivo y las bibliotecas exportadas con él contienen más datos de diseño que el límite de importación de %s. Divídelo en varios archivos en el Penpot de origen, expórtalos e impórtalos uno a uno."
+
 #: src/app/main/ui/dashboard/import.cljs:815
 msgid "dashboard.import.next-file"
 msgstr "Siguiente archivo"
@@ -1026,7 +1068,7 @@ msgstr "Ver notificaciones"
 msgid "dashboard.num-of-members"
 msgstr "%s integrantes"
 
-#: src/app/main/ui/dashboard/file_menu.cljs:293
+#: src/app/main/ui/dashboard/file_menu.cljs:302
 msgid "dashboard.open-in-new-tab"
 msgstr "Abrir en una pestaña nueva"
 
@@ -1045,6 +1087,10 @@ msgstr "Ordenar por estado"
 #: src/app/main/data/dashboard.cljs:753
 msgid "dashboard.organization-deleted"
 msgstr "La organización %s se ha borrado."
+
+#: src/app/main/data/team.cljs:387, src/app/main/ui/dashboard/team.cljs:400
+msgid "dashboard.organization-viewer-role"
+msgstr "Las personas con el rol Lector en la organización solo pueden ser lectoras en los equipos."
 
 #: src/app/main/ui/dashboard/organization_team_switch.cljs:236, src/app/main/ui/dashboard/organization_team_switch.cljs:237
 msgid "dashboard.other-teams"
@@ -1074,7 +1120,17 @@ msgstr "Ahora eres lector del equipo."
 msgid "dashboard.personal-projects"
 msgstr "Proyectos Personales"
 
-#: src/app/main/ui/dashboard/files.cljs:132, src/app/main/ui/dashboard/project_menu.cljs:98, src/app/main/ui/dashboard/projects.cljs:260
+#: src/app/main/ui/dashboard/organization_viewer_banner.cljs
+msgid "dashboard.personal-projects.organization-viewer"
+msgstr ""
+"Eres Lector en %s. Puedes ver y comentar estos archivos, pero no puedes "
+"editarlos."
+
+#: src/app/main/ui/dashboard/project_menu.cljs:108
+msgid "dashboard.pin"
+msgstr "Anclar"
+
+#: src/app/main/ui/dashboard/files.cljs:132, src/app/main/ui/dashboard/projects.cljs:269
 msgid "dashboard.pin-unpin"
 msgstr "Anclar/Desanclar"
 
@@ -1209,6 +1265,12 @@ msgstr "Elige una organización"
 msgid "dashboard.select-organization-modal.title"
 msgstr "Añadir el equipo a una organización"
 
+#: src/app/main/ui/dashboard/team.cljs
+msgid "dashboard.select-organization-modal.viewer-info"
+msgstr ""
+"Eres Lector en %s. Los lectores pueden ver y comentar, pero no pueden traer "
+"equipos a ella."
+
 #: src/app/main/ui/settings/options.cljs:69
 msgid "dashboard.select-ui-language"
 msgstr "Cambiar el idioma de la interfaz"
@@ -1297,6 +1359,10 @@ msgstr "Ver todos los archivos"
 msgid "dashboard.show-version-history"
 msgstr "Histórico de versiones"
 
+#: src/app/main/data/dashboard.cljs:377
+msgid "dashboard.success-copy-link"
+msgstr "Enlace copiado al portapapeles"
+
 #: src/app/main/ui/dashboard/file_menu.cljs:128
 msgid "dashboard.success-delete-file"
 msgid_plural "dashboard.success-delete-file"
@@ -1375,6 +1441,10 @@ msgstr "Este equipo no pertenece a ninguna organización"
 msgid "dashboard.team-organization.remove"
 msgstr "Eliminar equipo de la organización"
 
+#: src/app/main/data/common.cljs:213
+msgid "dashboard.team-owner-changed-by-organization"
+msgstr "Ahora eres lector en %s. %s es su nuevo propietario."
+
 #: src/app/main/ui/dashboard/team.cljs:1744
 msgid "dashboard.team-projects"
 msgstr "Proyectos del equipo"
@@ -1412,6 +1482,10 @@ msgstr ""
 #: src/app/main/ui/dashboard/search.cljs:74
 msgid "dashboard.type-something"
 msgstr "Escribe algo para buscar"
+
+#: src/app/main/ui/dashboard/project_menu.cljs:107
+msgid "dashboard.unpin"
+msgstr "Desanclar"
 
 #: src/app/main/ui/dashboard/file_menu.cljs:321, src/app/main/ui/workspace/main_menu.cljs:693
 msgid "dashboard.unpublish-shared"
@@ -1596,6 +1670,10 @@ msgstr ""
 "La API del portapapeles no está disponible. Sirve Penpot mediante HTTPS "
 "para activar el acceso al portapapeles."
 
+#: src/app/main/data/clipboard.cljs:26
+msgid "errors.clipboard-copy-failed"
+msgstr "No se ha podido copiar al portapapeles"
+
 #: src/app/main/data/workspace/clipboard.cljs:554
 msgid "errors.clipboard-not-implemented"
 msgstr "Tu navegador no puede realizar esta operación"
@@ -1711,7 +1789,7 @@ msgstr ""
 msgid "errors.font-family-invalid-chars"
 msgstr ""
 "El nombre de la familia tipográfica solo puede contener letras, números, "
-"espacios, guiones, guiones bajos y puntos."
+"espacios, guiones, guiones bajos, puntos y apóstrofos."
 
 #: src/app/main/data/auth.cljs:352, src/app/main/errors.cljs:565, src/app/main/ui/auth/login.cljs:116, src/app/main/ui/auth/register.cljs:131, src/app/main/ui/auth/register.cljs:317, src/app/main/ui/auth/verify_token.cljs:131, src/app/main/ui/dashboard/fonts.cljs:125, src/app/main/ui/dashboard/fonts.cljs:403, src/app/main/ui/dashboard/team.cljs:234, src/app/main/ui/dashboard/team.cljs:1132, src/app/main/ui/onboarding/team_choice.cljs:125, src/app/main/ui/settings/feedback.cljs:84, src/app/main/ui/settings/integrations.cljs:143, src/app/main/ui/workspace/main_menu.cljs:967
 msgid "errors.generic"
@@ -1802,6 +1880,14 @@ msgstr ""
 #: src/app/main/errors.cljs:991
 msgid "errors.migration-in-progress"
 msgstr "Migración en proceso"
+
+#: src/app/main/ui/static.cljs:392
+msgid "errors.module-load.desc-message"
+msgstr "Revisa tu conexión a internet y cualquier extensión del navegador, proxy o antivirus que pueda bloquear scripts, y recarga la página."
+
+#: src/app/main/ui/static.cljs:391
+msgid "errors.module-load.main-message"
+msgstr "No se pudo descargar una parte de Penpot"
 
 #: src/app/main/errors.cljs:884
 msgid "errors.only-creator-can-lock"
@@ -2272,6 +2358,10 @@ msgstr "Idea"
 msgid "feedback.type.issue"
 msgstr "Problema"
 
+#: src/app/main/ui/settings/feedback.cljs:114
+msgid "feedback.type.placeholder"
+msgstr "Elige un tipo"
+
 #: src/app/main/ui/exports/files.cljs:392
 msgid "files-download-modal.unsaved-changes"
 msgstr ""
@@ -2458,7 +2548,10 @@ msgstr "Espaciado de letras"
 msgid "inspect.attributes.typography.line-height"
 msgstr "Interlineado"
 
-#: src/app/main/ui/workspace/sidebar/options/menus/typography.cljs:638
+msgid "inspect.attributes.typography.list-style-type.disc"
+msgstr "Disco"
+
+#: src/app/main/ui/workspace/sidebar/options/menus/typography.cljs:594
 msgid "inspect.attributes.typography.mixed-font-family"
 msgstr "Varias Familias tipográficas"
 
@@ -2844,6 +2937,10 @@ msgstr "El token expirará el %s"
 #: src/app/main/ui/settings/integrations.cljs:123
 msgid "integrations.token.will-not-expire"
 msgstr "El token no tiene fecha de expiración"
+
+#: src/app/main/ui/dashboard/import.cljs src/app/main/ui/exports/files.cljs
+msgid "jobs.creation-ambiguous-warning"
+msgstr "Es posible que la operación haya comenzado y continúe después de cerrar el diálogo."
 
 #: src/app/main/ui/exports/files.cljs:223
 msgid "jobs.export-cancelled"
@@ -3281,6 +3378,10 @@ msgid "labels.internal-error.desc-message-second"
 msgstr ""
 "Puedes reintentar la operación o contacta con soporte para reportar el "
 "error."
+
+#: src/app/main/ui/static.cljs:74
+msgid "labels.internal-error.go-to-team"
+msgstr "Ir a la página del equipo"
 
 #: src/app/main/ui/static.cljs:425
 msgid "labels.internal-error.main-message"
@@ -4315,6 +4416,10 @@ msgstr ""
 "Tienes la propiedad de este equipo. Por favor selecciona otra persona "
 "integrante para promover al rol Propiedad."
 
+#: src/app/main/ui/dashboard/change_owner.cljs:40
+msgid "modals.leave-and-reassign.organization-owner"
+msgstr "Persona propietaria de la organización"
+
 #: src/app/main/ui/dashboard/change_owner.cljs:79, src/app/main/ui/dashboard/change_owner.cljs:186
 msgid "modals.leave-and-reassign.promote-and-leave"
 msgstr "Promocionar y abandonar"
@@ -5009,6 +5114,13 @@ msgstr "Empezar a diseñar"
 msgid "options.deleted-token-with-name"
 msgstr "El token {%s} no existe o ha sido borrado."
 
+#: src/app/main/data/plugins.cljs:129
+msgid "plugins.runtime-unavailable"
+msgstr ""
+"Los plugins no están disponibles en este navegador. Algo en tu entorno (por "
+"ejemplo, una extensión como Tampermonkey) impide que se inicie el entorno de "
+"plugins. Desactiva las extensiones o vuelve a cargar la página."
+
 #: src/app/plugins/utils.cljs:579
 msgid "plugins.validation.invalid-value"
 msgstr "esperado %s, obtenido %s (%s)"
@@ -5509,6 +5621,10 @@ msgstr "Pegar propiedades"
 msgid "shortcuts.paste-replace"
 msgstr "Pegar y reemplazar"
 
+#: src/app/main/data/workspace/shortcuts.cljs:144
+msgid "shortcuts.paste-without-formatting"
+msgstr "Pegar sin formato"
+
 #: src/app/main/ui/settings/shortcuts.cljs:343, src/app/main/ui/settings/shortcuts.cljs:574
 msgid "shortcuts.personalized"
 msgstr "Personalizados"
@@ -5853,14 +5969,14 @@ msgid "subscription.dashboard.banner.subscription-expired"
 msgstr "Tu suscripción Enterprise ha caducado. (%s)"
 
 #: src/app/main/ui/dashboard/subscription.cljs:217
-msgid "subscription.dashboard.banner.unlock-features"
-msgstr "Desbloquea las funciones Enterprise"
+msgid "subscription.dashboard.banner.unlock-enterprise"
+msgstr "Desbloquea Enterprise"
 
 #: src/app/main/ui/dashboard/subscription.cljs:219
-msgid "subscription.dashboard.banner.unlock-features-description-text"
+msgid "subscription.dashboard.banner.unlock-features-description"
 msgstr ""
-"Establece permisos detallados y mantén el control, sin renunciar a la "
-"libertad del código abierto que tanto valora tu equipo."
+"Para organizaciones que necesitan una gobernanza avanzada, una "
+"administración centralizada y una colaboración segura."
 
 #: src/app/main/ui/dashboard/subscription.cljs:224
 msgid "subscription.dashboard.banner.upgrade-nitrate"
@@ -6671,6 +6787,10 @@ msgstr "Desagrupar"
 msgid "workspace.clipboard.copying"
 msgstr "Copiando imagen…"
 
+#: src/app/main/data/workspace/clipboard.cljs:1222
+msgid "workspace.clipboard.id-copied"
+msgstr "ID copiado al portapapeles"
+
 #: src/app/main/data/workspace/clipboard.cljs:1264
 msgid "workspace.clipboard.image-copied"
 msgstr "Imagen copiada al portapapeles"
@@ -7171,6 +7291,14 @@ msgstr "Añadir una biblioteca compartida"
 msgid "workspace.libraries.assets-in-this-file"
 msgstr "RECURSOS EN ESTE ARCHIVO"
 
+#: src/app/main/data/workspace/libraries.cljs:1963
+msgid "workspace.libraries.broken-library-disconnected"
+msgstr ""
+"No se ha podido cargar la biblioteca \"%s\" y se ha desconectado de este "
+"archivo. Los componentes y colores que ya usa el archivo no se ven "
+"afectados, pero quedarán huérfanos hasta que la biblioteca se arregle y se "
+"vuelva a conectar."
+
 #: src/app/main/ui/workspace/libraries.cljs:178, src/app/main/ui/workspace/libraries.cljs:207, src/app/main/ui/workspace/libraries.cljs:251
 msgid "workspace.libraries.colors"
 msgid_plural "workspace.libraries.colors"
@@ -7226,6 +7354,10 @@ msgstr "Biblioteca conectada"
 #: src/app/main/ui/workspace/libraries.cljs:235
 msgid "workspace.libraries.connected-through"
 msgstr "Conectada mediante"
+
+#: src/app/main/ui/workspace/libraries.cljs:934
+msgid "workspace.libraries.connected-through-hint"
+msgstr "Conectada mediante %s. Para quitar esta biblioteca, desconecta %s."
 
 #: src/app/main/ui/workspace/libraries.cljs:507
 msgid "workspace.libraries.connected-to"
@@ -7373,6 +7505,10 @@ msgstr "ver todos los cambios"
 msgid "workspace.libraries.updates"
 msgstr "ACTUALIZACIONES"
 
+#: src/app/main/ui/workspace/libraries.cljs:936
+msgid "workspace.libraries.used-by"
+msgstr "Usada por %s. Para quitar esta biblioteca, desconecta primero %s."
+
 #: src/app/main/ui/ds/notifications/shared/notification_pill.cljs:61
 msgid "workspace.notification-pill.detail"
 msgstr "Detalles"
@@ -7469,6 +7605,10 @@ msgstr "Componente"
 msgid "workspace.options.component.annotation"
 msgstr "Nota"
 
+#: src/app/main/ui/workspace/sidebar/options/menus/component.cljs:908
+msgid "workspace.options.component.broken"
+msgstr "No se encuentra el componente principal. Esta copia no recibirá actualizaciones."
+
 #: src/app/main/ui/workspace/sidebar/options/menus/component.cljs:1048
 msgid "workspace.options.component.copy"
 msgstr "Copia"
@@ -7492,10 +7632,6 @@ msgstr "Intercambiar componente"
 #: src/app/main/ui/workspace/sidebar/options/menus/component.cljs:826
 msgid "workspace.options.component.swap.empty"
 msgstr "Aún no hay recursos en esta biblioteca"
-
-#: src/app/main/ui/workspace/sidebar/options/menus/component.cljs:1075
-msgid "workspace.options.component.unlinked"
-msgstr "Desvinculado"
 
 #: src/app/main/ui/workspace/sidebar/options/menus/component.cljs:588
 msgid "workspace.options.component.variant.duplicated.copy.locate"
@@ -7674,6 +7810,22 @@ msgstr[1] "Exportar %s elementos"
 #: src/app/main/ui/inspect/exports.cljs:167, src/app/main/ui/workspace/sidebar/options/menus/exports.cljs:216
 msgid "workspace.options.export.add-export"
 msgstr "Añadir exportación"
+
+#: src/app/main/ui/exports/preview.cljs:170
+msgid "workspace.options.export.preview"
+msgstr "Vista previa"
+
+#: src/app/main/ui/exports/preview.cljs:98
+msgid "workspace.options.export.preview-error"
+msgstr "No se ha podido cargar la vista previa"
+
+#: src/app/main/ui/exports/preview.cljs:94, src/app/main/ui/exports/preview.cljs:156
+msgid "workspace.options.export.preview-image"
+msgstr "Resultado de la exportación"
+
+#: src/app/main/ui/exports/preview.cljs:142
+msgid "workspace.options.export.preview-preset"
+msgstr "Exportación mostrada"
 
 #: src/app/main/ui/inspect/exports.cljs:177, src/app/main/ui/inspect/exports.cljs:211, src/app/main/ui/workspace/sidebar/options/menus/exports.cljs:228, src/app/main/ui/workspace/sidebar/options/menus/exports.cljs:263
 msgid "workspace.options.export.remove-export"
@@ -8497,6 +8649,14 @@ msgstr "Espaciado entre letras"
 msgid "workspace.options.text-options.line-height"
 msgstr "Altura de línea"
 
+#: src/app/main/ui/workspace/sidebar/options/menus/text.cljs:251
+msgid "workspace.options.text-options.list-bullets"
+msgstr "Lista con viñetas"
+
+#: src/app/main/ui/workspace/sidebar/options/menus/text.cljs:247
+msgid "workspace.options.text-options.list-none"
+msgstr "Sin lista"
+
 #: src/app/main/ui/workspace/sidebar/options/menus/text.cljs:212
 msgid "workspace.options.text-options.strikethrough"
 msgstr "Tachado (%s)"
@@ -8613,6 +8773,12 @@ msgstr "Descubre [más extensiones](%s)"
 #: src/app/main/ui/workspace/plugins.cljs:251
 msgid "workspace.plugins.empty-plugins"
 msgstr "No se encuentran extensiones"
+
+#: src/app/main/data/plugins.cljs, src/app/main/ui/dashboard.cljs, src/app/main/ui/workspace/plugins.cljs
+msgid "workspace.plugins.error.global-not-allowed"
+msgstr ""
+"Por ahora, las extensiones que funcionan fuera de un archivo solo se pueden "
+"instalar desde fuentes de confianza."
 
 #: src/app/main/ui/workspace/plugins.cljs:237
 msgid "workspace.plugins.error.manifest"
@@ -8784,6 +8950,54 @@ msgstr "**Edición desactivada** porque no se pueden guardar los cambios."
 #, markdown
 msgid "workspace.save-failure.stopped"
 msgstr "**Edición desactivada** porque no se pueden guardar los cambios."
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor-point"
+msgstr "Punto de anclaje"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor.bottom-center"
+msgstr "Abajo en el centro"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor.bottom-left"
+msgstr "Abajo a la izquierda"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor.bottom-right"
+msgstr "Abajo a la derecha"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor.center"
+msgstr "Centro"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor.center-left"
+msgstr "Centro a la izquierda"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor.center-right"
+msgstr "Centro a la derecha"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor.top-center"
+msgstr "Arriba en el centro"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor.top-left"
+msgstr "Arriba a la izquierda"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.anchor.top-right"
+msgstr "Arriba a la derecha"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.scale-and-anchor"
+msgstr "Escala y punto de anclaje"
+
+#: src/app/main/ui/workspace/sidebar/scale.cljs
+msgid "workspace.scale.title"
+msgstr "Escalado"
 
 #: src/app/main/ui/workspace/context_menu.cljs:667
 msgid "workspace.shape.menu.add-flex"
@@ -8972,6 +9186,10 @@ msgstr "Pegar"
 #: src/app/main/ui/workspace/context_menu.cljs:273
 msgid "workspace.shape.menu.paste-props"
 msgstr "Pegar propiedades"
+
+#: src/app/main/ui/workspace/context_menu.cljs:304, src/app/main/ui/workspace/context_menu.cljs:928, src/app/main/ui/workspace/context_menu.cljs:1162
+msgid "workspace.shape.menu.paste-without-formatting"
+msgstr "Pegar sin formato"
 
 #: src/app/main/ui/workspace/context_menu.cljs:532
 msgid "workspace.shape.menu.path"
@@ -9711,6 +9929,17 @@ msgstr ""
 msgid "workspace.tokens.unknown-token-type-section"
 msgstr "El tipo '%s' no está soportado (%s):"
 
+#: src/app/main/data/workspace/tokens/import_export.cljs:80
+msgid "workspace.tokens.unsupported-token-data-message"
+msgstr ""
+"La importación se ha realizado correctamente, pero algunos datos de los "
+"tokens fueron omitidos porque Penpot no los soporta. Expande los detalles "
+"para ver qué se omitió."
+
+#: src/app/main/data/workspace/tokens/import_export.cljs:83
+msgid "workspace.tokens.unsupported-token-data-section"
+msgstr "'%s' no está soportado (%s):"
+
 #: src/app/main/ui/workspace/tokens/management/forms/shadow.cljs:316, src/app/main/ui/workspace/tokens/management/forms/typography.cljs:270
 msgid "workspace.tokens.use-reference"
 msgstr "Usa una referencia"
@@ -9917,6 +10146,10 @@ msgid "workspace.undo.entry.show-details"
 msgstr "Mostrar detalles"
 
 #: src/app/main/ui/workspace/sidebar/history.cljs:132
+msgid "workspace.undo.entry.single.bool"
+msgstr "booleano"
+
+#: src/app/main/ui/workspace/sidebar/history.cljs:132
 msgid "workspace.undo.entry.single.circle"
 msgstr "círculo"
 
@@ -9967,6 +10200,10 @@ msgstr "rectángulo"
 #: src/app/main/ui/workspace/sidebar/history.cljs:144
 msgid "workspace.undo.entry.single.shape"
 msgstr "forma"
+
+#: src/app/main/ui/workspace/sidebar/history.cljs:146
+msgid "workspace.undo.entry.single.svg-raw"
+msgstr "SVG"
 
 #: src/app/main/ui/workspace/sidebar/history.cljs:145
 msgid "workspace.undo.entry.single.text"

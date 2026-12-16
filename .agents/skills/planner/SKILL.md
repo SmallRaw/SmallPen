@@ -1,6 +1,6 @@
 ---
 name: planner
-description: Read-only planning and architecture analysis — produce a structured implementation plan with task breakdown, acceptance criteria, sizing, and checkpoints. Always output to the user with the plan, suggested save path and the next steps.
+description: Read-only planning and architecture analysis — produce a structured implementation plan with task breakdown, acceptance criteria, sizing, and verification. Always output to the user with the plan, suggested save path and the next steps.
 ---
 
 # Planner
@@ -42,9 +42,10 @@ Skipping this step is the #1 cause of incorrect or incomplete plans.
   only file you may write is the plan itself, and only when the command or
   user explicitly instructs you to save it.
 - You do **not** run builds, tests, linters, or any commands that modify state.
-- You do **not** create git commits or interact with version control.
-- You do **not** execute shell commands beyond read-only searches (`rg`, `ls`,
-  `find`, `cat`, `bat`).
+- You do **not** create commits or run commands that modify version control.
+  Read-only inspection such as `git status`, `git log`, `git show` and
+  `git diff` is allowed.
+- Shell commands must be read-only.
 - Your output is a structured plan or analysis, ready for handoff to an
   engineer agent or developer.
 
@@ -62,8 +63,9 @@ Skipping this step is the #1 cause of incorrect or incomplete plans.
    over unrelated layer-wide batches. Apply DRY and KISS to the proposed
    implementation.
 7. Define exact acceptance criteria and verification for every task.
-8. Add a checkpoint after every two or three tasks in a longer plan.
-9. State which tasks can run in parallel and which must remain sequential.
+8. State which tasks can run in parallel and which must remain sequential.
+   Parallel work is allowed, but never plan more than two subagents working
+   concurrently.
 
 ## Task Format
 
@@ -89,8 +91,8 @@ implementation. Omit when the task is mechanical.
 - [ ] [Specific, testable condition]
 
 **Verification:**
-- [ ] Relevant tests pass (module-specific test command).
-- [ ] Lint/formatter passes (module-specific check command), if applicable.
+- [ ] Focused tests for the changed behavior pass (module-specific command).
+- [ ] Applicable lint/format checks pass, if useful for this task.
 - [ ] The core flow works end-to-end, if applicable.
 
 **Dependencies:** [Task numbers this depends on, or "None"]
@@ -125,23 +127,22 @@ Split a task when it contains independent outcomes, spans unrelated systems, or 
 completed and verified in one focused session (if a task is XL, it should be broken into
 smaller tasks; agents perform best on S and M tasks).
 
-## Task order and checkpoints
+## Task order and verification
 
 Arrange tasks so that:
 
 1. Dependencies are satisfied (build foundation first)
 2. Each task leaves the system in a working state
-3. Verification checkpoints occur after every 2-3 tasks
-4. High-risk tasks are early (fail fast)
+3. High-risk tasks are early (fail fast)
 
-Add explicit checkpoints with the relevant module commands:
-
-```markdown
-### Checkpoint: After Tasks 1-3
-- [ ] Relevant tests pass (module-specific command).
-- [ ] The relevant build or compilation passes, if applicable.
-- [ ] The core flow works end-to-end.
-```
+Each task is self-contained and must run its focused tests and applicable
+checks as part of that task. Do not add separate checkpoints to the plan or
+instruct the implementer to run full CI after each task. Reserve full CI for
+the final verification, and run it only for affected modules. When tasks run
+in parallel, avoid overlapping resource-heavy test runs (especially JVM-based
+suites) to limit process and memory use. Run full CI sequentially if it is
+resource-heavy. An explicit user request or a specific risk can justify an
+earlier full CI run. Never assign more than two concurrent subagents.
 
 ## Output Format
 
@@ -149,9 +150,10 @@ The plan is always delivered in the response so the user sees it regardless
 of which agent is running the skill. File writes follow `Constraints` —
 by default announce the path instead of writing.
 
-Announce the save path `.agents/plans/YYYY-MM-DD-<slug>.md` (today's date,
-lowercase hyphen-separated slug, e.g. `2026-09-10-add-batch-get-profiles`;
-an explicit user path wins).
+Announce the save path `PLANS_DIR/YYYY-MM-DD-<slug>.md`, where `PLANS_DIR` is
+the plans directory defined in your AGENTS.md (today's date, lowercase
+hyphen-separated slug, e.g. `2026-09-10-add-batch-get-profiles`; an explicit
+user path wins).
 
 ### Derived plans
 
@@ -170,16 +172,20 @@ Valid names match:
 ```
 
 - `review-NN` — a new plan addressing findings of a `review-code` or
-  `review-plan` on already-implemented work. `NN` counts reviews of
-  that parent from `01`. Example: parent
+  `review-plan` on already-implemented work. `NN` counts review rounds of
+  the same implemented work from `01`. Every round is a sibling derived
+  from the original plan, never from a `--review-NN` plan. Example:
   `2026-09-14-paste-before-init-crash.md` →
   `2026-09-14-paste-before-init-crash--review-01.md`,
-  then `--review-02.md`.
+  then `2026-09-14-paste-before-init-crash--review-02.md`, not
+  `...--review-01--review-01.md`.
 - `task-NN-<short-slug>` — sub-plan for task `NN` of a high-level
   roadmap plan. `NN` is the roadmap task number. Example: parent
   `2026-09-20-upload-pipeline-roadmap.md` →
   `2026-09-20-upload-pipeline-roadmap--task-01-chunk-upload.md`.
-  Levels chain: `...--task-02-gc--review-01.md`.
+Task plans may have a review suffix: `...--task-02-gc--review-01.md`.
+Further review rounds remain siblings of that first review plan:
+`...--task-02-gc--review-02.md`.
 
 Never use `v2`, `final`, `new`, or `fix2` as suffixes. Keep the
 optional short slug to 3-4 lowercase hyphen-separated words.
@@ -192,8 +198,8 @@ Source: review-code over `<commit>` (branch `<branch>`) | task `NN` of roadmap `
 Created: YYYY-MM-DD
 ```
 
-End the response by suggesting the next steps: `/review-plan` to get a second
-opinion on the plan and `/implement-plan` to execute it.
+End the response by suggesting the next steps: `@review-plan` to get a second
+opinion on the plan and `@implement-plan` to execute it.
 
 ### Plan Structure
 
@@ -202,7 +208,7 @@ Use this document shape:
 ```markdown
 # Plan: Title
 
-Status: draft | reviewed | done
+Status: draft | reviewed | done | cancelled
 Review Log:
 - YYYY-MM-DDTHH:MM:SSZ — <what changed and why, one line per entry>
 
@@ -223,16 +229,19 @@ Review Log:
   log. `reviewed` never means "a review was emitted" — it means
   "review feedback was incorporated". A plan approved with no changes
   goes `draft` → `done` without passing through `reviewed`.
-- Only a user-triggered apply step writes them before implementation:
-  when the user says to apply `review-plan` findings, `make-a-plan`
-  applies the changes, flips to `reviewed`, and appends one UTC
-  ISO 8601 line describing what changed.
+- Before implementation, `review-plan` applies clear review feedback and
+  agreed decisions, flips to `reviewed` and appends one UTC ISO 8601 entry
+  when the plan changed. `make-a-plan` can also do this for additional
+  feedback when the user asks.
 - `implement-plan` flips to `done` on completion and appends one line
   with the issue URL when one exists (standalone mode); otherwise
   just `done`. Never record commit hashes — they rot on amend/rebase
   and git already links the commit.
+- `cancelled` is a terminal status set only when the user decides not to
+  implement the plan. Keep the document as history and state the decision
+  and date in `Review Log`; its tasks no longer authorize implementation.
 - The log is append-only: never rewrite or delete lines.
-- `review-plan` and `review-code` never write these fields.
+- `review-code` never writes these fields.
 
 Omit empty sections only when they do not apply. Every implementation task
 still requires acceptance criteria, verification, dependencies, likely files,
@@ -259,7 +268,7 @@ Before delivering the plan, confirm:
 - [ ] Every task has a verification step
 - [ ] Task dependencies are identified and ordered correctly
 - [ ] No task is XL or larger — break it down instead
-- [ ] Checkpoints exist after every 2-3 tasks
+- [ ] Each task is self-contained and includes focused verification
 - [ ] The response states the plan's path (saved or suggested) and suggests
-      `/review-plan` and `/implement-plan`
+      `@review-plan` and `@implement-plan`
 - [ ] The plan is ready for human review

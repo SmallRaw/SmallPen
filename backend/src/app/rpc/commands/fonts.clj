@@ -112,22 +112,25 @@
    [:font-family types.font/schema:font-family]
    [:font-weight [::sm/one-of {:format "number"} valid-weight]]
    [:font-style  [::sm/one-of {:format "string"} valid-style]]
+   [:variant-name {:optional true} [:maybe [::sm/text {:max 250}]]]
    [:uploads [:map-of ::sm/text ::sm/uuid]]])
 
 (defn- prepare-font-data-from-uploads
   "Assembles each chunked-upload session in `uploads` (a `{mtype →
   session-id}` map) into a temp file, validates the media type and
-  size of every entry, and returns a `{mtype → path}` data map."
+  size of every entry, and returns a `{mtype → path}` data map. Sessions
+  are consumed in UUID order so concurrent requests take locks in the
+  same order, regardless of map order or the associated media type."
   [cfg {:keys [::rpc/profile-id uploads] :as params}]
-  (let [data (reduce-kv
-              (fn [acc mtype session-id]
+  (let [data (reduce
+              (fn [acc [mtype session-id]]
                 (let [assembled (assemble-chunks cfg profile-id session-id)]
-                  (-> {:mtype mtype :size (:size assembled)}
+                  (-> {:mtype mtype :size (:size assembled) :path (:path assembled)}
                       (media.v/check-media-type cm/font-types)
                       (media.v/check-font-size))
                   (assoc acc mtype (:path assembled))))
               {}
-              uploads)]
+              (sort-by (juxt val key) uploads))]
 
     (-> params
         (assoc :data data)
@@ -139,7 +142,8 @@
   chunked-upload API)."
   {::doc/added "1.18"
    ::doc/changes [["2.16" "Add :uploads param for chunked upload support"]
-                  ["2.18" "Remove :data param, use :uploads exclusively"]]
+                  ["2.18" "Remove :data param, use :uploads exclusively"]
+                  ["2.20" "Add optional :variant-name param"]]
    ::climit/id [[:process-font/by-profile ::rpc/profile-id]
                 [:process-font/global]]
    ::webhooks/event? true

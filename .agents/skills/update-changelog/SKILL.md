@@ -1,52 +1,12 @@
 ---
 name: update-changelog
-description: Update the project CHANGES.md with issues from a given GitHub milestone, with correct categorization and references.
+description: Update the project CHANGES.md from a GitHub milestone, with correct categories and references.
 ---
 
 # Skill: update-changelog
 
-Entry point for all changelog work. All rules — sections, exclusions, entry
-format, the `:boom:` and `:rocket:` label contracts, pre-flight, and the
-anomaly report — live in `mem:workflow/updating-changelog` (file:
-`.serena/memories/workflow/updating-changelog.md`). This skill routes to that
-memory; it does not repeat it.
+Use this skill to prepare, refresh, or audit a changelog version.
 
-## When to Use
+Read `mem:workflow/updating-changelog` for the rules and follow its **Flow**: collect, review, write, verify. Start with `collect <VERSION>` and keep its JSON snapshot in a private temporary file. Reuse it for the review and checks; collect again if the GitHub data changes.
 
-- Before a new release, to populate the changelog with all fixed issues
-- When new issues are added to an existing milestone and the changelog needs
-  to be refreshed
-- To audit or repair an existing version section
-
-## Prerequisites
-
-- `gh` CLI authenticated (`gh auth status`)
-- Python 3.8+
-- `scripts/gh.py` for GitHub queries, `scripts/changelog.py` for changelog
-  checks (run `python3 scripts/changelog.py <command> --help` for usage)
-
-## What to Read
-
-1. `mem:workflow/updating-changelog` — the canonical flow: sources of truth,
-   layout, entry rules, the `## Breaking change note` comment contract,
-   pre-flight checks, anomaly types, and pitfalls.
-2. `mem:scripts/changelog` — `boom`, `check-merged`, `cross-ref`, `report`.
-3. `mem:scripts/gh` — `issues`, `issue`, `comments`, `prs`.
-
-## Commands
-
-```bash
-python3 scripts/gh.py issues "<VERSION>" --exclude "release blocker,no changelog"
-python3 scripts/changelog.py check-merged <PR numbers...>
-python3 scripts/changelog.py boom "<VERSION>"            # print the :boom: section
-python3 scripts/changelog.py boom "<VERSION>" --write    # replace it in CHANGES.md
-python3 scripts/changelog.py cross-ref "<VERSION>"
-python3 scripts/changelog.py report "<VERSION>"
-```
-
-## Hard Rules
-
-- `CHANGES.md` is edited only on explicit request or during the release process.
-- Only closed, non-excluded milestone issues are included; the issue is the changelog unit and the PR is inline.
-- `:boom:` and `:rocket:` are label-generated: never hand-edit them; edit the label or the `## Breaking change note` comment and re-run the command.
-- Verify PR merge status before writing; only merged PRs are referenced.
+During review, use only the deterministic rule in `mem:workflow/updating-changelog`: a closed Bug whose parent is a Feature or Enhancement in the same milestone. Show each candidate with links to the Bug and its parent. Do not infer `no changelog` from `develop`, PRE/RC builds, `regression`, `release blocker`, or other evidence. If candidates exist, ask the user before applying labels. After explicit approval, run `python3 scripts/changelog.py dev-only-bugs "<VERSION>" --snapshot "$snapshot" --apply`, then collect a fresh snapshot before writing the changelog.

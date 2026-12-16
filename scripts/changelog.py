@@ -6,17 +6,24 @@ Uses ``scripts/gh.py`` (via subprocess) and the local ``CHANGES.md`` so the
 flow memory (`mem:workflow/updating-changelog`) stays free of inline programs.
 
 Subcommands:
+  collect       Collect the release inputs and changelog comparison as JSON
   check-merged  Verify that every given PR is merged (warns otherwise)
   boom          Generate the :boom: section from `breaking change` issues
+  security      Generate the :lock: section from advisories fixed in a version
   cross-ref     Compare merged milestone PRs against the changelog section
+  dev-only-bugs List bugs under same-milestone features or enhancements
   report        Generate the anomaly report (CHANGES-ISSUES.md)
 
 Usage:
+  python3 scripts/changelog.py collect "2.19.0"
   python3 scripts/changelog.py check-merged 9179 9204 9311
   cat prs.txt | python3 scripts/changelog.py check-merged --stdin
   python3 scripts/changelog.py boom "2.19.0"
   python3 scripts/changelog.py boom "2.19.0" --write
+  python3 scripts/changelog.py security "2.19.1"
+  python3 scripts/changelog.py security "2.19.1" --write
   python3 scripts/changelog.py cross-ref "2.16.0"
+  python3 scripts/changelog.py dev-only-bugs "2.16.0" [--apply]
   python3 scripts/changelog.py report "2.16.0"
   python3 scripts/changelog.py report "2.16.0" --changes CHANGES.md --output CHANGES-ISSUES.md
 
@@ -38,8 +45,25 @@ REPO = "penpot/penpot"
 GH_PY = Path(__file__).resolve().parent / "gh.py"
 
 BOOM_HEADING = "### :boom: Breaking changes & Deprecations"
+SECURITY_HEADING = "### :lock: Security fixes"
 BREAKING_LABEL = "breaking change"
-EXCLUDED_LABELS = {"release blocker", "no changelog"}
+EXCLUDED_LABELS = {"no changelog"}
+
+# PR label carried by the security fixes that reference their advisory in the
+# PR body, and the patterns that find such a reference. A GHSA id written as a
+# markdown link is always a reference; so is an id that starts a line, after an
+# optional list marker and a short label (``Fixes``, ``Security advisory:``).
+# An id mentioned inside a sentence is prose, not a reference.
+SECURITY_PR_LABEL = "pr pt"
+GHSA_ID_PATTERN = r"GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}"
+GHSA_LINK_RE = re.compile(rf"\[({GHSA_ID_PATTERN})\]\(", re.IGNORECASE)
+GHSA_LINE_RE = re.compile(rf"^\[?({GHSA_ID_PATTERN})", re.IGNORECASE)
+ADVISORY_LABEL_RE = re.compile(
+    r"^(?:fix(?:es|ed)?|closes?|resolves?|relates?\s+to|related(?:\s+to)?|"
+    r"security\s+advisories?|advisories?|advisory|see\s+also|references?)\b",
+    re.IGNORECASE,
+)
+LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+\.)\s+")
 
 # Marker line of the issue comment that carries the changelog text of a
 # breaking change. Everything after the marker line is the entry content.
@@ -98,6 +122,19 @@ def fetch_milestone_prs(milestone: str, state: str) -> list[dict]:
     """Fetch all PRs in a milestone via ``gh.py prs --milestone``."""
     stdout = run_gh_py("prs", "--milestone", milestone, "--state", state)
     return json.loads(stdout)
+
+
+def load_snapshot(args: argparse.Namespace) -> dict | None:
+    path = getattr(args, "snapshot", None)
+    if path is None:
+        return None
+    try:
+        snapshot = json.loads(Path(path).read_text(encoding="utf-8"))
+        if snapshot["milestone"] != args.milestone:
+            raise ValueError(f"expected milestone {args.milestone}")
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        sys.exit(f"ERROR: invalid changelog snapshot {path}: {err}")
+    return snapshot
 
 
 def extract_version_section(content: str, milestone: str) -> str:
@@ -269,8 +306,8 @@ def version_section_bounds(content: str, milestone: str) -> tuple[int, int] | No
     return start, end
 
 
-def boom_body(entries: list[str]) -> str:
-    """Return the body text that follows the ``:boom:`` heading line."""
+def entry_list_body(entries: list[str]) -> str:
+    """Return the body text that follows a generated subsection heading."""
     if entries:
         return "\n\n" + "\n\n".join(entries) + "\n\n"
     return "\n\n"
@@ -279,8 +316,9 @@ def boom_body(entries: list[str]) -> str:
 def replace_boom_section(content: str, milestone: str, entries: list[str]) -> str:
     """Return ``content`` with its ``:boom:`` subsection replaced.
 
-    The subsection is inserted right after the version header when missing,
-    which keeps ``:boom:`` as the first section.
+    The subsection is inserted right after the version header when needed,
+    which keeps ``:boom:`` as the first section. Empty subsections are removed
+    and are not inserted.
     """
     bounds = version_section_bounds(content, milestone)
     if bounds is None:
@@ -288,16 +326,23 @@ def replace_boom_section(content: str, milestone: str, entries: list[str]) -> st
     start, end = bounds
     section = content[start:end]
     heading = re.search(rf"(?m)^{re.escape(BOOM_HEADING)}[ \t]*$", section)
+    if not entries:
+        if heading is None:
+            return content
+        body_start = start + heading.end()
+        next_heading = re.search(r"(?m)^### ", content[body_start:end])
+        body_end = body_start + next_heading.start() if next_heading else end
+        return content[: start + heading.start()] + content[body_end:]
     if heading:
         body_start = start + heading.end()
         next_heading = re.search(r"(?m)^### ", content[body_start:end])
         body_end = body_start + next_heading.start() if next_heading else end
-        return content[:body_start] + boom_body(entries) + content[body_end:]
+        return content[:body_start] + entry_list_body(entries) + content[body_end:]
     header = re.match(r"(?m)^## [^\n]*\n", section)
     if header is None:
         raise ValueError(f'version "## {milestone}" header has no trailing newline')
     insert_at = start + header.end()
-    block = "\n" + BOOM_HEADING + boom_body(entries)[:-1]
+    block = "\n" + BOOM_HEADING + entry_list_body(entries)[:-1]
     return content[:insert_at] + block + content[insert_at:]
 
 
@@ -332,24 +377,30 @@ def fetch_breaking_notes(issues: list[dict]) -> dict[int, str]:
     return notes
 
 
-def cmd_boom(args: argparse.Namespace) -> None:
-    """Generate the ``:boom:`` section from ``breaking change`` issues."""
-    all_issues = json.loads(run_gh_py("issues", args.milestone, "--state", "all"))
-    labelled = sorted(
+def breaking_issues(issues: list[dict]) -> list[dict]:
+    return sorted(
         (
             issue
-            for issue in all_issues
-            if BREAKING_LABEL in issue.get("labels", [])
-            and not issue_excluded(issue)
+            for issue in issues
+            if BREAKING_LABEL in issue.get("labels", []) and not issue_excluded(issue)
         ),
         key=lambda issue: issue["number"],
     )
 
-    notes: dict[int, str] = {}
-    prs: dict[int, dict] = {}
-    if labelled:
+
+def cmd_boom(args: argparse.Namespace) -> None:
+    """Generate the ``:boom:`` section from ``breaking change`` issues."""
+    snapshot = load_snapshot(args)
+    if snapshot is None:
+        labelled = breaking_issues(
+            json.loads(run_gh_py("issues", args.milestone, "--state", "all"))
+        )
         notes = fetch_breaking_notes(labelled)
         prs = fetch_prs_by_issue(labelled)
+    else:
+        labelled = breaking_issues(snapshot["issues"])
+        notes = {int(n): note for n, note in snapshot["breaking_notes"].items()}
+        prs = {pr["number"]: pr for pr in snapshot["prs"] + snapshot["related_prs"]}
 
     entries: list[str] = []
     for issue in labelled:
@@ -373,7 +424,7 @@ def cmd_boom(args: argparse.Namespace) -> None:
             render_boom_entry(issue, note, [pr["number"] for pr in merged], author)
         )
 
-    block = BOOM_HEADING + boom_body(entries)
+    block = BOOM_HEADING + entry_list_body(entries)
     print(block.rstrip("\n"))
 
     if not labelled:
@@ -399,6 +450,205 @@ def cmd_boom(args: argparse.Namespace) -> None:
 
 
 # ─────────────────────────────────────────────
+#  Subcommand: security
+# ─────────────────────────────────────────────
+
+
+def imperative_description(summary: str) -> str:
+    """Return a changelog description built from an advisory summary.
+
+    Advisory summaries are declarative ("Missing authorization in ... lets
+    ..."), so the description prefixes ``Fix`` and decapitalizes the first
+    word unless it starts with an acronym (``SVG``, ``CVE-...``). The wording
+    may still be polished in the flow; re-running ``security --write``
+    rewrites the entry from the advisory summary.
+    """
+    summary = strip_title_prefix((summary or "").strip())
+    if not summary:
+        return ""
+    first_word = summary.split(maxsplit=1)[0]
+    if len(first_word) > 1 and first_word[1:].islower():
+        summary = summary[0].lower() + summary[1:]
+    return f"Fix {summary}"
+
+
+def render_security_entry(advisory: dict, pr_numbers: list[int]) -> str:
+    """Render one ``:lock:`` entry: description, advisory link and PRs."""
+    ghsa_id = advisory["ghsa_id"]
+    url = advisory.get("url") or (
+        f"https://github.com/{REPO}/security/advisories/{ghsa_id}"
+    )
+    description = imperative_description(advisory.get("summary", "")) or (
+        "Fix a security issue"
+    )
+    entry = f"- {description} ({url})"
+    if pr_numbers:
+        entry += " (PR: " + ", ".join(pr_link(n) for n in pr_numbers) + ")"
+    return entry
+
+
+def fetch_security_advisories(milestone: str) -> list[dict]:
+    """Fetch the advisories that declare ``milestone`` as a patched version."""
+    return json.loads(run_gh_py("advisories", "--patched-version", milestone))
+
+
+def fetch_security_prs(milestone: str) -> dict[str, list[int]]:
+    """Map each GHSA id to the merged ``pr pt`` PRs in a milestone referencing it."""
+    return security_prs_by_advisory(fetch_milestone_prs(milestone, "all"))
+
+
+def advisory_references(body: str) -> set[str]:
+    """Return the GHSA ids that a PR body references.
+
+    A reference is the id written as a markdown link or starting a line,
+    optionally after a list marker and a short label (``Fixes``, ``Closes``,
+    ``Relates to``, ``Security advisory:``). An id mentioned inside a sentence,
+    such as a sibling advisory named in passing, is not a reference.
+    """
+    references: set[str] = set()
+    for line in (body or "").splitlines():
+        references.update(GHSA_LINK_RE.findall(line))
+        content = LIST_MARKER_RE.sub("", line.strip())
+        content = ADVISORY_LABEL_RE.sub("", content).lstrip(" :-")
+        match = GHSA_LINE_RE.match(content)
+        if match:
+            references.add(match.group(1))
+    return references
+
+
+def security_prs_by_advisory(prs: list[dict]) -> dict[str, list[int]]:
+    by_ghsa: dict[str, list[int]] = {}
+    for pr in prs:
+        if pr.get("state") != "MERGED":
+            continue
+        if SECURITY_PR_LABEL not in pr.get("labels", []):
+            continue
+        for ghsa_id in advisory_references(pr.get("body") or ""):
+            by_ghsa.setdefault(ghsa_id.upper(), []).append(pr["number"])
+    return {ghsa_id: sorted(set(numbers)) for ghsa_id, numbers in by_ghsa.items()}
+
+
+def subsection_end(
+    content: str, section: str, start: int, end: int, heading_re: str
+) -> int | None:
+    """Return the offset where the body of a ``###`` subsection ends.
+
+    ``heading_re`` is a prefix of the heading line (e.g. ``### :rocket:``), so
+    the heading text that follows it does not matter.
+    """
+    match = re.search(rf"(?m)^{heading_re}", section)
+    if not match:
+        return None
+    body_start = start + match.end()
+    next_heading = re.search(r"(?m)^### ", content[body_start:end])
+    return body_start + next_heading.start() if next_heading else end
+
+
+def replace_security_section(
+    content: str, milestone: str, entries: list[str]
+) -> str:
+    """Return ``content`` with its ``:lock:`` subsection replaced or added.
+
+    The subsection follows ``:rocket:`` (or ``:boom:`` when there is no
+    ``:rocket:``, or the version header when neither exists), which keeps the
+    layout order. An empty ``entries`` list removes the subsection: the
+    heading only exists when the version has security fixes to list.
+    """
+    bounds = version_section_bounds(content, milestone)
+    if bounds is None:
+        raise ValueError(f'no "## {milestone}" section found')
+    start, end = bounds
+    section = content[start:end]
+
+    heading = re.search(rf"(?m)^{re.escape(SECURITY_HEADING)}[ \t]*$", section)
+    if heading:
+        heading_start = start + heading.start()
+        body_start = start + heading.end()
+        next_heading = re.search(r"(?m)^### ", content[body_start:end])
+        body_end = body_start + next_heading.start() if next_heading else end
+        if not entries:
+            return content[:heading_start] + content[body_end:]
+        return (
+            content[:heading_start]
+            + SECURITY_HEADING
+            + entry_list_body(entries)
+            + content[body_end:]
+        )
+
+    if not entries:
+        return content
+
+    anchor = subsection_end(content, section, start, end, r"### :rocket:")
+    if anchor is None:
+        anchor = subsection_end(content, section, start, end, r"### :boom:")
+    if anchor is None:
+        header = re.match(r"(?m)^## [^\n]*\n", section)
+        if header is None:
+            raise ValueError(f'version "## {milestone}" header has no trailing newline')
+        insert_at = start + header.end()
+        block = "\n" + SECURITY_HEADING + entry_list_body(entries)[:-1]
+        return content[:insert_at] + block + content[insert_at:]
+
+    block = SECURITY_HEADING + entry_list_body(entries)
+    return content[:anchor] + block + content[anchor:]
+
+
+def cmd_security(args: argparse.Namespace) -> None:
+    """Generate the ``:lock:`` section from advisories fixed in the version."""
+    milestone = args.milestone
+    snapshot = load_snapshot(args)
+    if snapshot is None:
+        advisories = fetch_security_advisories(milestone)
+        prs_by_ghsa = fetch_security_prs(milestone)
+    else:
+        advisories = snapshot["advisories"]
+        prs_by_ghsa = snapshot["security_prs"]
+
+    matched = {
+        advisory["ghsa_id"].upper()
+        for advisory in advisories
+        if advisory.get("ghsa_id")
+    }
+    for ghsa_id in sorted(set(prs_by_ghsa) - matched):
+        numbers = ", ".join(f"#{n}" for n in prs_by_ghsa[ghsa_id])
+        print(
+            f"WARNING: PR {numbers} references {ghsa_id}, which declares no patched "
+            f'version "{milestone}"; it will not be listed under :lock:',
+            file=sys.stderr,
+        )
+
+    entries = [
+        render_security_entry(
+            advisory, prs_by_ghsa.get(advisory["ghsa_id"].upper(), [])
+        )
+        for advisory in sorted(advisories, key=lambda advisory: advisory["ghsa_id"])
+    ]
+
+    if entries:
+        print((SECURITY_HEADING + entry_list_body(entries)).rstrip("\n"))
+    else:
+        print(
+            f"No advisories declare patched version {milestone}",
+            file=sys.stderr,
+        )
+
+    if args.write:
+        with open(args.changes) as f:
+            content = f.read()
+        try:
+            updated = replace_security_section(content, milestone, entries)
+        except ValueError as err:
+            print(f"ERROR: {err}", file=sys.stderr)
+            sys.exit(1)
+        if updated == content:
+            print(f"{args.changes}: :lock: section already up to date", file=sys.stderr)
+        else:
+            with open(args.changes, "w") as f:
+                f.write(updated)
+            print(f"{args.changes}: :lock: section updated", file=sys.stderr)
+
+
+# ─────────────────────────────────────────────
 #  Subcommand: cross-ref
 # ─────────────────────────────────────────────
 
@@ -416,7 +666,12 @@ def cmd_cross_ref(args: argparse.Namespace) -> None:
         sys.exit(1)
 
     changelog_refs = collect_changelog_prs(section)
-    milestone_prs = fetch_milestone_prs(args.milestone, "all")
+    snapshot = load_snapshot(args)
+    milestone_prs = (
+        fetch_milestone_prs(args.milestone, "all")
+        if snapshot is None
+        else snapshot["prs"]
+    )
 
     merged = {pr["number"] for pr in milestone_prs if pr.get("state") == "MERGED"}
     closed = [pr for pr in milestone_prs if pr.get("state") == "CLOSED"]
@@ -433,6 +688,189 @@ def cmd_cross_ref(args: argparse.Namespace) -> None:
         print("WARNING: CLOSED (unmerged) PRs in milestone:")
         for pr in closed:
             print(f"  #{pr['number']} {pr['title'][:80]}")
+
+
+# ─────────────────────────────────────────────
+#  Subcommand: dev-only-bugs
+# ─────────────────────────────────────────────
+
+# Only bugs nested under a Feature or Enhancement in this milestone are
+# deterministically excluded from the changelog.
+AUTO_PARENT_TYPES = {"Feature", "Enhancement"}
+
+def find_dev_only_bugs(milestone: str, issues: list[dict]) -> list[dict]:
+    """Return closed bugs parented by a Feature or Enhancement in this milestone.
+
+    ``issues`` come from ``gh.py issue`` and carry the parent issue's type and
+    milestone. No environment, version, or label heuristic is used.
+    """
+    candidates = []
+    for issue in issues:
+        if issue.get("issue_type") != "Bug" or issue.get("state") != "CLOSED":
+            continue
+        if "no changelog" in issue.get("labels", []):
+            continue
+        parent = issue.get("parent") or {}
+        if (
+            parent.get("milestone") == milestone
+            and parent.get("issue_type") in AUTO_PARENT_TYPES
+            and parent.get("number") is not None
+        ):
+            candidates.append(
+                {
+                    "issue": issue["number"],
+                    "issue_title": issue.get("title", ""),
+                    "parent_issue": parent["number"],
+                    "parent_issue_type": parent["issue_type"],
+                    "reason": (
+                        f"sub-issue of {parent['issue_type']} "
+                        f"#{parent['number']} in {milestone}"
+                    ),
+                }
+            )
+    return candidates
+
+
+def fetch_milestone_bugs(milestone: str) -> list[dict]:
+    """Closed milestone bugs with body and parent (two batched lookups)."""
+    issues = json.loads(run_gh_py("issues", milestone))
+    numbers = [str(i["number"]) for i in issues if i.get("issue_type") == "Bug"]
+    return json.loads(run_gh_py("issue", *numbers)) if numbers else []
+
+
+def cmd_dev_only_bugs(args: argparse.Namespace) -> None:
+    """List deterministic no-changelog bugs; --apply labels these issues."""
+    snapshot = load_snapshot(args)
+    if snapshot is None:
+        candidates = find_dev_only_bugs(
+            args.milestone, fetch_milestone_bugs(args.milestone)
+        )
+    else:
+        candidates = snapshot["dev_only_bugs"]["auto"]
+
+    print(f"Deterministic `no changelog` issues ({len(candidates)}):")
+    for e in candidates:
+        print(
+            f"  {issue_url(e['issue'])} {e['issue_title'][:70]} "
+            f"(parent {e['parent_issue_type']}: {issue_url(e['parent_issue'])})"
+        )
+
+    if args.apply:
+        for e in candidates:
+            url = issue_url(e["issue"])
+            try:
+                subprocess.run(
+                    [
+                        "gh",
+                        "issue",
+                        "edit",
+                        str(e["issue"]),
+                        "--repo",
+                        REPO,
+                        "--add-label",
+                        "no changelog",
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+            except subprocess.CalledProcessError as err:
+                detail = (err.stderr or "").strip()
+                detail = detail or f"gh exited with status {err.returncode}"
+                sys.exit(f"ERROR: could not apply `no changelog` to {url}: {detail}")
+            print(
+                f"Applied `no changelog`: {url} ({e['reason']})",
+                flush=True,
+            )
+        print(f"Labelled {len(candidates)} issues `no changelog`", file=sys.stderr)
+
+
+def cmd_collect(args: argparse.Namespace) -> None:
+    """Collect release inputs without changing the changelog or GitHub."""
+    milestone = args.milestone
+    content = Path(args.changes).read_text(encoding="utf-8")
+    section = extract_version_section(content, milestone)
+    issue_refs = collect_changelog_issues(section)
+    pr_refs = collect_changelog_prs(section)
+
+    issues = json.loads(
+        run_gh_py(
+            "issues",
+            milestone,
+            "--state",
+            "all",
+            "--include-tasks",
+            "--include-rejected",
+        )
+    )
+    prs = fetch_milestone_prs(milestone, "all")
+    eligible = {issue["number"] for issue in issues if not issue_excluded(issue)}
+    issue_numbers = {issue["number"] for issue in issues}
+    pr_numbers = {pr["number"] for pr in prs}
+    bugs = {
+        issue["number"]
+        for issue in issues
+        if issue["number"] in eligible and issue.get("issue_type") == "Bug"
+    }
+    related_issue_numbers = (
+        issue_refs | {n for pr in prs for n in pr.get("closing_issues", [])}
+    ) - issue_numbers
+    detail_numbers = sorted(bugs | related_issue_numbers)
+    details = (
+        json.loads(run_gh_py("issue", *map(str, detail_numbers)))
+        if detail_numbers
+        else []
+    )
+    related_pr_numbers = (
+        pr_refs | {n for issue in issues for n in closing_pr_numbers(issue)}
+    ) - pr_numbers
+    related_prs = (
+        fetch_prs_by_numbers(sorted(related_pr_numbers)) if related_pr_numbers else []
+    )
+    auto = find_dev_only_bugs(
+        milestone, [issue for issue in details if issue["number"] in bugs]
+    )
+    notes = fetch_breaking_notes(breaking_issues(issues))
+    advisories = fetch_security_advisories(milestone)
+
+    other_versions: dict[int, list[str]] = {}
+    for version_section in re.split(r"(?m)(?=^## \d+\.\d+\.\d+)", content):
+        header = re.match(r"^## (\d+\.\d+\.\d+)\b", version_section)
+        if header is None or header[1] == milestone:
+            continue
+        for number in sorted(
+            collect_changelog_issues(version_section) & (eligible | issue_refs)
+        ):
+            other_versions.setdefault(number, []).append(header[1])
+
+    snapshot = {
+        "milestone": milestone,
+        "issues": issues,
+        "eligible_issues": sorted(eligible),
+        "prs": prs,
+        "related_issues": [
+            issue for issue in details if issue["number"] in related_issue_numbers
+        ],
+        "related_prs": related_prs,
+        "breaking_notes": notes,
+        "advisories": advisories,
+        "security_prs": security_prs_by_advisory(prs),
+        "dev_only_bugs": {"auto": auto},
+        "comparison": {
+            "section_exists": version_section_bounds(content, milestone) is not None,
+            "issue_refs": sorted(issue_refs),
+            "pr_refs": sorted(pr_refs),
+            "missing_issues": sorted(eligible - issue_refs - other_versions.keys()),
+            "ineligible_references": sorted(issue_refs - eligible),
+            "issues_in_other_versions": other_versions,
+            "unlisted_merged_prs": sorted(
+                pr["number"]
+                for pr in prs
+                if pr.get("state") == "MERGED" and pr["number"] not in pr_refs
+            ),
+        },
+    }
+    print(json.dumps(snapshot, indent=2))
 
 
 # ─────────────────────────────────────────────
@@ -474,10 +912,14 @@ def cmd_report(args: argparse.Namespace) -> None:
     """Generate the changelog anomaly report and write it to a file."""
     milestone = args.milestone
 
-    all_issues = json.loads(run_gh_py("issues", milestone, "--state", "all"))
+    snapshot = load_snapshot(args)
+    if snapshot is None:
+        all_issues = json.loads(run_gh_py("issues", milestone, "--state", "all"))
+        all_prs = fetch_milestone_prs(milestone, "all")
+    else:
+        all_issues = snapshot["issues"]
+        all_prs = snapshot["prs"]
     issue_by_num = {i["number"]: i for i in all_issues}
-
-    all_prs = fetch_milestone_prs(milestone, "all")
     pr_by_num = {p["number"]: p for p in all_prs}
 
     with open(args.changes) as f:
@@ -496,7 +938,10 @@ def cmd_report(args: argparse.Namespace) -> None:
     for issue in issue_by_num.values():
         unknown_prs.update(issue.get("closing_prs", []))
     unknown_prs -= set(pr_milestone_cache)
-    if unknown_prs:
+    if snapshot is not None:
+        for pr in snapshot["related_prs"]:
+            pr_milestone_cache[pr["number"]] = pr.get("milestone")
+    elif unknown_prs:
         print(
             f"Resolving milestones for {len(unknown_prs)} PRs outside {milestone}...",
             file=sys.stderr,
@@ -511,7 +956,12 @@ def cmd_report(args: argparse.Namespace) -> None:
     unknown_issues |= collect_changelog_issues(extract_subsection(section, r"### :rocket:"))
     unknown_issues -= set(issue_milestone_cache)
     external_issues: dict[int, dict] = {}
-    if unknown_issues:
+    if snapshot is not None:
+        for issue in snapshot["related_issues"]:
+            issue_milestone_cache[issue["number"]] = issue.get("milestone")
+            if "error" not in issue:
+                external_issues[issue["number"]] = issue
+    elif unknown_issues:
         print(
             f"Resolving milestones for {len(unknown_issues)} issues outside {milestone}...",
             file=sys.stderr,
@@ -692,6 +1142,14 @@ def cmd_report(args: argparse.Namespace) -> None:
             ):
                 anomalies_d.append({"version": ver, "line": line[:100]})
 
+    # Deterministic bugs parented by a Feature or Enhancement in this milestone.
+    if snapshot is None:
+        dev_auto = find_dev_only_bugs(
+            milestone, fetch_milestone_bugs(milestone)
+        )
+    else:
+        dev_auto = snapshot["dev_only_bugs"]["auto"]
+
     def fmt_ms(ms: str | None) -> str:
         return ms if ms else "_none_"
 
@@ -853,6 +1311,24 @@ def cmd_report(args: argparse.Namespace) -> None:
                 "✅ No highlight gaps found. All released X.Y.0 versions have properly referenced :rocket: entries.\n\n"
             )
 
+        if dev_auto:
+            f.write("## Bugs eligible for `no changelog`\n\n")
+            f.write(
+                "These closed Bugs have a Feature or Enhancement parent in "
+                "the same milestone. Confirm before applying `no changelog` "
+                "with `python3 scripts/changelog.py dev-only-bugs "
+                f"\"{milestone}\" --apply`.\n\n"
+            )
+            for e in dev_auto:
+                parent_title = (
+                    f"{e['parent_issue_type']} in {milestone}"
+                )
+                f.write(
+                    f"- {issue_link_title(e['issue'], e['issue_title'][:80])}: "
+                    f"child of {issue_link_title(e['parent_issue'], parent_title)}\n"
+                )
+            f.write("\n")
+
         f.write("---\n\n")
         f.write("## Context\n\n")
         f.write(f"- Milestone: **{milestone}**\n")
@@ -880,6 +1356,13 @@ def main() -> None:
     )
     sub = parser.add_subparsers(dest="command", required=True, title="subcommands")
 
+    p_collect = sub.add_parser("collect", help="Collect changelog inputs as JSON")
+    p_collect.add_argument("milestone", help="Milestone title (e.g. '2.19.0')")
+    p_collect.add_argument(
+        "--changes", default="CHANGES.md", help="Path to the changelog"
+    )
+    p_collect.set_defaults(func=cmd_collect)
+
     p_check = sub.add_parser(
         "check-merged", help="Verify that every given PR is merged"
     )
@@ -901,6 +1384,16 @@ def main() -> None:
                         help="Replace the :boom: section in CHANGES.md in place")
     p_boom.set_defaults(func=cmd_boom)
 
+    p_security = sub.add_parser(
+        "security", help="Generate the :lock: section from advisories fixed in a version"
+    )
+    p_security.add_argument("milestone", help="Milestone title (e.g. '2.19.1')")
+    p_security.add_argument("--changes", default="CHANGES.md",
+                            help="Path to the changelog file (default: CHANGES.md)")
+    p_security.add_argument("--write", action="store_true",
+                            help="Replace the :lock: section in CHANGES.md in place")
+    p_security.set_defaults(func=cmd_security)
+
     p_cross = sub.add_parser(
         "cross-ref",
         help="Compare merged milestone PRs against the changelog section",
@@ -909,6 +1402,15 @@ def main() -> None:
     p_cross.add_argument("--changes", default="CHANGES.md",
                          help="Path to the changelog file (default: CHANGES.md)")
     p_cross.set_defaults(func=cmd_cross_ref)
+
+    p_dev = sub.add_parser(
+        "dev-only-bugs",
+        help="List milestone bugs that never reached production",
+    )
+    p_dev.add_argument("milestone", help="Milestone title (e.g. '2.16.0')")
+    p_dev.add_argument("--apply", action="store_true",
+                       help="Label the sub-issues of a milestone feature `no changelog`")
+    p_dev.set_defaults(func=cmd_dev_only_bugs)
 
     p_report = sub.add_parser(
         "report", help="Generate the anomaly report (CHANGES-ISSUES.md)"
@@ -919,6 +1421,11 @@ def main() -> None:
     p_report.add_argument("--output", default="CHANGES-ISSUES.md",
                           help="Report output path (default: CHANGES-ISSUES.md)")
     p_report.set_defaults(func=cmd_report)
+
+    for command in (p_boom, p_security, p_cross, p_dev, p_report):
+        command.add_argument(
+            "--snapshot", help="Use JSON from collect instead of GitHub"
+        )
 
     args = parser.parse_args()
     args.func(args)

@@ -57,10 +57,10 @@
 
 (mf/defc sidebar-project*
   {::mf/private true}
-  [{:keys [item is-selected]}]
+  [{:keys [item is-selected can-edit can-delete]}]
   (let [dstate           (mf/deref refs/dashboard-local)
-        selected-files   (:selected-files dstate)
-        selected-project (:selected-project dstate)
+        selected-files   (mf/deref refs/selected-files)
+        selected-project (mf/deref refs/selected-project)
         edit-id          (:project-for-edit dstate)
 
         local*           (mf/use-state
@@ -131,16 +131,20 @@
 
         on-drop
         (mf/use-fn
-         (mf/deps item selected-files)
+         (mf/deps item selected-files selected-project)
          (fn [_]
            (swap! local* assoc :dragging? false)
-           (when (not= selected-project (:id item))
-             (let [data  {:ids selected-files
+           ;; A drop can arrive with nothing selected (e.g. a drag
+           ;; started in another tab); there is nothing to move then.
+           (when (and (seq selected-files)
+                      (not= selected-project (:id item)))
+             (let [data  {:ids (into #{} (keys selected-files))
                           :project-id (:id item)}
                    mdata {:on-success on-drop-success}]
                (st/emit! (dd/move-files (with-meta data mdata)))))))]
 
     [:> context-menu* {:aria-label (tr "dashboard.options")
+                       :is-disabled (not (or can-edit can-delete))
                        :trigger
                        (mf/html
                         [:li {:tab-index "0"
@@ -150,7 +154,7 @@
                                                    :dragging (:dragging? local))
                               :on-click on-click
                               :on-key-down on-key-down
-                              :on-double-click on-edit-open
+                              :on-double-click (when can-edit on-edit-open)
                               :on-drag-enter on-drag-enter
                               :on-drag-over on-drag-over
                               :on-drag-leave on-drag-leave
@@ -159,7 +163,10 @@
                            [:& inline-edition {:content (:name item)
                                                :on-end on-edit}]
                            [:span {:class (stl/css :element-title)} (:name item)])])}
-     [:> project-menu-items* {:project item :on-edit on-edit-open}]]))
+     [:> project-menu-items* {:project item
+                              :can-edit can-edit
+                              :can-delete can-delete
+                              :on-edit on-edit-open}]]))
 
 (mf/defc sidebar-search*
   {::mf/private true}
@@ -385,7 +392,9 @@
                :key (dm/str (:id item))
                :id (:id item)
                :team-id (:id team)
-               :is-selected (= (:id item) (:id project))}])]
+               :is-selected (= (:id item) (:id project))
+               :can-edit (-> team :permissions :can-edit)
+               :can-delete (dtm/can-delete-content? (:permissions team))}])]
           [:div {:class (stl/css :sidebar-empty-placeholder)}
            [:> icon* {:icon-id i/pin
                       :size "s"
@@ -656,7 +665,7 @@
     [:*
      (if (contains? cf/flags :admin-console)
        [:*
-        [:> nitrate-sidebar* {:profile profile :teams teams}]
+        [:> nitrate-sidebar* {:profile profile :teams teams :team team}]
         [:> nitrate-current-plan* {:profile profile}]]
        (when (contains? cf/flags :subscriptions)
          (if (show-subscription-dashboard-banner? profile)

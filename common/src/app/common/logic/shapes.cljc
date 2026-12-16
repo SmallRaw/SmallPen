@@ -8,6 +8,7 @@
   (:require
    [app.common.data :as d]
    [app.common.data.macros :as dm]
+   [app.common.files.changes :as cfc]
    [app.common.files.changes-builder :as pcb]
    [app.common.files.helpers :as cfh]
    [app.common.files.shapes-helpers :as cfsh]
@@ -282,8 +283,8 @@
                         allow-altering-copies
                         ;; We will delete the shapes and its descendants.
                         ;; ignore-children-fn is used to ignore some descendants
-                        ;; on the deletion process. It should receive a shape and
-                        ;; return a boolean
+                        ;; on the deletion process. It should receive a shape id
+                        ;; and return a boolean
                         ignore-children-fn
                         ignore-mask
                         ignore-flows-for]
@@ -500,14 +501,17 @@
             #{}
             (remove #(= % excluded-parent-id) parent-ids))))
 
-(defn generate-relocate
-  [changes parent-id to-index ids & {:keys [cell ignore-parents?]}]
+(defn- generate-relocate-valid
+  [changes parent-id to-index ids {:keys [cell ignore-parents?]}]
   (let [objects     (pcb/get-objects changes)
         ids         (cfh/order-by-indexed-shapes objects ids)
         shapes      (map (d/getf objects) ids)
         parent      (get objects parent-id)
         all-parents (into #{parent-id} (map #(cfh/get-parent-id objects %)) ids)
         parents     (if ignore-parents? #{parent-id} all-parents)
+        old-parents (disj parents parent-id)
+
+        arriving-ids (remove #(= parent-id (cfh/get-parent-id objects %)) ids)
 
         children-ids (mapcat #(cfh/get-children-ids-with-self objects %) ids)
 
@@ -682,17 +686,22 @@
                                         :constraints-v (gsh/default-constraints-v moved-shape))))
                              {:ignore-touched true})
 
-          ;; Fix the sizing when moving a shape
-          (pcb/update-shapes parents
-                             (fn [parent]
-                               (if (ctl/flex-layout? parent)
-                                 (cond-> parent
-                                   (ctl/change-h-sizing? (:id parent) objects (:shapes parent))
-                                   (assoc :layout-item-h-sizing :fix)
+          ;; A hug parent cannot give room to a fill shape that arrives, so
+          ;; the shape is fixed and the parent keeps hugging
+          (pcb/update-shapes arriving-ids
+                             (fn [shape objects]
+                               (ctl/fix-child-sizing objects {} shape))
+                             {:with-objects? true})
 
-                                   (ctl/change-v-sizing? (:id parent) objects (:shapes parent))
-                                   (assoc :layout-item-v-sizing :fix))
-                                 parent)))
+          ;; A hug parent that loses the children that sized it stops hugging
+          (pcb/update-shapes old-parents
+                             (fn [parent]
+                               (cond-> parent
+                                 (ctl/change-h-sizing? (:id parent) objects (:shapes parent))
+                                 (assoc :layout-item-h-sizing :fix)
+
+                                 (ctl/change-v-sizing? (:id parent) objects (:shapes parent))
+                                 (assoc :layout-item-v-sizing :fix))))
 
           ;; Change the grid cell in a grid layout
           (cond-> (ctl/grid-layout? objects parent-id)
@@ -721,10 +730,19 @@
           (cond-> (seq empty-variant-cont)
             (#(second (generate-delete-shapes % empty-variant-cont {}))))))))
 
-(defn generate-move-shapes-into-frame
-  "Reparent `shapes` into `frame-id`, stripping variant records when a
-   variant main leaves its container. The builder must already have
-   objects and library data."
+(defn generate-relocate
+  "Move `ids` into `parent-id`, with the changes that keep components,
+   variants, layouts and constraints coherent. Shapes whose move
+   `cfc/valid-move?` refuses are left out; with none left, `changes` is
+   returned as is."
+  [changes parent-id to-index ids & {:as options}]
+  (let [objects (pcb/get-objects changes)
+        ids     (filterv #(cfc/valid-move? objects parent-id %) ids)]
+    (if (empty? ids)
+      changes
+      (generate-relocate-valid changes parent-id to-index ids options))))
+
+(defn- generate-move-shapes-into-frame-valid
   [changes frame-id shapes objects remove-layout-data?]
   (let [parent-id          (dm/get-in objects [frame-id :parent-id])
         ids                (remove #(= % parent-id) shapes)
@@ -743,6 +761,17 @@
           (cfsh/prepare-move-shapes-into-frame frame-id shapes objects remove-layout-data?)
           (cond-> (seq empty-variant-cont)
             (#(second (generate-delete-shapes % empty-variant-cont {}))))))))
+
+(defn generate-move-shapes-into-frame
+  "Reparent `shapes` into `frame-id`, stripping variant records when a
+   variant main leaves its container. Shapes whose move `cfc/valid-move?`
+   refuses are left out; with none left, `changes` is returned as is. The
+   builder must already have objects and library data."
+  [changes frame-id shapes objects remove-layout-data?]
+  (let [shapes (filterv #(cfc/valid-move? objects frame-id %) shapes)]
+    (if (empty? shapes)
+      changes
+      (generate-move-shapes-into-frame-valid changes frame-id shapes objects remove-layout-data?))))
 
 (defn change-show-in-viewer
   [shape hide?]

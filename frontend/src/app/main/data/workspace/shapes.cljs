@@ -17,13 +17,17 @@
    [app.common.types.container :as ctn]
    [app.common.types.shape :as cts]
    [app.common.types.shape-tree :as ctst]
+   [app.common.types.shape.layout :as ctl]
    [app.main.data.changes :as dch]
    [app.main.data.comments :as dc]
    [app.main.data.event :as ev]
    [app.main.data.helpers :as dsh]
    [app.main.data.persistence :as-alias dps]
+
+   [app.main.data.workspace :as-alias dw]
    [app.main.data.workspace.collapse :as dwco]
    [app.main.data.workspace.edition :as dwe]
+   [app.main.data.workspace.main-propagation :as dwmp]
    [app.main.data.workspace.reflow :as wrf]
    [app.main.data.workspace.reflow.signals :as wrfs]
    [app.main.data.workspace.selection :as dws]
@@ -60,18 +64,26 @@
                            (vary-meta change assoc ::dps/derived-layout true)))) %))))
 
 (defn update-shapes-buffer-start
-  []
-  (ptk/reify ::update-shapes-buffer-start
-    ptk/UpdateEvent
-    (update [_ state]
-      (assoc state ::update-shapes-buffer true))))
+  "Starts buffering `update-shapes`. With `undo-group`, the commits the
+  buffer makes have it."
+  ([]
+   (update-shapes-buffer-start nil))
+  ([{:keys [undo-group]}]
+   (ptk/reify ::update-shapes-buffer-start
+     ptk/UpdateEvent
+     (update [_ state]
+       (cond-> (assoc state ::update-shapes-buffer true)
+         (some? undo-group)
+         (assoc ::update-shapes-buffer-undo-group undo-group))))))
 
 (defn update-shapes-buffer-stop
   []
   (ptk/reify ::update-shapes-buffer-stop
     ptk/UpdateEvent
     (update [_ state]
-      (assoc state ::update-shapes-buffer false))))
+      (-> state
+          (assoc ::update-shapes-buffer false)
+          (dissoc ::update-shapes-buffer-undo-group)))))
 
 (defn- get-buffered-text-reflow-event
   [state page-id ids]
@@ -84,6 +96,16 @@
           (wrfs/reflow-ids state page-id objects changed-objects ids nil)]
       (when text-ids
         (ptk/data-event :text/reflow {:ids text-ids :page-id page-id})))))
+
+(defn wait-buffer-commit
+  "Completes, without emitting, once the open shape-update buffer commits
+  or the workspace closes."
+  [stream]
+  (->> stream
+       (rx/filter (ptk/type? ::update-shapes-buffer-commit))
+       (rx/take 1)
+       (rx/take-until (rx/filter (ptk/type? ::dw/finalize-workspace) stream))
+       (rx/ignore)))
 
 (defn update-shapes-buffer-commit
   []
@@ -139,6 +161,7 @@
 
            (let [page-id (or page-id (get state :current-page-id))
                  objects (lookup-changed-objects state page-id)
+                 undo-group (or undo-group (::update-shapes-buffer-undo-group state))
                  text-ids
                  (into #{}
                        (filter #(cfh/text-shape? objects %))
@@ -385,6 +408,27 @@
           (rx/of (dch/commit-changes changes))
           (rx/empty))))))
 
+(defn fix-hug-parents-sizing
+  "Turns each flex parent in `parent-ids` to fix on the axes where its
+  remaining children would collapse because of the hug, so it stops hugging
+  at its current size. `page-id` nil means the open page."
+  [parent-ids page-id]
+  (ptk/reify ::fix-hug-parents-sizing
+    ptk/WatchEvent
+    (watch [_ state _]
+      (let [page-id (or page-id (:current-page-id state))
+            objects (dsh/lookup-page-objects state page-id)
+            fix     (fn [{:keys [id shapes] :as parent}]
+                      (if (seq (remove (partial ctl/position-absolute? objects) shapes))
+                        (cond-> parent
+                          (ctl/change-h-sizing? id objects shapes)
+                          (assoc :layout-item-h-sizing :fix)
+
+                          (ctl/change-v-sizing? id objects shapes)
+                          (assoc :layout-item-v-sizing :fix))
+                        parent))]
+        (rx/of (update-shapes (filter objects parent-ids) fix {:page-id page-id}))))))
+
 (declare update-shape-flags)
 
 (defn delete-shapes
@@ -416,6 +460,7 @@
          (rx/of (dwu/start-undo-transaction undo-id)
                 (dc/detach-comment-thread ids)
                 (dch/commit-changes changes)
+                (fix-hug-parents-sizing all-parents page-id)
                 (ptk/data-event :layout/update {:ids all-parents :undo-group (:undo-group options)})
                 (dwu/commit-undo-transaction undo-id)))))))
 
@@ -487,18 +532,25 @@
                                                           nil
                                                           delta)
 
-             undo-id  (js/Symbol)]
+             undo-id (js/Symbol)
+
+             {:keys [changes layout-ids events]}
+             (when changes
+               (dwmp/propagate-main-changes state changes page-id))]
 
          (when changes
-           (rx/of
-            (dwu/start-undo-transaction undo-id)
-            (dch/commit-changes changes)
-            (dws/select-shapes (d/ordered-set (:id frame-shape)))
-            (when layout-update? (ptk/data-event :layout/update {:ids [(:id frame-shape)]}))
-            (ev/event {::ev/name "create-board"
-                       :converted-from (cfh/get-selected-type objects shapes)
-                       :parent-type (cfh/get-shape-type objects (:parent-id frame-shape))})
-            (dwu/commit-undo-transaction undo-id))))))))
+           (rx/concat
+            (rx/of
+             (dwu/start-undo-transaction undo-id)
+             (dch/commit-changes changes))
+            events
+            (rx/of
+             (dws/select-shapes (d/ordered-set (:id frame-shape)))
+             (when layout-update? (ptk/data-event :layout/update {:ids (into [(:id frame-shape)] layout-ids)}))
+             (ev/event {::ev/name "create-board"
+                        :converted-from (cfh/get-selected-type objects shapes)
+                        :parent-type (cfh/get-shape-type objects (:parent-id frame-shape))})
+             (dwu/commit-undo-transaction undo-id)))))))))
 
 (defn create-artboard-from-selection
   ([]
@@ -550,15 +602,28 @@
               ids     (if (boolean? blocked)
                         (into ids (->> ids (mapcat #(cfh/get-children-ids objects %))))
                         ids)]
-          (rx/of (update-shapes ids update-fn {:attrs #{:blocked :hidden} :undo-group undo-group})))))))
+          (if (boolean? hidden)
+            (let [undo-id    (js/Symbol)
+                  parent-ids (into #{} (keep #(cfh/get-parent-id objects %)) ids)]
+              (rx/of (dwu/start-undo-transaction undo-id)
+                     (update-shapes ids update-fn {:attrs #{:blocked :hidden} :undo-group undo-group})
+                     (fix-hug-parents-sizing parent-ids nil)
+                     (dwu/commit-undo-transaction undo-id)))
+            (rx/of (update-shapes ids update-fn {:attrs #{:blocked :hidden} :undo-group undo-group}))))))))
 
 (defn toggle-visibility-selected
   []
   (ptk/reify ::toggle-visibility-selected
     ptk/WatchEvent
     (watch [_ state _]
-      (let [selected (dsh/lookup-selected state)]
-        (rx/of (update-shapes selected #(update % :hidden not)))))))
+      (let [selected   (dsh/lookup-selected state)
+            objects    (dsh/lookup-page-objects state)
+            parent-ids (into #{} (keep #(cfh/get-parent-id objects %)) selected)
+            undo-id    (js/Symbol)]
+        (rx/of (dwu/start-undo-transaction undo-id)
+               (update-shapes selected #(update % :hidden not))
+               (fix-hug-parents-sizing parent-ids nil)
+               (dwu/commit-undo-transaction undo-id))))))
 
 (defn toggle-lock-selected
   []
@@ -653,14 +718,19 @@
                               ;; Any of the shapes is a main instance
                               (some (comp ctc/main-instance? objects) ids))
 
-            undo-id (js/Symbol)]
+            undo-id (js/Symbol)
 
-        (rx/of (dwu/start-undo-transaction undo-id)
-               (dch/commit-changes changes)
-               (dwco/expand-collapse parent-id)
-               (ptk/data-event :layout/update {:ids (concat all-parents ids)})
-               (dwu/commit-undo-transaction undo-id)
-               (when add-component-to-variant?
-                 (ev/event {::ev/name "add-component-to-variant"}))
-               (when add-new-variant?
-                 (ev/event {::ev/name "add-new-variant" ::ev/origin "workspace:move-shapes-in-layers-tab"})))))))
+            {:keys [changes layout-ids events]}
+            (dwmp/propagate-main-changes state changes page-id)]
+
+        (rx/concat
+         (rx/of (dwu/start-undo-transaction undo-id)
+                (dch/commit-changes changes))
+         events
+         (rx/of (dwco/expand-collapse parent-id)
+                (ptk/data-event :layout/update {:ids (concat all-parents ids layout-ids)})
+                (dwu/commit-undo-transaction undo-id)
+                (when add-component-to-variant?
+                  (ev/event {::ev/name "add-component-to-variant"}))
+                (when add-new-variant?
+                  (ev/event {::ev/name "add-new-variant" ::ev/origin "workspace:move-shapes-in-layers-tab"}))))))))

@@ -347,8 +347,13 @@
 ;; FIXME: this function initializes an empty stroke, maybe we can move
 ;; it to common.types
 (defn- build-stroke-style-attrs
+  "Completes the stroke style attributes, preserving the effective
+  `:center` alignment of existing strokes that have no explicit
+  `:stroke-alignment` (e.g. strokes imported from SVG). A nil stroke
+  means no stroke exists at that position and uses the `:inner` default."
   [stroke]
-  (let [attrs (select-keys stroke stroke-style-attrs)]
+  (let [existing-stroke? (some? stroke)
+        attrs            (select-keys stroke stroke-style-attrs)]
     (cond-> attrs
       (not (contains? attrs :stroke-width))
       (assoc :stroke-width 1)
@@ -357,7 +362,7 @@
       (assoc :stroke-style :solid)
 
       (not (contains? attrs :stroke-alignment))
-      (assoc :stroke-alignment :inner)
+      (assoc :stroke-alignment (if existing-stroke? :center :inner))
 
       :always
       (d/without-nils))))
@@ -407,6 +412,18 @@
                                    :changed-item-index index)]
                 (dwsh/update-shapes ids #(update-shape-stroke-color % index color) options)))))))
 
+(defn update-shape-stroke-attrs
+  "Update the style attributes of the stroke on the specified `position`.
+  When the shape has no stroke there, a default one is created: a stroke
+  built from style attributes alone would have no color, which is not a
+  valid stroke."
+  [shape position attrs]
+  (let [stroke (or (get-in shape [:strokes position]) cts/default-stroke)]
+    (-> shape
+        (update :strokes #(or % []))
+        (assoc-in [:strokes position]
+                  (merge stroke (build-stroke-style-attrs stroke) attrs)))))
+
 (defn change-stroke-attrs
   ([ids attrs index] (change-stroke-attrs ids attrs index nil))
   ([ids attrs index options]
@@ -419,16 +436,7 @@
                                      :changed-item-index index)]
          (rx/of (dwsh/update-shapes
                  ids
-                 (fn [shape]
-                   (let [stroke      (get-in shape [:strokes index])
-                         style-attrs (build-stroke-style-attrs stroke)
-                         attrs       (merge stroke style-attrs attrs)]
-                     (cond-> shape
-                       (not (contains? shape :strokes))
-                       (assoc :strokes [])
-
-                       :always
-                       (assoc-in [:strokes index] attrs))))
+                 #(update-shape-stroke-attrs % index attrs)
                  options)))))))
 
 ;; --- Stroke side width
@@ -639,7 +647,8 @@
     :fill-opacity (:opacity color)
     :fill-color-ref-id (:ref-id color)
     :fill-color-ref-file (:ref-file color)
-    :fill-color-gradient (:gradient color)}))
+    :fill-color-gradient (:gradient color)
+    :fill-image (:image color)}))
 
 (defn- change-text-color
   [old-color new-color index node]
@@ -830,13 +839,19 @@
       (assoc :opacity alpha)
       (d/without-nils)))
 
+(defn merge-color-components
+  [color changes]
+  (cond-> (merge color changes)
+    (and (:hex changes) (not (:hsl changes)))
+    (dissoc :hsl)))
+
 (defn clear-color-components
   [data]
-  (dissoc data :hex :alpha :r :g :b :h :s :v :image))
+  (dissoc data :hex :alpha :r :g :b :h :s :v :hsl :image))
 
 (defn clear-image-components
   [data]
-  (dissoc data :hex :alpha :r :g :b :h :s :v :color))
+  (dissoc data :hex :alpha :r :g :b :h :s :v :hsl :color))
 
 (defn- create-gradient
   [type]
@@ -874,7 +889,11 @@
     ptk/WatchEvent
     (watch [_ state _]
       (when-let [color (some-> state :colorpicker get-color-from-colorpicker-state)]
-        (on-change color)))))
+        ;; A gradient without stops or coordinates is not a valid color;
+        ;; applying it would send an invalid shape to the backend.
+        (when (or (nil? (:gradient color))
+                  (clr/valid-color? color))
+          (on-change color))))))
 
 (defn initialize-colorpicker
   [on-change tab]
@@ -928,7 +947,9 @@
                             new-gradient (-> gradient
                                              (dissoc :stops)
                                              (assoc :shape-id shape-id))]
-                        (if (and (= (:stops state) new-stops) (= (:gradient state) new-gradient))
+                        (if (and (= (mapv #(dissoc % :hsl) (:stops state))
+                                    new-stops)
+                                 (= (:gradient state) new-gradient))
                           state
                           (-> state
                               (assoc :opacity (:opacity data))
@@ -944,7 +965,11 @@
                             (assoc :current-color (split-color-components (dissoc data :gradient))))
                           (dissoc :editing-stop)
                           (dissoc :gradient)
-                          (dissoc :stops))))))))))
+                          (dissoc :stops)
+                          ;; The color is no longer a gradient (e.g. after an
+                          ;; undo), so leave the gradient tab too.
+                          (cond-> (contains? #{:linear-gradient :radial-gradient} (:type state))
+                            (assoc :type (if (:image data) :image :color))))))))))))
 
 (defn update-colorpicker-gradient-opacity
   [opacity]
@@ -1100,7 +1125,7 @@
               (fn [state]
                 (let [type  (:type state)
                       state (-> state
-                                (update :current-color merge changes)
+                                (update :current-color merge-color-components changes)
                                 (update :current-color materialize-color-components)
                                 (update :current-color #(if (not= type :image) (dissoc % :image) %))
                                 ;; current color can be a library one
@@ -1108,9 +1133,8 @@
                                 (update :current-color dissoc :ref-id :ref-file))]
 
                   (if-let [stop (:editing-stop state)]
-                    (update-in state [:stops stop] (fn [data] (->> changes
-                                                                   (merge data)
-                                                                   (materialize-color-components))))
+                    (update-in state [:stops stop] (fn [data] (-> (merge-color-components data changes)
+                                                                  (materialize-color-components))))
 
                     (-> state
                         (dissoc :gradient :stops :editing-stop)

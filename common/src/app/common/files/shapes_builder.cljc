@@ -18,6 +18,7 @@
    [app.common.geom.shapes.common :as gsc]
    [app.common.geom.shapes.transforms :as gst]
    [app.common.math :as mth]
+   [app.common.path-names :as cpn]
    [app.common.schema :as sm :refer [max-safe-int min-safe-int]]
    [app.common.svg :as csvg]
    [app.common.types.color :as clr]
@@ -200,7 +201,7 @@
    (let [[vb-x vb-y vb-width vb-height] (svg-dimensions svg-data)
 
          unames   (cfh/get-used-names objects)
-         svg-name (str/replace (:name svg-data) ".svg" "")
+         svg-name (cpn/remove-extension (:name svg-data))
 
          svg-data (-> svg-data
                       (assoc :x (mth/round
@@ -225,8 +226,7 @@
 
          ;; Resolve gradient href references in all defs before processing shapes
          ;; then normalize them to the stored kebab convention
-         def-nodes (d/mapm (fn [_ node] (csvg/normalize-def-node node))
-                           (resolve-gradient-href def-nodes))
+         def-nodes (csvg/normalize-defs (resolve-gradient-href def-nodes))
 
          ;; In penpot groups have the size of their children. To
          ;; respect the imported svg size and empty space let's create

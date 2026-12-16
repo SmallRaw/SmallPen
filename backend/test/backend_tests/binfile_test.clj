@@ -16,6 +16,7 @@
    [app.common.files.tokens :as cfo]
    [app.common.files.validate :as cfv]
    [app.common.geom.matrix :as gmt]
+   [app.common.json :as cjson]
    [app.common.thumbnails :as thc]
    [app.common.time :as ct]
    [app.common.types.shape :as cts]
@@ -25,6 +26,7 @@
    [app.common.uuid :as uuid]
    [app.config :as cf]
    [app.db :as db]
+   [app.http.errors :as http-errors]
    [app.rpc :as-alias rpc]
    [app.rpc.commands.binfile :as binfile]
    [app.storage :as sto]
@@ -32,10 +34,12 @@
    [backend-tests.helpers :as th]
    [backend-tests.storage-test :as stt]
    [clojure.data.json :as json]
+   [clojure.java.io :as jio]
    [clojure.test :as t]
    [cuerdas.core :as str]
    [datoteka.fs :as fs]
-   [datoteka.io :as io])
+   [datoteka.io :as io]
+   [yetti.response :as yres])
   (:import
    java.io.ByteArrayInputStream
    java.io.ByteArrayOutputStream
@@ -266,6 +270,41 @@
             (with-open [input (.getInputStream zin entry)]
               (io/copy input zout))
             (.closeEntry zout)))))))
+
+(defn- remove-file-version
+  "Copy the zip `src` to `dst` without the top-level `version` key of its file
+  entries, emulating packages exported by older or custom Penpot servers."
+  [src dst]
+  (with-open [zin  (ZipFile. (.toFile ^java.nio.file.Path src))
+              zout (ZipOutputStream. (io/output-stream dst))]
+    (doseq [entry (enumeration-seq (.entries zin))]
+      (let [name (.getName ^ZipEntry entry)]
+        (if (re-matches #"files/[^/]+\.json" name)
+          (let [file (-> (slurp (.getInputStream zin entry) :encoding "UTF-8")
+                         (json/read-str)
+                         (dissoc "version"))]
+            (.putNextEntry zout (ZipEntry. name))
+            (.write zout (.getBytes (json/write-str file) "UTF-8"))
+            (.closeEntry zout))
+          (do
+            (.putNextEntry zout (ZipEntry. name))
+            (with-open [input (.getInputStream zin entry)]
+              (io/copy input zout))
+            (.closeEntry zout)))))))
+
+(defn- remove-zip-entries
+  "Copy the zip `src` to `dst` without the entries whose name ends with
+  `suffix`."
+  [src dst suffix]
+  (with-open [zin  (ZipFile. (.toFile ^java.nio.file.Path src))
+              zout (ZipOutputStream. (io/output-stream dst))]
+    (doseq [entry (enumeration-seq (.entries zin))]
+      (let [name (.getName ^ZipEntry entry)]
+        (when-not (str/ends-with? name suffix)
+          (.putNextEntry zout (ZipEntry. name))
+          (with-open [input (.getInputStream zin entry)]
+            (io/copy input zout))
+          (.closeEntry zout))))))
 
 (defn- prepare-victim-file
   [n]
@@ -601,6 +640,19 @@
       (t/is (some? (get-in imported [:metadata :generated-by])))
       (t/is (= "penpot" (get-in imported [:metadata :referer]))))))
 
+(t/deftest import-binfile-v3-without-file-version
+  (let [profile (th/create-profile* 1)
+        file    (prepare-simple-file profile)
+        output  (export-file file)
+        patched (tmp/tempfile :suffix ".zip")]
+
+    (remove-file-version output patched)
+
+    (let [file-ids (import-bundle profile patched)]
+      (t/is (= 1 (count file-ids)))
+      (let [imported (bfc/get-file th/*system* (first file-ids))]
+        (t/is (some? (:version imported)))))))
+
 (t/deftest read-obj-rejects-oversized-buffer
   ;; N1-07: read-obj! must reject objects exceeding default-max-binary-entry-size
   ;; before attempting to allocate the buffer
@@ -800,6 +852,95 @@
         (t/is (some? shape))
         (t/is (cfo/token-applied? token-radius shape [:r1 :r2 :r3 :r4]))
         (t/is (cfo/token-applied? token-opacity shape [:opacity]))))))
+
+(t/deftest embed-assets-loads-the-library-components
+  ;; The library is read without `:realize?`, so its `:components` is an
+  ;; unloaded pointer map: `absorb-assets` walks it with `vals`, which calls
+  ;; `load!`, and that raises when no loader is bound. The absorb has to run
+  ;; under the library's own loader. This is a pre-existing failure, not a
+  ;; regression of the migration-on-read work: the migration path returns the
+  ;; pointer already loaded by the reattach comparison.
+  (let [profile      (th/create-profile* 1)
+        library      (th/create-file* 1 {:profile-id (:id profile)
+                                         :project-id (:default-project-id profile)
+                                         :is-shared true})
+        file         (th/create-file* 2 {:profile-id (:id profile)
+                                         :project-id (:default-project-id profile)})
+        lib-page     (first (get-in library [:data :pages]))
+        file-page    (first (get-in file [:data :pages]))
+        component-id (uuid/random)
+        main-id      (uuid/random)
+        copy-id      (uuid/random)]
+
+    (th/link-file-to-library* {:file-id (:id file) :library-id (:id library)})
+
+    ;; The library owns one component.
+    (update-file!
+     :file-id (:id library)
+     :profile-id (:id profile)
+     :changes
+     [{:type :add-obj
+       :page-id lib-page
+       :id main-id
+       :parent-id uuid/zero
+       :frame-id uuid/zero
+       :components-v2 true
+       :obj (cts/setup-shape
+             {:id main-id
+              :name "Board"
+              :frame-id uuid/zero
+              :parent-id uuid/zero
+              :type :frame
+              :main-instance true
+              :component-root true
+              :component-file (:id library)
+              :component-id component-id})}
+      {:type :add-component
+       :path ""
+       :name "Board"
+       :main-instance-id main-id
+       :main-instance-page lib-page
+       :id component-id
+       :anotation nil}])
+
+    ;; The file instances it, so the absorb has a usage to embed.
+    (update-file!
+     :file-id (:id file)
+     :profile-id (:id profile)
+     :changes
+     [{:type :add-obj
+       :page-id file-page
+       :id copy-id
+       :parent-id uuid/zero
+       :frame-id uuid/zero
+       :components-v2 true
+       :obj (cts/setup-shape
+             {:id copy-id
+              :name "Board"
+              :frame-id uuid/zero
+              :parent-id uuid/zero
+              :type :frame
+              :main-instance false
+              :component-root true
+              :component-file (:id library)
+              :component-id component-id})}])
+
+    (t/testing "a plain library is absorbed"
+      (let [file-data (-> (bfc/get-file th/*system* (:id file) :realize? true) :data)
+            result    (bfc/embed-assets th/*system* file-data (:id file))]
+        (t/is (contains? (:components result) component-id))))
+
+    (t/testing "a library that needed a migration is absorbed too"
+      ;; The scenario the review reported. It works even without the loader,
+      ;; because `reattach-unchanged` loads the pointers it puts back; it
+      ;; stays pinned so a future reattach that stops loading does not
+      ;; silently break the absorb.
+      (th/db-delete! :file-migration
+                     {:file-id (:id library)
+                      :name "0031-migrate-stroke-width-token-attr"})
+      (let [file-data (-> (bfc/get-file th/*system* (:id file) :realize? true) :data)
+            result    (bfc/embed-assets th/*system* file-data (:id file))]
+        (t/is (contains? (:components result) component-id))))))
 
 (t/deftest export-detach-libraries-preserves-own-tokens-and-status
   (let [profile (th/create-profile* 1)
@@ -1410,26 +1551,23 @@
         (t/is (some? file-res))
         (t/is (= 1 (count (:done file-res))))))))
 
-(t/deftest link-later-overwrite-import-no-resolution
+(t/deftest import-rejects-an-in-place-import
+  ;; The in-place import was removed: it never carried the previous storage
+  ;; pointer, so it could leave the replaced object unreclaimed. A caller that
+  ;; still sets `::bfc/file-id` fails instead of importing as new files.
   (let [{:keys [profile file-id team-id]} (import-sample-file)
-        output (tmp/tempfile :suffix ".zip")]
-    ;; Export file with link-later
-    (v3/export-files!
-     (-> th/*system*
-         (assoc ::bfc/file-ids #{file-id})
-         (assoc ::bfc/export-type :link-later)
-         (assoc ::bfc/output (io/output-stream output))))
-
-    ;; Import with overwrite (file-id set)
-    (let [result (-> th/*system*
+        output (tmp/tempfile :suffix ".zip")
+        cause  (try
+                 (-> th/*system*
                      (assoc ::bfc/project-id (:default-project-id profile))
                      (assoc ::bfc/profile-id (:id profile))
                      (assoc ::bfc/team-id team-id)
                      (assoc ::bfc/file-id file-id)
                      (assoc ::bfc/input output)
-                     (v3/import-files!))]
-      ;; Overwrite should have empty resolution
-      (t/is (= {} (:resolution result))))))
+                     (v3/import-files!))
+                 nil
+                 (catch clojure.lang.ExceptionInfo cause cause))]
+    (t/is (= :not-supported (:code (ex-data cause))))))
 
 ;; -----------------------------------------------------------------------------
 ;; Category 2: Cross-Team Migration
@@ -2615,7 +2753,7 @@
                   (let [d (or (ex-data e) (some-> (ex-cause e) ex-data))]
                     d)))]
       (t/is (= :validation (:type out)))
-      (t/is (= :max-file-size-reached (:code out))))))
+      (t/is (= :binfile-binary-entry-too-large (:code out))))))
 
 ;; --- GHSA-qcw7-v626-g6cf: decompression-bomb guards on JSON/text entries
 
@@ -2673,7 +2811,7 @@
 
 (t/deftest import-rejects-oversized-json-entry
   ;; GHSA-qcw7-v626-g6cf: a single files/<id>.json entry expanding beyond
-  ;; the per-entry text limit must be rejected with :max-file-size-reached
+  ;; the per-entry text limit must be rejected with its specific code
   ;; instead of exhausting the heap. The manifest comes from a real export
   ;; so it is valid; only the file entry is replaced by the bomb.
   (let [profile  (th/create-profile* 1)
@@ -2698,7 +2836,7 @@
                     (assoc ::bfc/input bombed))
             out (try-import-files! cfg)]
         (t/is (= :validation (:type out)))
-        (t/is (= :max-file-size-reached (:code out)))))))
+        (t/is (= :binfile-text-entry-too-large (:code out)))))))
 
 (t/deftest get-manifest-rejects-oversized-manifest
   ;; GHSA-qcw7-v626-g6cf: the synchronous manifest read on the RPC thread
@@ -2715,7 +2853,32 @@
                 (catch Throwable e
                   (or (ex-data e) (some-> (ex-cause e) ex-data))))]
       (t/is (= :validation (:type out)))
-      (t/is (= :max-file-size-reached (:code out))))))
+      (t/is (= :binfile-text-entry-too-large (:code out))))))
+
+(t/deftest manifest-limit-errors-reach-http
+  (let [path    (tmp/tempfile :suffix ".zip")
+        payload (.getBytes "{\"type\":\"penpot/export-files\",\"version\":1,\"files\":[]}" "UTF-8")]
+    (with-open [out (io/output-stream path)
+                zip (ZipOutputStream. out)]
+      (.putNextEntry zip (ZipEntry. "manifest.json"))
+      (.write zip payload)
+      (.closeEntry zip))
+    (doseq [[cfg code] [[{::bfc/import-max-text-entry-size 1
+                          ::bfc/import-max-text-total-size 1000}
+                         :binfile-text-entry-too-large]
+                        [{::bfc/import-max-text-entry-size 1000
+                          ::bfc/import-max-text-total-size 1}
+                         :binfile-text-total-too-large]]]
+      (t/testing (str code)
+        (let [error (try
+                      (v3/get-manifest cfg path)
+                      nil
+                      (catch clojure.lang.ExceptionInfo cause cause))
+              response (when error (http-errors/handle-error error nil nil))]
+          (t/is (some? error))
+          (t/is (= code (:code (ex-data error))))
+          (t/is (= 400 (::yres/status response)))
+          (t/is (= code (:code (::yres/body response)))))))))
 
 (t/deftest import-rejects-excessive-total-text-size
   ;; The job-wide cumulative budget must reject an import whose entries,
@@ -2741,7 +2904,7 @@
                   (assoc ::bfc/import-max-text-total-size 100))
           out (try-import-files! cfg)]
       (t/is (= :validation (:type out)))
-      (t/is (= :max-file-size-reached (:code out))))))
+      (t/is (= :binfile-text-total-too-large (:code out))))))
 
 (t/deftest default-text-total-budget-fits-giant-legit-files
   ;; A real-world giant export held ~437 MiB of JSON across ~178k
@@ -2796,7 +2959,7 @@
                     (assoc ::bfc/import-max-text-total-size budget))
             out (try-import-files! cfg)]
         (t/is (= :validation (:type out)))
-        (t/is (= :max-file-size-reached (:code out)))
+        (t/is (= :binfile-text-total-too-large (:code out)))
         (t/is (some? (:path out)))))))
 
 (t/deftest size-limiting-stream-counts-skip
@@ -2805,7 +2968,7 @@
   (let [payload   (.getBytes "abcdefghijklmnopqrstuvwxyz" "UTF-8")
         mk-stream (fn [cap]
                     (@#'v3/size-limiting-stream
-                     (ByteArrayInputStream. payload) cap (atom 0) "test-entry"))]
+                     (ByteArrayInputStream. payload) cap :binfile-text-entry-too-large "test-entry"))]
     ;; Skipping past the cap trips the guard.
     (let [out (try
                 (with-open [s (mk-stream 10)]
@@ -2814,7 +2977,7 @@
                 (catch clojure.lang.ExceptionInfo e
                   (ex-data e)))]
       (t/is (= :validation (:type out)))
-      (t/is (= :max-file-size-reached (:code out)))
+      (t/is (= :binfile-text-entry-too-large (:code out)))
       (t/is (= "test-entry" (:path out))))
     ;; Skipping under the cap leaves the remainder accounted: 6 skipped
     ;; plus 10 read over a cap of 10 trips the guard.
@@ -2826,7 +2989,77 @@
                 (catch clojure.lang.ExceptionInfo e
                   (ex-data e)))]
       (t/is (= :validation (:type out)))
-      (t/is (= :max-file-size-reached (:code out))))))
+      (t/is (= :binfile-text-entry-too-large (:code out))))))
+
+(t/deftest size-limiting-stream-counts-zero-bytes
+  (let [input (ByteArrayInputStream. (byte-array [0 0]))
+        stream (@#'v3/size-limiting-stream input 1 :binfile-text-entry-too-large "entry")]
+    (with-open [stream stream]
+      (t/is (= 0 (.read ^java.io.InputStream stream)))
+      (let [error (try
+                    (.read ^java.io.InputStream stream)
+                    nil
+                    (catch clojure.lang.ExceptionInfo cause
+                      (ex-data cause)))]
+        (t/is (= :binfile-text-entry-too-large (:code error)))
+        (t/is (= "entry" (:path error)))
+        (t/is (= 1 (:max error)))))))
+
+(t/deftest size-limiting-stream-shares-total-counter
+  (let [counter (atom 0)
+        first-stream (@#'v3/size-limiting-stream
+                      (ByteArrayInputStream. (byte-array [1 2]))
+                      3 :binfile-text-total-too-large "first" counter)
+        second-stream (@#'v3/size-limiting-stream
+                       (ByteArrayInputStream. (byte-array [3 4]))
+                       3 :binfile-text-total-too-large "second" counter)]
+    (with-open [first-stream first-stream
+                second-stream second-stream]
+      (t/is (= 2 (.read ^java.io.InputStream first-stream (byte-array 2))))
+      (t/is (= 3 (.read ^java.io.InputStream second-stream)))
+      (let [error (try
+                    (.read ^java.io.InputStream second-stream)
+                    nil
+                    (catch clojure.lang.ExceptionInfo cause
+                      (ex-data cause)))]
+        (t/is (= :binfile-text-total-too-large (:code error)))
+        (t/is (= "second" (:path error)))))))
+
+(t/deftest size-limiting-stream-allows-exact-limit-and-eof
+  (let [counter (atom 0)
+        stream (@#'v3/size-limiting-stream
+                (ByteArrayInputStream. (byte-array [0 1 2]))
+                3 :binfile-binary-entry-too-large "object" counter)
+        buffer (byte-array 2)]
+    (with-open [stream stream]
+      (t/is (= 2 (.read ^java.io.InputStream stream buffer)))
+      (t/is (= 2 (.read ^java.io.InputStream stream)))
+      (t/is (= -1 (.read ^java.io.InputStream stream)))
+      (t/is (= -1 (.read ^java.io.InputStream stream buffer)))
+      (t/is (= 0 (.skip ^java.io.InputStream stream 1)))
+      (t/is (= 3 @counter)))))
+
+(t/deftest oversized-binary-stream-reports-limit-during-hash-and-read
+  (let [path (tmp/tempfile :suffix ".zip")]
+    (with-open [out (io/output-stream path)
+                zip (ZipOutputStream. out)]
+      (.putNextEntry zip (ZipEntry. "objects/test.svg"))
+      (.write zip (.getBytes "test" "UTF-8"))
+      (.closeEntry zip))
+    (with-open [zip (ZipFile. (fs/file path))]
+      (let [entry (.getEntry zip "objects/test.svg")
+            content (@#'v3/zip-entry-storage-content zip entry :max-size 1)]
+        (doseq [read-content [(fn [] (sto/get-hash content))
+                              (fn []
+                                (with-open [input (io/input-stream content)]
+                                  (io/read input)))]]
+          (let [error (try
+                        (read-content)
+                        nil
+                        (catch clojure.lang.ExceptionInfo cause
+                          (ex-data cause)))]
+            (t/is (= :binfile-binary-entry-too-large (:code error)))
+            (t/is (= "objects/test.svg" (:path error)))))))))
 
 (def ^:private sql:current-idle-timeout
   "SELECT current_setting('idle_in_transaction_session_timeout')::interval
@@ -3082,17 +3315,51 @@
                  (:object-id thumb)))
         (t/is (some? (:media-id thumb)))))))
 
-(t/deftest get-file-without-data-rejects-locks
-  ;; Locking is incompatible with `load-data? false`: the guard fires
-  ;; before any query, so no DB row is needed. Regression test for the
-  ;; `lock-for-share?`/`lock-for-share?` typo that left `lock-for-update?`
-  ;; unchecked. NOTE: the guard is an unconditional `when`/`throw` in
-  ;; `get-file*` (not an `assert`), so this test is not flag-dependent:
-  ;; it behaves the same with or without `enable-backend-asserts`.
-  (doseq [opt [:lock-for-share? :lock-for-update? :skip-locked?]]
+(t/deftest get-file-without-data-can-lock
+  ;; Locking is legal without loading the data: the row-only query selects
+  ;; directly from `file`, so `FOR UPDATE`/`FOR SHARE` apply to the row and
+  ;; the lock lives until the enclosing transaction ends. `SKIP LOCKED` only
+  ;; modifies a locking read, so on its own it is ignored. The SQL is pinned
+  ;; because a plain `SELECT` also returns the row: the lock clause is what
+  ;; serializes with the other writers.
+  (let [profile (th/create-profile* 1)
+        file    (th/create-file* 1 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)})]
+    (doseq [[opt sql] {:lock-for-share?  (str bfc/sql:get-file-without-data " FOR SHARE of f")
+                       :lock-for-update? (str bfc/sql:get-file-without-data " FOR UPDATE of f")
+                       :skip-locked?     bfc/sql:get-file-without-data}]
+      (let [[row sqls] (th/read-recording-sql
+                        #(bfc/get-file th/*system* (:id file) :load-data? false opt true))]
+        (t/is (= (:id file) (:id row)))
+        (t/is (nil? (:data row)))
+        (t/is (= [sql] sqls))))))
+
+(t/deftest get-file-rejects-realize-without-data
+  ;; `:realize?` walks the decoded data; asking for it without loading or
+  ;; decoding the data is a caller bug. The guard fires before any query, so
+  ;; no file row is needed.
+  (let [id (uuid/random)]
     (t/is (thrown? IllegalArgumentException
-                   (bfc/get-file th/*system* (uuid/random)
-                                 :load-data? false opt true)))))
+                   (bfc/get-file th/*system* id :realize? true :decode? false)))
+    (t/is (thrown? IllegalArgumentException
+                   (bfc/get-file th/*system* id :realize? true :load-data? false)))))
+
+(t/deftest get-file-rejects-a-shared-lock-with-data
+  ;; The probe inherits the caller's lock and the migration branch re-reads
+  ;; with FOR UPDATE, so a shared lock on a data read is a lock upgrade. The
+  ;; guard fires before any query, so no row is needed.
+  (t/is (thrown? IllegalArgumentException
+                 (bfc/get-file th/*system* (uuid/random) :lock-for-share? true))))
+
+(t/deftest get-file-rejects-a-bare-pool-or-connection
+  ;; The read opens a transaction (unless it is read-only) and resolves the
+  ;; cfg, so it takes a cfg map only: a bare pool or connection is a caller
+  ;; bug. The guard is an `IllegalArgumentException`, not an `assert`, which
+  ;; is elided when the backend runs without `:backend-asserts`.
+  (let [id (uuid/random)]
+    (t/is (thrown? IllegalArgumentException (bfc/get-file th/*pool* id)))
+    (with-open [conn (db/open th/*system*)]
+      (t/is (thrown? IllegalArgumentException (bfc/get-file conn id))))))
 
 ;; --- Library relations security tests
 
@@ -3154,7 +3421,8 @@
                                                [[(str (:id file)) (str (:id file))]])
         [file-id :as result] (import-bundle profile evil)]
     (t/is (= 1 (count result)))
-    (t/is (empty? (th/db-query :file-library-rel {:file-id file-id})))))
+    (t/is (empty? (th/db-query :file-library-rel {:file-id file-id})))
+    (t/is (empty? (th/db-query :file-library-sync {:file-id file-id})))))
 
 (t/deftest import-v3-keeps-valid-library-relation
   (let [profile  (th/create-profile* 1)
@@ -3172,6 +3440,251 @@
       (t/is (some? new-file))
       (t/is (= 1 (count (th/db-query :file-library-rel
                                      {:file-id (:id new-file)})))))))
+
+(t/deftest import-skips-circular-library-relations
+  ;; https://github.com/penpot/penpot/issues/12052: two libraries that use
+  ;; each other (possible before the 2.17.1 guard) export both relations in
+  ;; the manifest; the import must skip the one closing the cycle instead
+  ;; of recreating it. The cycle is built with direct inserts because the
+  ;; UI command `link-file-to-library` already rejects it. Relations are
+  ;; processed in sorted manifest order and the first edge wins.
+  (let [profile (th/create-profile* 1)
+        lib-a   (th/create-file* 1 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library A"})
+        lib-b   (th/create-file* 2 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library B"})]
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-a)
+                 :library-file-id (:id lib-b)})
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-b)
+                 :library-file-id (:id lib-a)})
+
+    (let [output (tmp/tempfile :suffix ".zip")]
+      (v3/export-files!
+       (-> th/*system*
+           (assoc ::bfc/file-ids #{(:id lib-a) (:id lib-b)})
+           (assoc ::bfc/export-type :include-libraries)
+           (assoc ::bfc/output (io/output-stream output))))
+
+      (let [result (import-bundle profile output)
+            rels   (mapcat #(db/query th/*system* :file-library-rel {:file-id %})
+                           result)
+            syncs  (mapcat #(db/query th/*system* :file-library-sync {:file-id %})
+                           result)]
+        (t/is (= 2 (count result)))
+        ;; only one of the two cycle edges survives the import
+        (t/is (= 1 (count rels)))
+        ;; the skipped edge leaves no sync row behind
+        (t/is (= 1 (count syncs)))
+        (t/is (= (set (map (juxt :file-id :library-file-id) syncs))
+                 (set (map (juxt :file-id :library-file-id) rels))))
+        ;; no imported file lists itself among its transitive libraries
+        (doseq [file-id result]
+          (t/is (not (contains? (bfc/get-libraries th/*system* [file-id])
+                                file-id))))))))
+
+(t/deftest import-skips-transitive-cycle
+  ;; A three-node cycle (A -> B -> C -> A) only breaks when the check uses
+  ;; the transitive closure: a direct-edge-only check would keep all three
+  ;; edges. Built with direct inserts because the UI command rejects it.
+  (let [profile (th/create-profile* 1)
+        lib-a   (th/create-file* 1 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library A"})
+        lib-b   (th/create-file* 2 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library B"})
+        lib-c   (th/create-file* 3 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library C"})]
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-a)
+                 :library-file-id (:id lib-b)})
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-b)
+                 :library-file-id (:id lib-c)})
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-c)
+                 :library-file-id (:id lib-a)})
+
+    (let [output (tmp/tempfile :suffix ".zip")]
+      (v3/export-files!
+       (-> th/*system*
+           (assoc ::bfc/file-ids #{(:id lib-a) (:id lib-b) (:id lib-c)})
+           (assoc ::bfc/export-type :include-libraries)
+           (assoc ::bfc/output (io/output-stream output))))
+
+      (let [result (import-bundle profile output)
+            rels   (mapcat #(db/query th/*system* :file-library-rel {:file-id %})
+                           result)
+            syncs  (mapcat #(db/query th/*system* :file-library-sync {:file-id %})
+                           result)]
+        (t/is (= 3 (count result)))
+        ;; only two of the three cycle edges survive the import
+        (t/is (= 2 (count rels)))
+        ;; the skipped edge leaves no sync row behind
+        (t/is (= 2 (count syncs)))
+        (t/is (= (set (map (juxt :file-id :library-file-id) syncs))
+                 (set (map (juxt :file-id :library-file-id) rels))))
+        ;; no imported file lists itself among its transitive libraries
+        (doseq [file-id result]
+          (t/is (not (contains? (bfc/get-libraries th/*system* [file-id])
+                                file-id))))))))
+
+(t/deftest import-keeps-acyclic-library-relations
+  ;; Control test: a chain without cycles must be imported untouched, so
+  ;; the new guard only skips edges that would close a cycle.
+  (let [profile (th/create-profile* 1)
+        lib-a   (th/create-file* 1 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library A"})
+        lib-b   (th/create-file* 2 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library B"})
+        lib-c   (th/create-file* 3 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library C"})]
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-a)
+                 :library-file-id (:id lib-b)})
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-b)
+                 :library-file-id (:id lib-c)})
+
+    (let [output (tmp/tempfile :suffix ".zip")]
+      (v3/export-files!
+       (-> th/*system*
+           (assoc ::bfc/file-ids #{(:id lib-a) (:id lib-b) (:id lib-c)})
+           (assoc ::bfc/export-type :include-libraries)
+           (assoc ::bfc/output (io/output-stream output))))
+
+      (let [result (import-bundle profile output)
+            rels   (mapcat #(db/query th/*system* :file-library-rel {:file-id %})
+                           result)
+            syncs  (mapcat #(db/query th/*system* :file-library-sync {:file-id %})
+                           result)]
+        (t/is (= 3 (count result)))
+        (t/is (= 2 (count rels)))
+        ;; every kept relation has its sync row
+        (t/is (= 2 (count syncs)))
+        (t/is (= (set (map (juxt :file-id :library-file-id) syncs))
+                 (set (map (juxt :file-id :library-file-id) rels))))))))
+
+(t/deftest import-v1-skips-circular-library-relations
+  ;; Issue #12052 also names the version 1 importer: importing a package
+  ;; whose libraries use each other must not recreate the cycle. The cycle
+  ;; is built with direct inserts because `link-file-to-library` already
+  ;; rejects it. The exported file only *uses* one of the libraries, so the
+  ;; package carries the cycle the same way a real export does.
+  (let [profile (th/create-profile* 1)
+        file    (prepare-simple-file profile)
+        lib-a   (th/create-file* 2 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library A"})
+        lib-b   (th/create-file* 3 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library B"})]
+    (th/link-file-to-library* {:file-id (:id file)
+                               :library-id (:id lib-a)})
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-a)
+                 :library-file-id (:id lib-b)})
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-b)
+                 :library-file-id (:id lib-a)})
+
+    (let [output (tmp/tempfile :suffix ".penpot")]
+      (v1/export-files!
+       (-> th/*system*
+           (assoc ::bfc/file-ids #{(:id file)})
+           (assoc ::bfc/include-libraries true))
+       (io/output-stream output))
+
+      (let [result (:file-ids (-> th/*system*
+                                  (assoc ::bfc/project-id (:default-project-id profile))
+                                  (assoc ::bfc/profile-id (:id profile))
+                                  (assoc ::bfc/input output)
+                                  (v1/import-files!)))
+            rels   (mapcat #(db/query th/*system* :file-library-rel {:file-id %})
+                           result)
+            syncs  (mapcat #(db/query th/*system* :file-library-sync {:file-id %})
+                           result)]
+        (t/is (= 3 (count result)))
+        ;; the relation of the file to its library, plus one of the two
+        ;; cycle edges; the edge that would close the cycle is skipped
+        (t/is (= 2 (count rels)))
+        ;; the skipped edge leaves no sync row behind
+        (t/is (= 2 (count syncs)))
+        (t/is (= (set (map (juxt :file-id :library-file-id) syncs))
+                 (set (map (juxt :file-id :library-file-id) rels))))
+        ;; no imported file lists itself among its transitive libraries
+        (doseq [file-id result]
+          (t/is (not (contains? (bfc/get-libraries th/*system* [file-id])
+                                file-id))))))))
+
+(t/deftest import-v1-tolerates-repeated-file-entries
+  ;; Old v1 exports could list the same file twice in the package metadata:
+  ;; the exporter unioned the requested files with their libraries without
+  ;; deduplicating, and a file inside a library cycle is one of its own
+  ;; libraries. The import must read every entry and import each file once.
+  (let [profile (th/create-profile* 1)
+        lib-a   (th/create-file* 1 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library A"})
+        lib-b   (th/create-file* 2 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared true
+                                    :name "Library B"})]
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-a)
+                 :library-file-id (:id lib-b)})
+    (db/insert! th/*system* :file-library-rel
+                {:file-id (:id lib-b)
+                 :library-file-id (:id lib-a)})
+
+    (let [output (tmp/tempfile :suffix ".penpot")]
+      ;; exporting only lib-a repeats its id in the metadata, because it is
+      ;; among its own transitive libraries
+      (v1/export-files!
+       (-> th/*system*
+           (assoc ::bfc/file-ids #{(:id lib-a)})
+           (assoc ::bfc/include-libraries true))
+       (io/output-stream output))
+
+      (let [result (:file-ids (-> th/*system*
+                                  (assoc ::bfc/project-id (:default-project-id profile))
+                                  (assoc ::bfc/profile-id (:id profile))
+                                  (assoc ::bfc/input output)
+                                  (v1/import-files!)))
+            rels   (mapcat #(db/query th/*system* :file-library-rel {:file-id %})
+                           result)
+            syncs  (mapcat #(db/query th/*system* :file-library-sync {:file-id %})
+                           result)]
+        ;; two files: the repeated entry is imported once
+        (t/is (= 2 (count result)))
+        ;; one of the two cycle edges survives the import
+        (t/is (= 1 (count rels)))
+        (t/is (= 1 (count syncs)))
+        (t/is (= (set (map (juxt :file-id :library-file-id) syncs))
+                 (set (map (juxt :file-id :library-file-id) rels))))
+        ;; no imported file lists itself among its transitive libraries
+        (doseq [file-id result]
+          (t/is (not (contains? (bfc/get-libraries th/*system* [file-id])
+                                file-id))))))))
 
 (t/deftest export-multi-file-includes-package-relations
   (let [profile          (th/create-profile* 1)
@@ -3271,3 +3784,685 @@
       (t/is (empty? (th/db-query :file-library-sync {:library-file-id (:id victim)})))
       (t/is (empty? (th/db-query :file-library-rel {:library-file-id (:id file)})))
       (t/is (empty? (th/db-query :file-library-sync {:library-file-id (:id file)}))))))
+
+(t/deftest file-permissions-ignore-soft-deleted
+  ;; sql:file-permissions must not grant anything through a file,
+  ;; project or team that is soft-deleted (GHSA-m53j-2766-6jqw: the
+  ;; websocket re-check relies on this query, and the subscribe handler
+  ;; additionally refuses deleted files via check-file-exists).
+  (let [owner   (th/create-profile* 1 {:is-active true})
+        editor  (th/create-profile* 2 {:is-active true})
+        team    (th/create-team* 1 {:profile-id (:id owner)})]
+    (th/create-team-role* {:team-id (:id team)
+                           :profile-id (:id editor)
+                           :role :editor})
+    (let [project (th/create-project* 1 {:profile-id (:id editor)
+                                         :team-id (:id team)})
+          file    (th/create-file* 1 {:profile-id (:id editor)
+                                      :project-id (:id project)})
+          perms?  #(some? (bfc/get-file-permissions th/*system* (:id editor) (:id file)))
+          undelete (fn [table id]
+                     (db/update! th/*system* table {:deleted-at nil} {:id id}))
+          soft-delete (fn [table id]
+                        (db/update! th/*system* table {:deleted-at (ct/now)} {:id id}))]
+
+      (t/testing "a live member can read the live file"
+        (t/is (perms?)))
+
+      (t/testing "a soft-deleted file grants nothing"
+        (soft-delete :file (:id file))
+        (t/is (nil? (bfc/get-file-permissions th/*system* (:id editor) (:id file))))
+        (undelete :file (:id file))
+        (t/is (perms?)))
+
+      (t/testing "a soft-deleted project grants nothing"
+        (soft-delete :project (:id project))
+        (t/is (nil? (bfc/get-file-permissions th/*system* (:id editor) (:id file))))
+        (undelete :project (:id project))
+        (t/is (perms?)))
+
+      (t/testing "a soft-deleted team grants nothing"
+        (soft-delete :team (:id team))
+        (t/is (nil? (bfc/get-file-permissions th/*system* (:id editor) (:id file))))
+        (undelete :team (:id team))
+        (t/is (perms?))))))
+
+(t/deftest import-v3-adds-missing-page-root
+  (let [profile  (th/create-profile* 1)
+        file     (prepare-simple-file profile)
+        bundle   (export-file file)
+        damaged  (tmp/tempfile :suffix ".zip")
+        _        (remove-zip-entries bundle damaged (str "/" uuid/zero ".json"))
+        [file-id] (import-bundle profile damaged)
+        imported (bfc/get-file th/*system* file-id :realize? true)
+        page     (get-in imported [:data :pages-index (uuid/custom 1 1)])
+        root     (get-in page [:objects uuid/zero])]
+    (t/is (= :frame (:type root)))
+    (t/is (= [(uuid/custom 2 1)] (:shapes root)))
+    (t/is (nil? (cfv/validate-file imported {})))))
+
+(t/deftest import-v3-keeps-existing-page-root
+  (let [profile   (th/create-profile* 1)
+        file      (prepare-simple-file profile)
+        page-id   (uuid/custom 1 1)
+        first-id  (uuid/custom 2 1)
+        second-id (uuid/custom 2 2)
+        ;; The new shape goes first in the root and the root gets a custom
+        ;; name, so a rebuilt root would differ from the stored one.
+        _         (update-file!
+                   :file-id (:id file)
+                   :profile-id (:id profile)
+                   :revn 2
+                   :vern 0
+                   :changes
+                   [{:type :add-obj
+                     :page-id page-id
+                     :id second-id
+                     :parent-id uuid/zero
+                     :frame-id uuid/zero
+                     :index 0
+                     :components-v2 true
+                     :obj (cts/setup-shape
+                           {:id second-id
+                            :name "second"
+                            :frame-id uuid/zero
+                            :parent-id uuid/zero
+                            :type :rect})}
+                    {:type :mod-obj
+                     :page-id page-id
+                     :id uuid/zero
+                     :operations [{:type :set :attr :name :val "Custom root"}]}])
+        [file-id] (import-bundle profile (export-file file))
+        imported  (bfc/get-file th/*system* file-id :realize? true)
+        root      (get-in imported [:data :pages-index page-id :objects uuid/zero])]
+    (t/is (= [second-id first-id] (:shapes root)))
+    (t/is (= "Custom root" (:name root)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; STORAGE OBJECT REFERENCES
+;;
+;; The bucket of a storage object is decided by the reference that uses
+;; it, not by the label that the object carries in the file.
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(defn- read-zip-entries
+  "Return a map of entry name to bytes for the given zip file."
+  [path]
+  (with-open [zip (java.util.zip.ZipFile. (jio/file path))]
+    (into {}
+          (map (fn [^java.util.zip.ZipEntry entry]
+                 [(.getName entry)
+                  (with-open [stream (.getInputStream zip entry)]
+                    (io/read stream))]))
+          (enumeration-seq (.entries zip)))))
+
+(defn- write-zip-entries
+  "Write a new zip file with the given entries (name -> bytes or string)."
+  [entries]
+  (let [path (tmp/tempfile :suffix ".zip")]
+    (with-open [output (java.util.zip.ZipOutputStream. (io/output-stream path))]
+      (doseq [[name data] entries]
+        (.putNextEntry output (java.util.zip.ZipEntry. ^String name))
+        (.write output ^bytes (if (bytes? data) data (.getBytes ^String data "UTF-8")))
+        (.closeEntry output)))
+    path))
+
+(defn- read-json-entry
+  [data]
+  (cjson/decode (String. ^bytes data "UTF-8") :key-fn cjson/read-kebab-key))
+
+(defn- map-json-entries
+  "Apply `f` to the decoded json of every entry whose name matches `path?`.
+  Entries that do not match are copied as they are; when `f` returns nil the
+  entry is dropped."
+  [entries path? f]
+  (into {}
+        (keep (fn [[name data]]
+                (if (path? name)
+                  (when-let [result (f (read-json-entry data))]
+                    [name (cjson/encode result)])
+                  [name data])))
+        entries))
+
+(defn- media-entry?
+  [name]
+  (some? (re-matches #"files/[^/]+/media/[^/]+\.json" name)))
+
+(defn- object-entry?
+  [name]
+  (some? (re-matches #"objects/[^/]+\.json" name)))
+
+(defn- thumbnail-entry?
+  [name]
+  (some? (re-matches #"files/[^/]+/thumbnails/[^/]+/[^/]+/[^/]+\.json" name)))
+
+(def ^:private real-penpot-export
+  "A real penpot export: file, pages, shapes, object thumbnails and their
+  png blobs."
+  "backend_tests/test_files/svg-attrs-camel-case.penpot")
+
+(defn- bundle-file-id
+  "Return the id (as string) of the first file of the bundle."
+  [entries]
+  (->> entries
+       keys
+       (keep #(second (re-matches #"files/([^/]+)\.json" %)))
+       first))
+
+(defn- prepare-bundle
+  "Copy the bundle at `input`, apply `f` to the decoded json of every entry
+  whose name matches `path?` and add the `extra` entries (name -> data)."
+  [input path? f extra]
+  (-> (read-zip-entries input)
+      (map-json-entries path? f)
+      (merge extra)
+      (write-zip-entries)))
+
+(defn- export-to-zip
+  [file-id]
+  (let [output (tmp/tempfile :suffix ".zip")]
+    (v3/export-files!
+     (-> th/*system*
+         (assoc ::bfc/file-ids #{file-id})
+         (assoc ::bfc/export-type :detach-libraries)
+         (assoc ::bfc/output output)))
+    output))
+
+(defn- import-zip
+  [profile input]
+  (-> th/*system*
+      (assoc ::bfc/project-id (:default-project-id profile))
+      (assoc ::bfc/profile-id (:id profile))
+      (assoc ::bfc/team-id (:default-team-id profile))
+      (assoc ::bfc/input input)
+      (v3/import-files!)))
+
+(defn- put-image-object
+  "Store a real image from the test files as a storage object."
+  [storage bucket resource]
+  (let [source  (th/tempfile resource)
+        content (-> (sto/content source)
+                    (sto/wrap-with-hash (sto/calculate-hash source)))]
+    (sto/put-object! storage {::sto/content content
+                              :content-type "image/jpeg"
+                              :bucket bucket})))
+
+(defn- prepare-file-with-media-object
+  "Like `prepare-file-with-media` but also returns the media row and the
+  storage object it points to."
+  [profile]
+  (let [storage (-> (:app.storage/storage th/*system*)
+                    (stt/configure-storage-backend))
+
+        sobject (put-image-object storage "file-media-object"
+                                  "backend_tests/test_files/sample.jpg")
+
+        file    (th/create-file* 1 {:profile-id (:id profile)
+                                    :project-id (:default-project-id profile)
+                                    :is-shared false})
+
+        mobj    (th/create-file-media-object* {:file-id (:id file)
+                                               :is-local true
+                                               :media-id (:id sobject)})]
+
+    (update-file!
+     :file-id (:id file)
+     :profile-id (:id profile)
+     :revn 0
+     :vern 0
+     :changes [{:type :add-media :object mobj}])
+
+    {:file    (dissoc file :data)
+     :row     mobj
+     :sobject sobject
+     :storage storage}))
+
+(t/deftest import-v3-ignores-storage-bucket-label
+  (let [profile (th/create-profile* 1)
+        {:keys [file sobject storage]} (prepare-file-with-media-object profile)
+        input (export-to-zip (:id file))
+        hash (sto/calculate-hash (sto/get-object-bytes storage sobject))]
+    (doseq [change [(fn [entry] (dissoc entry :bucket))
+                    #(assoc % :bucket nil)
+                    #(assoc % :bucket "unknown-future-bucket")
+                    #(assoc % :bucket {:unexpected "value"})
+                    #(assoc % :bucket "file-object-thumbnail")]]
+      (let [bundle (prepare-bundle input object-entry? change {})
+            result (import-zip profile bundle)
+            media (first (th/db-query :file-media-object
+                                      {:file-id (first (:file-ids result))}))
+            object (sto/get-object storage (:media-id media))]
+        (t/is (= "file-media-object" (:bucket (meta object))))
+        (t/is (= hash (sto/calculate-hash (sto/get-object-bytes storage object))))))))
+
+(t/deftest resolve-storage-reference-raises-on-missing-object
+  ;; A reference to a storage row that no longer exists fails loudly
+  ;; instead of emitting a null that the import would reject.
+  (let [out (binding [bfc/*state* (volatile! (bfc/initial-state))]
+              (try
+                (with-redefs [sto/get-object (fn [_ _ _] nil)]
+                  (bfc/resolve-storage-reference nil (uuid/random) "file-media-object"))
+                :no-error
+                (catch Throwable e
+                  (ex-data e))))]
+    (t/is (= :internal (:type out)))
+    (t/is (= :storage-object-not-found (:code out)))))
+
+(t/deftest export-binfile-v3-falls-back-when-twin-blob-is-missing
+  (let [profile (th/create-profile* 1)
+        {:keys [file row storage]} (prepare-file-with-media-object profile)
+        source  (put-image-object storage "file-object-thumbnail"
+                                  "backend_tests/test_files/sample2.jpg")
+        twin    (put-image-object storage "file-media-object"
+                                  "backend_tests/test_files/sample2.jpg")
+        _       (fs/delete (sto/get-object-path storage twin))
+        _       (th/db-update! :file-media-object {:thumbnail-id (:id source)} {:id (:id row)})
+        zip     (export-to-zip (:id file))
+        entries (read-zip-entries zip)
+        media   (->> entries
+                     (keep (fn [[name data]]
+                             (when (media-entry? name)
+                               (read-json-entry data))))
+                     first)
+        alias   (:thumbnail-id media)
+        params  (read-json-entry (get entries (str "objects/" alias ".json")))
+        bytes   (get entries (str "objects/" alias ".jpg"))
+        result  (import-zip profile zip)
+        new-id  (first (:file-ids result))
+        imported (first (th/db-query :file-media-object {:file-id new-id :deleted-at nil}))
+        object  (sto/get-object storage (:thumbnail-id imported))
+        hash    (sto/calculate-hash (th/tempfile "backend_tests/test_files/sample2.jpg"))]
+    (t/is (not= (str (:id source)) alias))
+    (t/is (not= (str (:id twin)) alias))
+    (t/is (= "file-media-object" (:bucket params)))
+    (t/is (= hash (sto/calculate-hash bytes)))
+    (t/is (some? (:thumbnail-id imported)))
+    (t/is (= "file-media-object" (:bucket (meta object))))
+    (t/is (= hash (sto/calculate-hash (sto/get-object-bytes storage object))))))
+
+(t/deftest export-binfile-v3-rejects-missing-source-blob
+  (let [profile (th/create-profile* 1)
+        {:keys [file row storage]} (prepare-file-with-media-object profile)
+        source (put-image-object storage "file-object-thumbnail"
+                                 "backend_tests/test_files/sample2.jpg")]
+    (fs/delete (sto/get-object-path storage source))
+    (th/db-update! :file-media-object {:thumbnail-id (:id source)} {:id (:id row)})
+    (let [error (try (export-to-zip (:id file))
+                     nil
+                     (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+      (t/is (= :filesystem-object-does-not-exists (:code error))))))
+
+(t/deftest export-resolution-caches-each-source-and-bucket
+  (let [source-id (uuid/random)
+        twin-id   (uuid/random)
+        source    (with-meta {:id source-id :backend :fs} {:bucket "first" :hash "hash"})
+        twin      (with-meta {:id twin-id :backend :fs} {:bucket "second"})
+        calls     (atom {:source 0 :twin 0 :probe 0})]
+    (binding [bfc/*state* (volatile! (bfc/initial-state))]
+      (with-redefs [sto/get-object (fn [& _] (swap! calls update :source inc) source)
+                    sto/get-object-by-hash (fn [& _] (swap! calls update :twin inc) twin)
+                    sto/readable-object? (fn [& _] (swap! calls update :probe inc) true)]
+        (t/is (= source-id (bfc/resolve-storage-reference nil source-id "first")))
+        (t/is (= source-id (bfc/resolve-storage-reference nil source-id "first")))
+        (t/is (= twin-id (bfc/resolve-storage-reference nil source-id "second")))
+        (t/is (= twin-id (bfc/resolve-storage-reference nil source-id "second")))
+        (t/is (= {:source 2 :twin 1 :probe 1} @calls))))))
+
+(t/deftest export-resolution-propagates-twin-probe-errors
+  (let [source-id (uuid/random)
+        source    (with-meta {:id source-id :backend :fs} {:bucket "first" :hash "hash"})
+        twin      {:id (uuid/random) :backend :fs}]
+    (binding [bfc/*state* (volatile! (bfc/initial-state))]
+      (with-redefs [sto/get-object (fn [& _] source)
+                    sto/get-object-by-hash (fn [& _] twin)
+                    sto/readable-object? (fn [& _] (throw (ex-info "backend failure" {})))]
+        (t/is (thrown-with-msg? clojure.lang.ExceptionInfo #"backend failure"
+                                (bfc/resolve-storage-reference nil source-id "second")))
+        (t/is (empty? (:storage-aliases @bfc/*state*)))))))
+
+(t/deftest export-resolution-caches-missing-twin-alias
+  (let [source-id (uuid/random)
+        source    (with-meta {:id source-id :backend :fs} {:bucket "first" :hash "hash"})
+        twin      {:id (uuid/random) :backend :fs}
+        calls     (atom 0)]
+    (binding [bfc/*state* (volatile! (bfc/initial-state))]
+      (with-redefs [sto/get-object (fn [& _] source)
+                    sto/get-object-by-hash (fn [& _] twin)
+                    sto/readable-object? (fn [& _] (swap! calls inc) false)]
+        (let [alias (bfc/resolve-storage-reference nil source-id "second")]
+          (t/is (not= source-id alias))
+          (t/is (= alias (bfc/resolve-storage-reference nil source-id "second")))
+          (t/is (= 1 @calls))
+          (t/is (= source-id (get-in @bfc/*state* [:storage-aliases alias :source-id]))))))))
+
+(t/deftest export-binfile-v3-normalizes-cross-bucket-reference
+  ;; A reference that points to an object of the wrong bucket is exported
+  ;; pointing to the alive object with the same content, so the bundle does
+  ;; not carry the incoherence.
+  (let [profile (th/create-profile* 1)
+        {:keys [file row sobject storage]} (prepare-file-with-media-object profile)
+
+        ;; the same real image, stored with the wrong bucket
+        foreign (put-image-object storage "file-object-thumbnail"
+                                  "backend_tests/test_files/sample.jpg")
+
+        _       (th/db-update! :file-media-object {:thumbnail-id (:id foreign)} {:id (:id row)})
+        entries (read-zip-entries (export-to-zip (:id file)))
+        media   (->> entries
+                     (keep (fn [[name data]]
+                             (when (media-entry? name)
+                               (read-json-entry data))))
+                     first)]
+
+    (t/is (some? media))
+    (t/is (not= (str (:id foreign)) (:thumbnail-id media)))
+    (t/is (= (str (:id sobject)) (:thumbnail-id media)))
+    (t/is (not (contains? entries (str "objects/" (:id foreign) ".json"))))))
+
+(t/deftest export-binfile-v3-emits-a-copy-without-twin
+  ;; When there is no alive object with the same content and the required
+  ;; bucket, the export emits a copy of the object with that bucket.
+  (let [profile (th/create-profile* 1)
+        {:keys [file row storage]} (prepare-file-with-media-object profile)
+
+        ;; a different real image, stored with the wrong bucket
+        foreign (put-image-object storage "file-object-thumbnail"
+                                  "backend_tests/test_files/sample2.jpg")
+
+        _       (th/db-update! :file-media-object {:thumbnail-id (:id foreign)} {:id (:id row)})
+        entries (read-zip-entries (export-to-zip (:id file)))
+        media   (->> entries
+                     (keep (fn [[name data]]
+                             (when (media-entry? name)
+                               (read-json-entry data))))
+                     first)
+        thumb   (:thumbnail-id media)
+        params  (read-json-entry (get entries (str "objects/" thumb ".json")))]
+
+    (t/is (some? media))
+    (t/is (not= (str (:id foreign)) thumb))
+    (t/is (= "file-media-object" (:bucket params)))
+    (t/is (= (alength ^bytes (io/read (io/input-stream (th/tempfile "backend_tests/test_files/sample2.jpg"))))
+             (alength ^bytes (get entries (str "objects/" thumb ".jpg")))))))
+
+(t/deftest export-binfile-v3-emits-a-single-copy-per-bucket
+  ;; Two references of the same bucket sharing one wrong-bucket object
+  ;; resolve to the same emitted copy, not to one copy each.
+  (let [profile (th/create-profile* 1)
+        {:keys [file row storage]} (prepare-file-with-media-object profile)
+
+        ;; a different real image, stored with the wrong bucket
+        foreign (put-image-object storage "file-object-thumbnail"
+                                  "backend_tests/test_files/sample2.jpg")
+
+        _       (th/db-update! :file-media-object
+                               {:media-id (:id foreign)
+                                :thumbnail-id (:id foreign)}
+                               {:id (:id row)})
+        entries (read-zip-entries (export-to-zip (:id file)))
+        media   (->> entries
+                     (keep (fn [[name data]]
+                             (when (media-entry? name)
+                               (read-json-entry data))))
+                     first)
+        copies  (filter object-entry? (keys entries))]
+
+    (t/is (some? media))
+    (t/is (= (:media-id media) (:thumbnail-id media)))
+    (t/is (not= (str (:id foreign)) (:media-id media)))
+    (t/is (= 1 (count copies)))
+    (t/is (= (str "objects/" (:media-id media) ".json")
+             (first copies)))))
+
+(t/deftest export-import-binfile-v3-round-trips-emitted-copy
+  ;; End to end of the issue case: a reference to a wrong-bucket object
+  ;; without a live twin exports an alias copy and imports it back as an
+  ;; object of the required bucket, with identical content.
+  (let [profile (th/create-profile* 1)
+        {:keys [file row storage]} (prepare-file-with-media-object profile)
+
+        foreign (put-image-object storage "file-object-thumbnail"
+                                  "backend_tests/test_files/sample2.jpg")
+
+        _       (sto/del-object! storage (:id foreign))
+        _       (th/db-update! :file-media-object {:thumbnail-id (:id foreign)} {:id (:id row)})
+        result  (import-zip profile (export-to-zip (:id file)))
+        new-id  (first (:file-ids result))
+        media   (first (th/db-query :file-media-object {:file-id new-id :deleted-at nil}))
+        backend (-> (:app.storage/storage th/*system*)
+                    (stt/configure-storage-backend))
+        obj1    (sto/get-object backend (:media-id media))
+        obj2    (sto/get-object backend (:thumbnail-id media))
+        sample1 (io/read (io/input-stream (th/tempfile "backend_tests/test_files/sample.jpg")))
+        sample2 (io/read (io/input-stream (th/tempfile "backend_tests/test_files/sample2.jpg")))]
+
+    (t/is (= 1 (count (:file-ids result))))
+    (t/is (nil? (sto/get-object storage (:id foreign))))
+    (t/is (some? (sto/get-object storage (:id foreign) {:include-deleted? true})))
+    (t/is (some? media))
+    (t/is (some? obj1))
+    (t/is (some? obj2))
+    (t/is (= "file-media-object" (:bucket (meta obj1))))
+    (t/is (= "file-media-object" (:bucket (meta obj2))))
+    (t/is (= (sto/calculate-hash sample1)
+             (sto/calculate-hash (sto/get-object-bytes backend obj1))))
+    (t/is (= (sto/calculate-hash sample2)
+             (sto/calculate-hash (sto/get-object-bytes backend obj2))))))
+
+(t/deftest import-binfile-v3-rejects-undefined-storage-reference
+  ;; A reference to an object that the bundle does not contain must be
+  ;; rejected: it would end up dangling or pointing to an object of another
+  ;; file.
+  (let [profile  (th/create-profile* 1)
+        input    (th/tempfile real-penpot-export)
+        file-id  (bundle-file-id (read-zip-entries input))
+        media-id (uuid/random)
+        entry    {:id media-id
+                  :name "sample"
+                  :width 100
+                  :height 100
+                  :mtype "image/png"
+                  :is-local true
+                  :media-id (uuid/random)}
+        bundle   (prepare-bundle input media-entry? identity
+                                 {(str "files/" file-id "/media/" media-id ".json")
+                                  (cjson/encode entry)})
+        out      (try
+                   (import-zip profile bundle)
+                   :no-error
+                   (catch Throwable e
+                     (or (ex-data e) (some-> (ex-cause e) ex-data))))]
+
+    (t/is (= :validation (:type out)))
+    (t/is (= :inconsistent-penpot-file (:code out)))))
+
+(t/deftest import-binfile-v3-does-not-store-unreferenced-objects
+  ;; Objects that no reference uses are not persisted.
+  (let [profile (th/create-profile* 1)
+        input   (th/tempfile real-penpot-export)
+        png     (th/tempfile "backend_tests/test_files/sample.png")
+        blob    (io/read (io/input-stream png))
+        junk-id (uuid/random)
+        bundle  (prepare-bundle input (constantly false) identity
+                                {(str "objects/" junk-id ".json")
+                                 (cjson/encode {:id junk-id
+                                                :size (alength ^bytes blob)
+                                                :content-type "image/png"
+                                                :bucket "file-thumbnail"
+                                                :hash (sto/calculate-hash png)})
+                                 (str "objects/" junk-id ".png")
+                                 blob})]
+
+    (import-zip profile bundle)
+
+    (t/is (empty? (th/db-exec! ["select id from storage_object where metadata->>'bucket' = ? or metadata->>'~:bucket' = ?"
+                                "file-thumbnail" "file-thumbnail"])))))
+
+(t/deftest import-binfile-v1-stores-objects-per-reference
+  ;; The legacy importer stores every object with the bucket required by the
+  ;; reference that uses it, and resolves each reference with its own object.
+  ;; The legacy format carries no bucket labels, so one object shared by a
+  ;; media thumbnail and by an object thumbnail has to be split in two.
+  (let [profile (th/create-profile* 1)
+        {:keys [file row sobject]} (prepare-file-with-media-object profile)
+
+        _      (th/db-update! :file-media-object
+                              {:thumbnail-id (:id sobject)}
+                              {:id (:id row)})
+
+        _      (th/db-insert! :file-tagged-object-thumbnail
+                              {:file-id (:id file)
+                               :object-id (thc/fmt-object-id {:file-id (:id file)
+                                                              :page-id (uuid/random)
+                                                              :frame-id (uuid/random)})
+                               :tag "frame"
+                               :media-id (:id sobject)})
+
+        output (tmp/tempfile :suffix ".penpot")]
+
+    (v1/export-files!
+     (-> th/*system*
+         (assoc ::bfc/file-ids #{(:id file)})
+         (assoc ::bfc/embed-assets false)
+         (assoc ::bfc/include-libraries false))
+     (io/output-stream output))
+
+    (let [result  (-> th/*system*
+                      (assoc ::bfc/project-id (:default-project-id profile))
+                      (assoc ::bfc/profile-id (:id profile))
+                      (assoc ::bfc/input output)
+                      (v1/import-files!))
+          new-id  (first (:file-ids result))
+          media   (first (th/db-query :file-media-object {:file-id new-id :deleted-at nil}))
+          thumb   (first (bfc/get-file-object-thumbnails th/*system* new-id))
+          storage (-> (:app.storage/storage th/*system*)
+                      (stt/configure-storage-backend))
+          obj1    (sto/get-object storage (:media-id media))
+          obj2    (sto/get-object storage (:media-id thumb))]
+
+      (t/is (= 1 (count (:file-ids result))))
+      (t/is (some? media))
+      (t/is (some? thumb))
+      (t/is (not= (:id obj1) (:id obj2)))
+      (t/is (= "file-media-object" (:bucket (meta obj1))))
+      (t/is (= "file-object-thumbnail" (:bucket (meta obj2))))
+      (t/is (= (sto/calculate-hash (sto/get-object-bytes storage obj1))
+               (sto/calculate-hash (sto/get-object-bytes storage obj2)))))))
+
+(t/deftest import-binfile-v3-splits-object-shared-by-two-buckets
+  ;; A media object that references an object of the `file-object-thumbnail`
+  ;; bucket (the shape found in production) is imported storing the object
+  ;; once per bucket, and each reference points to its own object.
+  (let [profile  (th/create-profile* 1)
+        input    (th/tempfile real-penpot-export)
+        entries  (read-zip-entries input)
+        file-id  (bundle-file-id entries)
+
+        ;; a storage object that is already referenced by an object thumbnail
+        original-thumb (->> entries
+                            (keep (fn [[name data]]
+                                    (when (thumbnail-entry? name)
+                                      (read-json-entry data))))
+                            first)
+        shared   (:media-id original-thumb)
+
+        media-id (uuid/random)
+        entry    {:id media-id
+                  :name "sample"
+                  :width 100
+                  :height 100
+                  :mtype "image/png"
+                  :is-local true
+                  :media-id shared}
+        bundle   (prepare-bundle input media-entry? identity
+                                 {(str "files/" file-id "/media/" media-id ".json")
+                                  (cjson/encode entry)})
+
+        result   (import-zip profile bundle)
+        new-id   (first (:file-ids result))
+        media    (first (th/db-query :file-media-object {:file-id new-id :deleted-at nil}))
+        thumb    (first (th/db-query :file-tagged-object-thumbnail
+                                     {:file-id new-id
+                                      :tag (:tag original-thumb)
+                                      :object-id (thc/fmt-object-id (assoc original-thumb :file-id new-id))}))
+        storage  (-> (:app.storage/storage th/*system*)
+                     (stt/configure-storage-backend))
+        obj1     (sto/get-object storage (:media-id media))
+        obj2     (sto/get-object storage (:media-id thumb))]
+
+    (t/is (some? shared))
+    (t/is (= 1 (count (:file-ids result))))
+    (t/is (some? media))
+    (t/is (some? thumb))
+    (t/is (some? obj1))
+    (t/is (some? obj2))
+    (t/is (not= (:id obj1) (:id obj2)))
+    (t/is (= "file-media-object" (:bucket (meta obj1))))
+    (t/is (= "file-object-thumbnail" (:bucket (meta obj2))))
+    (t/is (= (sto/calculate-hash (sto/get-object-bytes storage obj1))
+             (sto/calculate-hash (sto/get-object-bytes storage obj2))))))
+
+(defn- v1-sobjects-input
+  "Build a minimal :v1/sobjects section body: an ids vector followed by
+  one (uuid, metadata, blob) triple per id, using the same writers the
+  exporter uses."
+  [objects]
+  (let [baos (java.io.ByteArrayOutputStream.)
+        out  (io/data-output-stream baos)]
+    (binding [v1/*position* (atom 0)]
+      (v1/write-obj! out (mapv :id objects))
+      (doseq [{:keys [id meta blob]} objects]
+        (v1/write-uuid! out id)
+        (v1/write-obj! out meta)
+        (v1/write-stream! out (java.io.ByteArrayInputStream. ^bytes blob) (alength ^bytes blob))))
+    (io/input-stream (.toByteArray baos))))
+
+(defn- read-v1-sobjects
+  "Run the :v1/sobjects import section over `objects` with the given
+  media and thumbnail rows and file-id index already in the state."
+  [objects media thumbnails index]
+  (let [input (v1-sobjects-input objects)]
+    (db/tx-run! th/*system*
+                (fn [system]
+                  (let [cfg (assoc system
+                                   ::bfc/timestamp (ct/now)
+                                   ::bfc/input (io/data-input-stream input)
+                                   ::v1/section :v1/sobjects)]
+                    (binding [bfc/*state* (volatile! {:media media
+                                                      :thumbnails thumbnails
+                                                      :index index})
+                              v1/*position* (atom 0)]
+                      (v1/read-section cfg)))))))
+
+(defn- count-storage-objects
+  []
+  (-> (th/db-exec! ["select count(*) as n from storage_object"])
+      first
+      :n))
+
+(t/deftest import-binfile-v1-does-not-store-unreferenced-objects
+  ;; Objects that no reference uses are not persisted.
+  (let [blob   (.getBytes "unreferenced-blob" "UTF-8")
+        before (count-storage-objects)]
+    (read-v1-sobjects [{:id (uuid/random)
+                        :meta {:content-type "image/png"}
+                        :blob blob}]
+                      []
+                      []
+                      {})
+    (t/is (= before (count-storage-objects)))))
+
+(t/deftest import-binfile-v1-rejects-undefined-storage-reference
+  ;; A reference to an object that the section does not contain must be
+  ;; rejected instead of dangling.
+  (let [file-id    (uuid/random)
+        media-item {:id (uuid/random)
+                    :file-id file-id
+                    :media-id (uuid/random)}
+        out        (try
+                     (read-v1-sobjects [] [media-item] [] {file-id (uuid/random)})
+                     :no-error
+                     (catch Throwable e
+                       (or (ex-data e) (some-> (ex-cause e) ex-data))))]
+    (t/is (= :validation (:type out)))
+    (t/is (= :inconsistent-penpot-file (:code out)))))

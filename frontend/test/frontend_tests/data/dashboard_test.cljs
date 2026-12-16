@@ -16,9 +16,11 @@
    [app.main.data.websocket :as dws]
    [app.main.repo :as rp]
    [app.main.router :as rt]
+   [app.util.clipboard :as clipboard]
    [app.util.i18n :as i18n]
    [beicon.v2.core :as rx]
    [cljs.test :as t :include-macros true]
+   [cuerdas.core :as str]
    [frontend-tests.helpers.async :as async]
    [frontend-tests.helpers.mock :as mock]
    [potok.v2.core :as ptk]))
@@ -26,7 +28,7 @@
   "Runs handle-change-team-organization and returns recorded i18n/tr calls."
   [notification organization]
   (let [team-id     (uuid/next)
-        current-url (str "https://penpot.example.com/#/dashboard/recent?team-id=" team-id)
+        current-query-string (str "screen=dashboard-recent&team-id=" team-id)
         state       {:current-team-id team-id
                      :teams {team-id {:id team-id :name "Team-Apple"}}}
         event       (dcm/handle-change-team-organization
@@ -42,11 +44,11 @@
            rp/cmd! (mock/stub
                     (fn [cmd params]
                       (if (= [:check-nitrate-sso
-                              {:team-id team-id :url current-url}]
+                              {:team-id team-id   :query-string current-query-string}]
                              [cmd params])
                         (rx/of {:authorized true})
                         (rx/throw (ex-info "unexpected RPC" {:cmd cmd :params params})))))
-           rt/get-current-href (mock/stub (constantly current-url))}
+           rt/get-current-query-string (mock/stub (constantly current-query-string))}
           (await (async/observe (ptk/watch event state nil)
                                 :on-next (fn [ev]
                                            (t/is (contains? #{::ntf/show ::dtm/fetch-teams}
@@ -119,7 +121,7 @@
   (t/async done
     (let [team-id      (uuid/next)
           organization {:id (uuid/next) :name "OrgA"}
-          current-url  (str "https://penpot.example.com/#/dashboard/recent?team-id=" team-id)
+          current-query-string (str "screen=dashboard-recent&team-id=" team-id)
           redirect-url "https://idp.example.com/authorize"
           state        {:current-team-id team-id}
           event        (dcm/handle-change-team-organization
@@ -130,11 +132,11 @@
          rp/cmd! (mock/stub
                   (fn [cmd params]
                     (if (= [:check-nitrate-sso
-                            {:team-id team-id :url current-url}]
+                            {:team-id team-id   :query-string current-query-string}]
                            [cmd params])
                       (rx/of {:authorized false :redirect-uri redirect-url})
                       (rx/throw (ex-info "unexpected RPC" {:cmd cmd :params params})))))
-         rt/get-current-href (mock/stub (constantly current-url))}
+         rt/get-current-query-string (mock/stub (constantly current-query-string))}
         (fn [done']
           (->> (ptk/watch event state nil)
                (rx/reduce conj [])
@@ -151,7 +153,7 @@
   (t/async done
     (let [team-id      (uuid/next)
           organization-id       (uuid/next)
-          current-url  (str "https://penpot.example.com/#/workspace?team-id=" team-id)
+          current-query-string (str "screen=workspace&team-id=" team-id)
           redirect-url "https://idp.example.com/authorize"
           state        {:current-team-id team-id
                         :teams {team-id {:id team-id
@@ -163,11 +165,11 @@
          rp/cmd! (mock/stub
                   (fn [cmd params]
                     (if (= [:check-nitrate-sso
-                            {:team-id team-id :url current-url}]
+                            {:team-id team-id   :query-string current-query-string}]
                            [cmd params])
                       (rx/of {:authorized false :redirect-uri redirect-url})
                       (rx/throw (ex-info "unexpected RPC" {:cmd cmd :params params})))))
-         rt/get-current-href (mock/stub (constantly current-url))}
+         rt/get-current-query-string (mock/stub (constantly current-query-string))}
         (fn [done']
           (->> (ptk/watch event state nil)
                (rx/reduce conj [])
@@ -226,6 +228,47 @@
                                    :on-next #(swap! processed conj (ptk/type %))))))
     (t/is (= 1 (count (filter #{::dcm/handle-organization-change-sso} @processed))))))
 
+(defn- organization-member-role-change-events
+  "Delivers an `:organization-member-role-change` message to the dashboard
+  of a team of the organization and resolves to the events its handler
+  emits, for a profile that is team admin or not."
+  [admin?]
+  (let [team-id (uuid/next)
+        org-id  (uuid/next)
+        state   {:profile-id (uuid/next)
+                 :current-team-id team-id
+                 :teams {team-id {:id team-id
+                                  :organization {:id org-id}
+                                  :permissions {:is-admin admin?}}}}
+        stream  (rx/of (ptk/data-event ::dws/message
+                                       {:type :organization-member-role-change
+                                        :topic org-id
+                                        :organization-id org-id
+                                        :profile-id (uuid/next)
+                                        :role :editor}))
+        handled (atom [])
+        emitted (atom [])]
+    (-> (mock/with-mocks*
+          {dws/send (mock/stub identity)}
+          (await (async/observe (ptk/watch (dd/initialize team-id) state stream)
+                                :on-next #(swap! handled conj %))))
+        (.then (fn [_]
+                 (let [handler (first (filter #(= ::dd/handle-organization-member-role-change
+                                                  (ptk/type %))
+                                              @handled))]
+                   (async/observe (ptk/watch handler state nil)
+                                  :on-next #(swap! emitted conj (ptk/type %))))))
+        (.then (fn [_] @emitted)))))
+
+(t/deftest ^:async organization-member-role-change-reads-members-and-invitations-again
+  (t/is (= [::dtm/fetch-members ::dtm/fetch-invitations]
+           (await (organization-member-role-change-events true)))))
+
+(t/deftest ^:async organization-member-role-change-reads-only-members-for-non-admins
+  ;; The pending invitations are an admin only list
+  (t/is (= [::dtm/fetch-members]
+           (await (organization-member-role-change-events false)))))
+
 ;; Scenario: the user duplicates a file whose workspace still has a change
 ;; waiting to be saved. Proves: the copy is requested once the save is done,
 ;; and only then is the user told, with a warning that the copy misses what
@@ -252,7 +295,7 @@
        (t/is (= [[:wait #{file-id}] [:duplicate-file]] @calls))
        (t/is (nil? (:notification @store)) "nothing is told before the copy exists")
        (rx/push! answer {:id (uuid/next)})
-       (await (async/wait-for #(some? (:notification @store)) "the user is told"))
+       (await (async/wait-for-store store #(some? (:notification @store)) "the user is told"))
        (await (async/settle))
        (t/is (= "translated:dashboard.duplicate-unsaved-changes"
                 (get-in @store [:notification :content])))
@@ -276,7 +319,7 @@
        (await (async/wait-for #(= 1 @sent) "the copy is requested"))
        (t/is (nil? (:notification @store)))
        (rx/push! answer {:id (uuid/next)})
-       (await (async/wait-for #(some? (:notification @store)) "the user is told"))
+       (await (async/wait-for-store store #(some? (:notification @store)) "the user is told"))
        (t/is (= "translated:dashboard.success-duplicate-file"
                 (get-in @store [:notification :content])))
        (t/is (= :success (get-in @store [:notification :level])))))))
@@ -298,3 +341,51 @@
        (await (async/wait-for #(seq @errors) "the copy fails"))
        (await (async/settle))
        (t/is (nil? (:notification @store)))))))
+
+(defn- run-copy-link
+  "Runs copy-link for the workspace of a new file with `to-clipboard`
+  mocked, and returns the copied text and the resulting notification."
+  [to-clipboard]
+  (let [team-id (uuid/next)
+        file-id (uuid/next)
+        copied  (atom nil)
+        result  (atom {:router #{:workspace}})
+        event   (dd/copy-link :workspace {:team-id team-id :file-id file-id})]
+    (-> (mock/with-mocks*
+          {clipboard/to-clipboard (mock/stub (fn [text]
+                                               (reset! copied text)
+                                               (to-clipboard text)))}
+          (await (async/observe (ptk/watch event @result nil)
+                                :on-next #(swap! result (partial ptk/update %)))))
+        (.then (fn [_]
+                 {:team-id      team-id
+                  :file-id      file-id
+                  :copied       @copied
+                  :notification (:notification @result)})))))
+
+(t/deftest ^:async copy-link-copies-the-route-url-and-confirms
+  (let [{:keys [team-id file-id copied notification]}
+        (await (run-copy-link (fn [_] (js/Promise.resolve nil))))]
+    (t/is (str/includes? copied "screen=workspace"))
+    (t/is (str/includes? copied (str "team-id=" team-id)))
+    (t/is (str/includes? copied (str "file-id=" file-id)))
+    (t/is (= :success (:level notification)))
+    (t/is (= (i18n/tr "dashboard.success-copy-link") (:content notification)))))
+
+(t/deftest ^:async copy-link-reports-an-unavailable-clipboard
+  (let [{:keys [notification]}
+        (await (run-copy-link
+                (fn [_]
+                  (js/Promise.reject
+                   (js/Error. "Clipboard API is unavailable. Serve over HTTPS.")))))]
+    (t/is (= :error (:level notification)))
+    (t/is (= (i18n/tr "errors.clipboard-api-unavailable") (:content notification)))
+    (t/is (= ntf/default-timeout (:timeout notification)))))
+
+(t/deftest ^:async copy-link-reports-an-unknown-error
+  (let [{:keys [notification]}
+        (await (run-copy-link
+                (fn [_] (js/Promise.reject (js/Error. "unexpected")))))]
+    (t/is (= :error (:level notification)))
+    (t/is (= (i18n/tr "errors.generic") (:content notification)))
+    (t/is (= ntf/default-timeout (:timeout notification)))))

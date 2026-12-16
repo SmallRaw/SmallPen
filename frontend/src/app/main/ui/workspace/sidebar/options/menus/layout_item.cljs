@@ -417,6 +417,12 @@
                        :icon i/margin
                        :on-click on-type-change'}]]))
 
+(defn sizing-option
+  "Returns the sizing button to show as selected for the `sizing` value
+  of a shape. A shape without sizing behaves as fixed size."
+  [sizing]
+  (d/name (d/nilv sizing :fix)))
+
 (mf/defc element-behaviour-horizontal
   {::mf/props :obj
    ::mf/private true}
@@ -427,7 +433,7 @@
                  :two-element (or has-fill is-auto)
                  :three-element (and has-fill is-auto))}
    [:& radio-buttons
-    {:selected  (d/name value)
+    {:selected  (sizing-option value)
      :decode-fn keyword
      :on-change on-change
      :name      "flex-behaviour-h"}
@@ -461,7 +467,7 @@
                  :two-element (or has-fill is-auto)
                  :three-element (and has-fill is-auto))}
    [:& radio-buttons
-    {:selected  (d/name value)
+    {:selected  (sizing-option value)
      :decode-fn keyword
      :on-change on-change
      :name      "flex-behaviour-v"}
@@ -541,6 +547,10 @@
    [:applied-tokens [:maybe [:map-of :keyword [:maybe [:or :string [:= :multiple]]]]]]
    [:ids [::sm/vec ::sm/uuid]]])
 
+;; The sizings that take min and max sizes: a fill item is clamped by its
+;; parent layout, a board fitting its content by its own layout
+(def ^:private constrained-sizing? #{:fill :auto})
+
 (mf/defc layout-size-constraints*
   {::mf/private true
    ::mf/schema (sm/schema schema:layout-size-constraints)}
@@ -598,7 +608,7 @@
 
     [:section {:class (stl/css :advanced-options)
                :aria-label "Layout item size constraints"}
-     (when (= (:layout-item-h-sizing values) :fill)
+     (when (constrained-sizing? (:layout-item-h-sizing values))
        [:div {:class (stl/css :horizontal-fill)}
         (if token-numeric-inputs
           [:> numeric-input-wrapper*
@@ -658,7 +668,7 @@
              :value (get values :layout-item-max-w)
              :is-nillable true}]])])
 
-     (when (= v-sizing :fill)
+     (when (constrained-sizing? v-sizing)
        [:div {:class (stl/css :vertical-fill)}
         (if token-numeric-inputs
           [:> numeric-input-wrapper*
@@ -950,8 +960,8 @@
                                :ids ids
                                :on-change on-margin-change}])
 
-        (when (or (= h-sizing :fill)
-                  (= v-sizing :fill))
+        (when (or (constrained-sizing? h-sizing)
+                  (constrained-sizing? v-sizing))
           [:> layout-size-constraints* {:ids ids
                                         :values values
                                         :applied-tokens applied-tokens}])])]))

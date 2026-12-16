@@ -122,12 +122,25 @@ This will fetch the latest images. When you do <code class="language-bash">docke
     It is strongly recommended to update the Penpot version in small increments, rather than updating between two distant versions.
 </p>
 
+#### Upgrade to 2.20
+
+The backend now requires a stable master key and fails to start without one. Keep your existing `PENPOT_SECRET_KEY` when you upgrade. If you do not have a stable key, configure one before upgrading; setting a new key can invalidate existing sessions, invitations, and other tokens.
+
+Key files now remove the same Unicode whitespace in the backend, exporter, and media processor. If an existing key file contains such characters, the resulting key can change: a master key change can invalidate tokens, and a service key mismatch can break authentication. Before upgrading, review key files, configure the same key without whitespace on both sides of each service connection, and coordinate service restarts.
+
+The included Docker Compose file sets `PENPOT_SECRET_KEY` to `change-this-insecure-key`, a public and insecure value. Replace it with a random secret in every service that must share the master key. If you already use that value, changing it can invalidate existing tokens. See [Secret key configuration](/technical-guide/configuration/#secret-key) for file-based secrets, service keys, and their precedence.
+
 #### Upgrade to 2.19
 
-The Admin Console is now enabled by default, so the `enable-admin-console` flag is no longer
-needed and can be removed from `PENPOT_FLAGS`. The `penpot-admin-console` service and the
-`PENPOT_ADMIN_CONSOLE_URI` variable are now required: if you haven't set them up yet, follow
-steps 2–4 of the [2.18 upgrade](#upgrade-to-2.18).
+The Admin Console is now enabled by default, so the `enable-admin-console` flag is no longer needed and can be removed from `PENPOT_FLAGS`.
+
+The `penpot-admin-console` service and the `PENPOT_ADMIN_CONSOLE_URI` variable are part of the standard setup and are included in the official `docker-compose.yaml`. If you [upgraded to 2.18](#upgrade-to-2.18) following the guide, there is nothing else to do.
+
+If you don't want to run the Admin Console, you can disable it. Penpot keeps working as usual.
+
+1. Add `disable-admin-console` to `PENPOT_FLAGS`.
+2. Remove the `penpot-admin-console` service from your `docker-compose.yaml`, and from the `depends_on` list of `penpot-frontend`.
+3. Leave the `PENPOT_ADMIN_CONSOLE_URI` variable empty.
 
 #### Upgrade to 2.18
 

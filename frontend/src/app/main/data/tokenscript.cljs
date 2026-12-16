@@ -13,7 +13,12 @@
   numbers in pixels, colors as hex strings, composites as maps),
   `:resolved-symbol` (the tokenscript value, see
   `tokenscript.symbols`) and `:errors` (Penpot error maps, see
-  `app.main.data.workspace.tokens.errors`) added to each token."
+  `app.main.data.workspace.tokens.errors`) added to each token.
+  `resolve-sets` takes ordered token sets instead of a merged map.
+
+  Resolution is incremental: the interpreter state of the last calls is
+  kept, and a call re-resolves and converts only the tokens that changed
+  since the previous one and the tokens depending on them."
   (:require
    [app.common.data :as d]
    [app.common.logging :as l]
@@ -23,6 +28,7 @@
    [cuerdas.core :as str]
    [tokenscript.core :as tsc]
    [tokenscript.errors :as tse]
+   [tokenscript.processor :as tsp]
    [tokenscript.symbols :as sym]))
 
 ;; Value conversion -----------------------------------------------------------
@@ -37,8 +43,9 @@
   attributes and the token forms:
 
     - colors: hex strings (alpha as `#rrggbbaa`)
-    - `rem` values: pixels (16px root font size), `%` values: fractions
-    - other numbers with unit: the number
+    - `rem` values: pixels (16px root font size)
+    - other numbers with unit: the number (`120%` is 120; the types that
+      take a fraction convert it with `fraction->value`)
     - structured tokens (typography, shadows): maps with keyword keys and
       vectors
     - null: nil"
@@ -56,10 +63,7 @@
       (sym/dictionary? v) (entries->map (sym/value v))
       (sym/color? v) (color->hex-string v)
       (sym/number-with-unit? v) (let [n (sym/value v)]
-                                  (case (:unit v)
-                                    "rem" (* n 16)
-                                    "%" (/ n 100)
-                                    n))
+                                  (if (= "rem" (:unit v)) (* n 16) n))
       (sym/symbol? v) (sym/value v)
       :else v)))
 
@@ -84,6 +88,42 @@
     (sequential? v) (vec (flatten v))
     :else v))
 
+(defn- keyword->value
+  "Text case and text decoration are keywords in any letter case:
+  `Capitalize` is `capitalize`. An unknown word is kept as written."
+  [keywords v]
+  (let [k (when (string? v) (str/lower (str/trim v)))]
+    (if (contains? keywords k) k v)))
+
+(def ^:private text-case->value
+  (partial keyword->value cto/text-case-values))
+
+(def ^:private text-decoration->value
+  (partial keyword->value cto/text-decoration-values))
+
+(defn- percent?
+  [s]
+  (and (sym/number-with-unit? s) (= "%" (:unit s))))
+
+(defn- fraction->value
+  "Opacities and line heights are fractions: `50%` is `0.5`. The other
+  types take the number of a percentage, `120%` is a font size of 120.
+  Unlike Style Dictionary, tokenscript computes a percentage multiplied
+  or divided by a number as a factor: `50% * 3` is 1.5 in every type,
+  not 150."
+  [s]
+  (if (percent? s)
+    (/ (sym/value s) 100)
+    (symbol->value s)))
+
+(defn- letter-spacing->value
+  "Letter spacing has no percentages: `10%` is an error, as with Style
+  Dictionary."
+  [s]
+  (if (percent? s)
+    {:error (wte/error-with-value :error.style-dictionary/value-with-percent (sym/to-string s))}
+    {:value (symbol->value s)}))
+
 (defn- line-height->ratio
   "Line heights in pixels are stored relative to the font size. Returns
   the ratio or an error when the font size is not available."
@@ -92,7 +132,7 @@
     (if (number? font-size)
       {:value (/ (sym/value line-height) font-size)}
       {:error (wte/error-with-value :error.style-dictionary/composite-line-height-needs-font-size font-size)})
-    {:value (symbol->value line-height)}))
+    {:value (fraction->value line-height)}))
 
 (defn- typography->value
   "Converts a resolved typography composite, adjusting the fields the
@@ -102,17 +142,21 @@
   (let [value (symbol->value s)]
     (if-not (map? value)
       {:value value}
-      (let [value       (cond-> value
-                          (contains? value :font-family) (update :font-family font-family->vector)
-                          (contains? value :font-weight) (update :font-weight words->string))
-            line-height (when (and line-height-ratio (sym/token? s))
-                          (get (sym/value s) "line-height"))]
-        (if (some? line-height)
-          (let [{ratio :value error :error} (line-height->ratio line-height (:font-size value))]
-            (if error
-              {:error error}
-              {:value (assoc value :line-height ratio)}))
-          {:value value})))))
+      (let [value         (cond-> value
+                            (contains? value :font-family) (update :font-family font-family->vector)
+                            (contains? value :font-weight) (update :font-weight words->string)
+                            (contains? value :text-case) (update :text-case text-case->value)
+                            (contains? value :text-decoration) (update :text-decoration text-decoration->value))
+            fields        (when (sym/token? s) (sym/value s))
+            spacing-error (some-> (get fields "letter-spacing") letter-spacing->value :error)
+            line-height   (when-let [line-height (get fields "line-height")]
+                            (if line-height-ratio
+                              (line-height->ratio line-height (:font-size value))
+                              {:value (fraction->value line-height)}))]
+        (if-let [error (or spacing-error (:error line-height))]
+          {:error error}
+          {:value (cond-> value
+                    (some? line-height) (assoc :line-height (:value line-height)))})))))
 
 (defn- convert-value
   "Converts the resolved symbol of a token to the value shape expected by
@@ -123,9 +167,13 @@
   ([type s] (convert-value type s nil))
   ([type s {:keys [line-height-ratio] :or {line-height-ratio true}}]
    (case type
-     :typography  (typography->value s line-height-ratio)
-     :font-family {:value (font-family->vector (symbol->value s))}
-     :font-weight {:value (words->string (symbol->value s))}
+     :typography      (typography->value s line-height-ratio)
+     :font-family     {:value (font-family->vector (symbol->value s))}
+     :font-weight     {:value (words->string (symbol->value s))}
+     :text-case       {:value (text-case->value (symbol->value s))}
+     :text-decoration {:value (text-decoration->value (symbol->value s))}
+     :opacity         {:value (fraction->value s)}
+     :letter-spacing  (letter-spacing->value s)
      {:value (symbol->value s)})))
 
 (defn- convert-token-value
@@ -171,13 +219,13 @@
 
 (defn- missing-reference-of
   "Missing token name behind an issue, if the root cause is a missing
-  token."
+  token or a token without a value."
   [{:keys [code data]}]
   (case code
     :processor/token-not-found (:token-name data)
     :interpreter/unknown-reference (:reference data)
     :processor/dependency-error (let [cause (:cause data)]
-                                  (when (= :processor/token-not-found (:code cause))
+                                  (when (contains? #{:processor/token-not-found :penpot/empty-value} (:code cause))
                                     (get-in cause [:data :token-name])))
     nil))
 
@@ -186,17 +234,36 @@
   (or (= :processor/circular-dependency code)
       (= :processor/circular-dependency (get-in data [:cause :code]))))
 
+(defn- infinite-value
+  "Infinite number behind an issue, if the root cause is a value that
+  resolves to infinity."
+  [{:keys [code data] :as issue}]
+  (let [root (if (= :processor/dependency-error code)
+               (:cause data)
+               issue)]
+    (when (= :symbols/non-finite-number (:code root))
+      (case (get-in root [:data :value])
+        :infinity ##Inf
+        :-infinity ##-Inf
+        nil))))
+
 (defn- issue->error
   "Maps a tokenscript issue to a Penpot token error. The interpreter only
   reports codes and data; the messages are Penpot's. Codes without a
   message of their own are an invalid value."
   [{:keys [code data] :as issue} value]
   (cond
+    (= :penpot/empty-value code)
+    (wte/get-error-code :error.token/empty-input)
+
     (circular? issue)
     (wte/error-with-value :error.token/circular-reference nil)
 
     (missing-reference-of issue)
     (wte/error-with-value :error.style-dictionary/missing-reference [(missing-reference-of issue)])
+
+    (infinite-value issue)
+    (wte/error-with-value :error.token/number-too-large (infinite-value issue))
 
     :else
     (case code
@@ -275,26 +342,39 @@
     (mapv quote-font-family value)
     value))
 
-(defn- token->input
-  "Token data for the interpreter. Types are passed by their DTCG names,
-  which the interpreter's bundled token types validate."
-  [{:keys [type value]}]
-  (cond-> {:value (case type
-                    :font-family (quote-font-families value)
-                    :typography (cond-> value
-                                  (map? value) (d/update-when :font-family quote-font-families))
-                    value)}
-    (some? type) (assoc :type (get cto/token-type->dtcg-token-type type (name type)))))
+(defn- quote-font-weight
+  "Quotes a font weight name so tokenscript reads it as text: `black` is
+  also a color name, on its own or in `Extra black italic`. Numbers and
+  references are kept."
+  [value]
+  (if (and (string? value)
+           (contains? cto/font-weight-map (:variant (cto/parse-font-weight value))))
+    (str "\"" value "\"")
+    value))
 
-(defn- empty-value?
-  [token]
-  (nil? (:value token)))
+(defn- read-token
+  "Token reader for the interpreter: the value and the type of a Penpot
+  token. Types are passed by their DTCG names, which the interpreter's
+  bundled token types validate. A token without a value fails with
+  `:penpot/empty-value`, so the tokens referencing it fail too."
+  [{:keys [type value] token-name :name}]
+  (if (nil? value)
+    (tse/error-map :penpot/empty-value {:data {:token-name token-name}})
+    (cond-> {:value (case type
+                      :font-family (quote-font-families value)
+                      :font-weight (quote-font-weight value)
+                      :typography (cond-> value
+                                    (map? value) (-> (d/update-when :font-family quote-font-families)
+                                                     (d/update-when :font-weight quote-font-weight)))
+                      value)}
+      (some? type) (assoc :type (get cto/token-type->dtcg-token-type type (name type))))))
 
-(defn- resolved-token
-  "Adds the result of the interpreter to `token`: `:resolved-value` and
-  `:resolved-symbol` for the resolved symbol `s`, or `:errors` for its
-  `issues`, a failing conversion or a value Penpot doesn't accept."
-  [token issues s]
+(defn- write-token
+  "Token writer for the interpreter: `token` with `:resolved-value` and
+  `:resolved-symbol`, or `:errors`, from its resolved symbol `s` and its
+  `issues`. The interpreter keeps these in `:output` and runs the writer
+  only for the tokens an operation changed."
+  [token s issues]
   (if-let [errors (token-errors issues token)]
     (assoc token :errors (vec errors))
     (let [{:keys [value error]} (convert-token-value token s)]
@@ -304,57 +384,111 @@
                :resolved-value value
                :resolved-symbol s)))))
 
-(defn- resolve-tokens*
-  [tokens]
-  (let [tpoint   (ct/tpoint-ms)
-        inputs   (into {}
-                       (comp (remove (fn [[_ token]] (empty-value? token)))
-                             (map (fn [[name token]] [name (token->input token)])))
-                       tokens)
-        result   (tsc/build inputs)
-        resolved (:tokens result)
-        issues   (:issues result)
-        output   (reduce-kv
-                  (fn [acc name token]
-                    (assoc acc name
-                           (if (empty-value? token)
-                             (assoc token :errors [(wte/get-error-code :error.token/empty-input)])
-                             (resolved-token token (get issues name) (get resolved name)))))
-                  {}
-                  tokens)]
-    (l/dbg :hint "tokenscript/resolve-tokens" :elapsed (tpoint))
-    output))
+(defn- resolve-sets*
+  "Resolves `sets` starting from `prev`, the previous resolution (nil for
+  the first). The sets go to the interpreter as they are, with
+  `read-token` and `write-token`; it merges them, and from `prev` it
+  looks only into the sets that are not the same objects, re-resolves
+  only what changed and writes only those tokens into its `:output`."
+  [sets prev]
+  (let [tpoint (ct/tpoint-ms)
+        result (if prev
+                 (tsp/set-sets (:state prev) sets)
+                 (tsc/build sets {:token-reader read-token :token-writer write-token}))]
+    (l/dbg :hint "tokenscript/resolve-sets" :elapsed (tpoint) :changed (count (:changed result)))
+    {:sets sets
+     :state (:state result)
+     :output (:output result)}))
 
-;; Several components resolve the same token maps on every change (the
-;; sidebar, the forms and the propagation each compute the active tokens
-;; separately), so the results of the last few maps are kept. Entries are
-;; matched by identity first and by equality second: comparing two maps
-;; of a few hundred tokens is far cheaper than resolving them again.
+;; Several components resolve the same sets on every change (the sidebar,
+;; the forms and the propagation each compute the active tokens
+;; separately), and a form resolves a new map on every keystroke. The last
+;; few resolutions are kept with their interpreter state: sets that are the
+;; same objects as an entry's return its output, others are resolved from
+;; the most recent entry, which re-resolves only what changed. The entries
+;; are values, so a preview resolved from an entry leaves it as it is.
 (def ^:private cache-size 8)
 
-(defonce ^:private results-cache (volatile! []))
+(defonce ^:private cache (volatile! []))
 
-(defn- cached-result
-  [tokens]
-  (let [entries @results-cache]
-    (or (some (fn [[t result]] (when (identical? t tokens) result)) entries)
-        (some (fn [[t result]] (when (= t tokens) result)) entries))))
+(defn- same-sets?
+  "Whether `a` and `b` hold the same set keys and the same tokens maps by
+  identity, the common case of a repeated call."
+  [a b]
+  (or (identical? a b)
+      (and (= (count a) (count b))
+           (every? true? (map (fn [[ka ta] [kb tb]] (and (= ka kb) (identical? ta tb))) a b)))))
 
-(defn- remember-result
-  [tokens result]
-  (vswap! results-cache (fn [entries] (vec (take cache-size (cons [tokens result] entries))))))
+(defn- cached-entry
+  [sets]
+  (some #(when (same-sets? (:sets %) sets) %) @cache))
+
+(defn- remember
+  "Puts `entry` first, dropping the oldest beyond `cache-size`."
+  [entry]
+  (vswap! cache (fn [entries]
+                  (into [entry]
+                        (comp (remove #(identical? % entry)) (take (dec cache-size)))
+                        entries)))
+  entry)
+
+(defn- base-entry
+  "Entry to resolve `sets` from: the most recent one with the same set ids
+  in the same order, so that only the changed sets are looked into, else
+  the most recent one sharing a set id. Nil when none does: resolving
+  from an unrelated state costs more than building from scratch."
+  [sets]
+  (let [entries @cache
+        ids (mapv first sets)
+        id-set (set ids)]
+    (or (some #(when (= ids (mapv first (:sets %))) %) entries)
+        (some #(when (some (fn [[k]] (contains? id-set k)) (:sets %)) %) entries))))
+
+(defn resolve-sets
+  "Resolves the ordered token `sets`, `[[set-id tokens] ..]`, where `tokens`
+  maps token names to tokens and a name defined by several sets is taken
+  from the last one (see `cfo/get-active-token-sets`). Returns a map of the
+  names to their tokens with `:resolved-value` and `:resolved-symbol`, or
+  `:errors`, added.
+
+  Resolutions are incremental: the interpreter state of the last few
+  calls is kept. A call looks only into the sets that are not the same
+  objects as before, re-resolves the tokens in them that are not the same
+  objects and the tokens referencing them, and converts only those. Every
+  other entry of the output is the previous object."
+  [sets]
+  (:output (remember (or (cached-entry sets)
+                         (resolve-sets* sets (base-entry sets))))))
 
 (defn resolve-tokens
-  "Resolves `tokens` (a map of token name to token). Returns the tokens
-  with `:resolved-value` or `:errors` added."
+  "Resolves `tokens` (a map of token name to token), as one set. Returns
+  the tokens with `:resolved-value` or `:errors` added. See `resolve-sets`."
   [tokens]
-  (or (cached-result tokens)
-      (let [result (resolve-tokens* tokens)]
-        (remember-result tokens result)
-        result)))
+  (if (empty? tokens)
+    {}
+    (resolve-sets [[nil tokens]])))
 
-(defn resolve-token
-  "Resolves `token` against `tokens` (the token replaces any token with
-  the same name). Returns the resolved token."
-  [tokens token]
-  (get (resolve-tokens (assoc tokens (:name token) token)) (:name token)))
+;; A form resolves a draft on every keystroke. The last draft resolution is
+;; kept apart from the cache above, so that typing does not push out the
+;; resolutions the sidebar and the propagation reuse.
+(defonce ^:private draft-cache (volatile! nil))
+
+(defn resolve-draft
+  "Resolves `draft`, a token being edited in a form, on top of `sets` (see
+  `cfo/get-token-sets-for-edit`): it goes in a set of its own after them.
+  Called on every keystroke with the same `sets`, it re-resolves only the
+  draft and the tokens referencing it. Returns the resolved draft."
+  [sets draft]
+  (let [sets  (conj (vec sets) [::draft {(:name draft) draft}])
+        prev  @draft-cache
+        entry (cond
+                (and prev (same-sets? (:sets prev) sets))
+                prev
+
+                (and prev (= (mapv first (:sets prev)) (mapv first sets)))
+                (resolve-sets* sets prev)
+
+                :else
+                (resolve-sets* sets (or (cached-entry (pop sets)) (base-entry sets))))]
+    (vreset! draft-cache entry)
+    (get (:output entry) (:name draft))))

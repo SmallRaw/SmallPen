@@ -7,6 +7,7 @@
 (ns frontend-tests.worker.exports-test
   (:require
    [app.common.uuid :as uuid]
+   [app.worker.exports :as wexports]
    [app.worker.wasm :as wwasm]
    [beicon.v2.core :as rx]
    [cljs.test :as t :include-macros true]
@@ -47,6 +48,36 @@
               :b-end]
              @order)
           "job B starts only after job A has finished")))
+
+(t/deftest ^:async submit-survives-a-job-that-throws
+  (let [result (atom nil)]
+    (await
+     (js/Promise.
+      (fn [resolve reject]
+        (let [timer (js/setTimeout
+                     #(reject (js/Error. "submit queue timed out"))
+                     2000)]
+          (rx/sub! (wwasm/submit #(throw (js/Error. "boom")))
+                   (fn [_])
+                   (fn [cause]
+                     (swap! result assoc :failed (ex-message cause))))
+          (wwasm/submit
+           (fn []
+             (swap! result assoc :next-ran true)
+             (rx/finalize (fn []
+                            (js/clearTimeout timer)
+                            (resolve nil))
+                          (rx/empty))))))))
+    (t/is (= {:failed "boom" :next-ran true} @result)
+          "the throwing job errors its own bus and the next job still runs")))
+
+(t/deftest single-export-filename-does-not-repeat-suffix
+  (t/is (= "Ellipseabc.svg"
+           (wexports/local-export-filename
+            :single {:name "Ellipseabc" :suffix "abc" :type :svg} nil)))
+  (t/is (= "Ellipse.png"
+           (wexports/local-export-filename
+            :single {:name "Ellipse" :suffix nil :type :png} nil))))
 
 (t/deftest cancel-job-is-visible-to-cancelled
   (let [job-id (uuid/next)]

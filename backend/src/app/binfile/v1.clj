@@ -397,6 +397,11 @@
 
 (defmethod write-section :v1/sobjects
   [{:keys [::output] :as cfg}]
+  ;; NOTE: unlike the v3 exporter, the legacy exporter writes the objects
+  ;; as collected, without resolving references: no twin reuse, no alias
+  ;; copies and no deleted-object reads. Reference resolution lives only
+  ;; in v3; keep it that way (this format is exercised by tests, production
+  ;; exports through `bf.v3/export-files!`).
   (let [sids    (-> bfc/*state* deref :sids)
         storage (sto/resolve cfg)]
 
@@ -482,9 +487,11 @@
         (bfm/apply-pending-migrations! cfg)
 
         ;; Knowing that the ids of the created files are in index,
-        ;; just lookup them and return them in the same shape as v3.
+        ;; just lookup them and return them in the same shape as v3. The
+        ;; metadata of an old package may repeat a file id, so the answer
+        ;; carries one id per imported file.
         (let [files (-> bfc/*state* deref :files)]
-          {:file-ids (into [] (keep #(get-in @bfc/*state* [:index %])) files)})))))
+          {:file-ids (into [] (comp (keep #(get-in @bfc/*state* [:index %])) (distinct)) files)})))))
 
 (defmethod read-import :v1
   [options]
@@ -510,89 +517,114 @@
 
 (defmethod read-section :v1/files
   [{:keys [::bfc/input ::bfc/project-id ::bfc/name] :as system}]
-  (doseq [[idx expected-file-id] (d/enumerate (-> bfc/*state* deref :files))]
-    (let [file       (read-obj! input)
-          media      (read-obj! input)
+  (let [imported (volatile! #{})]
+    (doseq [[idx expected-file-id] (d/enumerate (-> bfc/*state* deref :files))]
+      (let [file    (read-obj! input)
+            media   (read-obj! input)
+            file-id (:id file)]
 
-          file-id    (:id file)
-          file-id'   (bfc/lookup-index file-id)
+        (when (not= file-id expected-file-id)
+          (ex/raise :type :validation
+                    :code :inconsistent-penpot-file
+                    :found-id file-id
+                    :expected-id expected-file-id
+                    :hint "the penpot file seems corrupt, found unexpected uuid (file-id)"))
 
-          file       (bfc/clean-file-features file)
-          thumbnails (:thumbnails file)]
+        (if (contains? @imported file-id)
+          ;; Old exports could repeat a file id in the metadata (the file was
+          ;; also one of its own libraries). The entry is read above to keep
+          ;; the stream in sync, but the file is imported only once.
+          (l/warn :hint "ignoring repeated file entry"
+                  :file-id (str file-id)
+                  ::l/sync? true)
 
-      (when (not= file-id expected-file-id)
-        (ex/raise :type :validation
-                  :code :inconsistent-penpot-file
-                  :found-id file-id
-                  :expected-id expected-file-id
-                  :hint "the penpot file seems corrupt, found unexpected uuid (file-id)"))
+          (let [file-id'   (bfc/lookup-index file-id)
+                file       (bfc/clean-file-features file)
+                thumbnails (:thumbnails file)]
 
-      (l/dbg :hint "processing file"
-             :id (str file-id)
-             :features (:features file)
-             :version (-> file :data :version)
-             :media (count media)
-             :thumbnails (count thumbnails)
-             ::l/sync? true)
+            (vswap! imported conj file-id)
 
-      (when (seq thumbnails)
-        (let [thumbnails (remap-thumbnails thumbnails file-id')]
-          (l/dbg :hint "updated index with thumbnails"
-                 :total (count thumbnails)
-                 ::l/sync? true)
-          (vswap! bfc/*state* update :thumbnails bfc/into-vec thumbnails)))
+            (l/dbg :hint "processing file"
+                   :id (str file-id)
+                   :features (:features file)
+                   :version (-> file :data :version)
+                   :media (count media)
+                   :thumbnails (count thumbnails)
+                   ::l/sync? true)
 
-      (when (seq media)
-        ;; Update index with media
-        (l/dbg :hint "update index with media" :total (count media) ::l/sync? true)
-        (vswap! bfc/*state* update :index bfc/update-index (map :id media))
+            (when (seq thumbnails)
+              (let [thumbnails (remap-thumbnails thumbnails file-id')]
+                (l/dbg :hint "updated index with thumbnails"
+                       :total (count thumbnails)
+                       ::l/sync? true)
+                (vswap! bfc/*state* update :thumbnails bfc/into-vec thumbnails)))
 
-        ;; Store file media for later insertion
-        (l/dbg :hint "update media references" ::l/sync? true)
-        (vswap! bfc/*state* update :media into (map #(update % :id bfc/lookup-index)) media))
+            (when (seq media)
+              ;; Update index with media
+              (l/dbg :hint "update index with media" :total (count media) ::l/sync? true)
+              (vswap! bfc/*state* update :index bfc/update-index (map :id media))
 
-      (let [file (-> file
-                     (assoc :id file-id')
-                     (cond-> (and (= idx 0) (some? name))
-                       (assoc :name name))
-                     (assoc :project-id project-id)
-                     (dissoc :thumbnails))
-            file  (bfc/process-file system file)]
+              ;; Store file media for later insertion
+              (l/dbg :hint "update media references" ::l/sync? true)
+              (vswap! bfc/*state* update :media into (map #(update % :id bfc/lookup-index)) media))
 
-        ;; All features that are enabled and requires explicit migration are
-        ;; added to the state for a posterior migration step.
-        (doseq [feature (-> (::bfc/features system)
-                            (set/difference cfeat/no-migration-features)
-                            (set/difference (:features file)))]
-          (vswap! bfc/*state* update :pending-to-migrate (fnil conj []) [feature file-id']))
+            (let [file (-> file
+                           (assoc :id file-id')
+                           (cond-> (and (= idx 0) (some? name))
+                             (assoc :name name))
+                           (assoc :project-id project-id)
+                           (dissoc :thumbnails))
+                  file (bfc/process-file system file)]
 
-        (l/dbg :hint "create file" :id (str file-id') ::l/sync? true)
-        (bfc/save-file! system file ::db/return-keys false)
+              ;; All features that are enabled and requires explicit migration
+              ;; are added to the state for a posterior migration step.
+              (doseq [feature (-> (::bfc/features system)
+                                  (set/difference cfeat/no-migration-features)
+                                  (set/difference (:features file)))]
+                (vswap! bfc/*state* update :pending-to-migrate (fnil conj []) [feature file-id']))
 
-        file-id'))))
+              (l/dbg :hint "create file" :id (str file-id') ::l/sync? true)
+              (bfc/save-file! system file ::db/return-keys false)
+
+              file-id')))))))
 
 (defmethod read-section :v1/rels
-  [{:keys [::db/conn ::bfc/input ::bfc/timestamp]}]
-  (let [rels (read-obj! input)
+  [{:keys [::db/conn ::bfc/input ::bfc/timestamp] :as cfg}]
+  (let [rels (->> (read-obj! input)
+                  (sort-by (fn [{:keys [file-id library-file-id]}]
+                             [(str file-id) (str library-file-id)])))
         ids  (into #{} (-> bfc/*state* deref :files))]
-    ;; Insert all file relations
     (doseq [{:keys [library-file-id] :as rel} rels]
       (let [rel (-> rel
                     (update :file-id bfc/lookup-index)
                     (update :library-file-id bfc/lookup-index))]
 
         (if (contains? ids library-file-id)
-          (do
-            (l/dbg :hint "create file library link"
-                   :file-id (:file-id rel)
-                   :lib-id (:library-file-id rel)
-                   ::l/sync? true)
-            (let [rel-params (dissoc rel :synced-at)]
-              (db/insert! conn :file-library-rel rel-params)
-              (bfc/upsert-file-library-sync! conn {:file-id (:file-id rel-params)
-                                                   :library-file-id (:library-file-id rel-params)
-                                                   :synced-at (or (:synced-at rel)
-                                                                  timestamp)})))
+          (case (bfc/library-link-status cfg (:file-id rel) (:library-file-id rel))
+            :self-link
+            (l/warn :hint "ignoring self-referencing library link"
+                    :file-id (:file-id rel)
+                    :lib-id (:library-file-id rel)
+                    ::l/sync? true)
+
+            :circular
+            (l/warn :hint "ignoring circular library link"
+                    :file-id (:file-id rel)
+                    :lib-id (:library-file-id rel)
+                    ::l/sync? true)
+
+            :ok
+            (do
+              (l/dbg :hint "create file library link"
+                     :file-id (:file-id rel)
+                     :lib-id (:library-file-id rel)
+                     ::l/sync? true)
+              (let [rel-params (dissoc rel :synced-at)]
+                (db/insert! conn :file-library-rel rel-params)
+                (bfc/upsert-file-library-sync! conn {:file-id (:file-id rel-params)
+                                                     :library-file-id (:library-file-id rel-params)
+                                                     :synced-at (or (:synced-at rel)
+                                                                    timestamp)}))))
 
           (l/warn :hint "ignoring file library link"
                   :file-id (:file-id rel)
@@ -601,9 +633,15 @@
 
 (defmethod read-section :v1/sobjects
   [{:keys [::db/conn ::bfc/input ::bfc/timestamp] :as cfg}]
-  (let [storage (sto/resolve cfg)
-        ids     (read-obj! input)
-        thumb?  (into #{} (map :media-id) (:thumbnails @bfc/*state*))]
+  (let [storage    (sto/resolve cfg)
+        ids        (read-obj! input)
+
+        ;; The bucket of every object is decided by the reference that uses
+        ;; it: an object shared by references of different buckets is stored
+        ;; once per bucket.
+        references (-> {}
+                       (bfc/collect-storage-references :media (:media @bfc/*state*))
+                       (bfc/collect-storage-references :thumbnail (:thumbnails @bfc/*state*)))]
 
     (doseq [expected-storage-id ids]
       (let [id    (read-uuid! input)
@@ -627,28 +665,30 @@
                                       {:keys [bytes size]} (bfc/sanitize-imported-svg mdata raw)]
                                   [bytes size])
                                 [resource size])
-              hash            (sto/calculate-hash resource)
-              content         (-> (sto/content resource size)
-                                  (sto/wrap-with-hash hash))
+              buckets         (get references id)]
 
-              params          (-> mdata
+          ;; Objects that no reference uses are not persisted.
+          (when (seq buckets)
+            (let [hash    (sto/calculate-hash resource)
+                  content (-> (sto/content resource size)
+                              (sto/wrap-with-hash hash))]
+
+              (doseq [bucket buckets]
+                (let [params  (-> mdata
+                                  (assoc :bucket bucket)
                                   (assoc ::sto/content content)
                                   (assoc ::sto/deduplicate? true)
                                   (assoc ::sto/touched-at timestamp))
 
-              params          (if (thumb? id)
-                                (assoc params :bucket "file-object-thumbnail")
-                                (assoc params :bucket "file-media-object"))
+                      sobject (sto/put-object! storage params)]
 
-              sobject         (sto/put-object! storage params)]
+                  (l/dbg :hint "persisted storage object"
+                         :old-id (str id)
+                         :new-id (str (:id sobject))
+                         :bucket bucket
+                         ::l/sync? true)
 
-          (l/dbg :hint "persisted storage object"
-                 :old-id (str id)
-                 :new-id (str (:id sobject))
-                 :is-thumbnail (boolean (thumb? id))
-                 ::l/sync? true)
-
-          (vswap! bfc/*state* update :index assoc id (:id sobject)))))
+                  (vswap! bfc/*state* bfc/assoc-storage-id id bucket (:id sobject)))))))))
 
     (doseq [item (:media @bfc/*state*)]
       (l/dbg :hint "inserting file media object"
@@ -662,11 +702,10 @@
           (db/insert! conn :file-media-object
                       (-> item
                           (assoc :file-id file-id)
-                          (d/update-when :media-id bfc/lookup-index)
-                          (d/update-when :thumbnail-id bfc/lookup-index))))))
+                          (bfc/resolve-storage-row :media))))))
 
     (doseq [item (:thumbnails @bfc/*state*)]
-      (let [item (update item :media-id bfc/lookup-index)]
+      (let [item (bfc/resolve-storage-row item :thumbnail)]
         (l/dbg :hint "inserting file object thumbnail"
                :file-id (str (:file-id item))
                :media-id (str (:media-id item))

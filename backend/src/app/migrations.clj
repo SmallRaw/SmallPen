@@ -531,14 +531,32 @@
    {:name "0156-reset-pg-storage-defaults"
     :fn (mg/resource "app/migrations/sql/0156-reset-pg-storage-defaults.sql")}
 
-   {:name "0157-add-audit-log-pending-table"
-    :fn (mg/resource "app/migrations/sql/0157-add-audit-log-pending-table.sql")}
-
    {:name "0157-migrate-legacy-file-data"
     :fn (mg/resource "app/migrations/sql/0157-migrate-legacy-file-data.sql")}
 
    {:name "0158-del-forbidden-file-library-rels"
-    :fn (mg/resource "app/migrations/sql/0158-del-forbidden-file-library-rels.sql")}])
+    :fn (mg/resource "app/migrations/sql/0158-del-forbidden-file-library-rels.sql")}
+
+   {:name "0158-partition-file-change"
+    :fn (mg/resource "app/migrations/sql/0158-partition-file-change.sql")}
+
+   {:name "0159-add-file-data-storage-object-id"
+    :fn (mg/resource "app/migrations/sql/0159-add-file-data-storage-object-id.sql")}
+
+   {:name "0159-consumer-generalization"
+    :fn (mg/resource "app/migrations/sql/0159-consumer-generalization.sql")}
+
+   {:name "0160-add-profile-delete-indexes"
+    :fn (mg/resource "app/migrations/sql/0160-add-profile-delete-indexes.sql")}
+
+   {:name "0161-mod-file-table-cleanup"
+    :fn (mg/resource "app/migrations/sql/0161-mod-file-table-cleanup.sql")}
+
+   {:name "0162-mod-storage-object-fillfactor"
+    :fn (mg/resource "app/migrations/sql/0162-mod-storage-object-fillfactor.sql")}
+
+   {:name "0160-add-team-invitation-org-role"
+    :fn (mg/resource "app/migrations/sql/0160-add-team-invitation-org-role.sql")}])
 
 (defn apply-migrations!
   [pool name migrations]

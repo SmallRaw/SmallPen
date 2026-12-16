@@ -423,6 +423,8 @@
   (sm/lazy-validator schema:snapshots-per-file))
 
 (def ^:private sql:get-snapshots-per-file
+  ;; A version is told apart by its label, and the partial index with the same
+  ;; predicate answers the count without touching the table.
   "SELECT count(*) AS total
      FROM file_change AS fc
     WHERE fc.file_id = ?
@@ -454,11 +456,16 @@
   (sm/lazy-validator schema:snapshots-per-team))
 
 (def ^:private sql:get-snapshots-per-team
+  ;; The files of the team are resolved first, so the count filters by
+  ;; `file_id`: the planner can prune the partitions of `file_change` when it
+  ;; chooses an index scan (with a sequential scan it reads all of them). A
+  ;; version is told apart by its label.
   "SELECT count(*) AS total
      FROM file_change AS fc
-     JOIN file AS f ON (f.id = fc.file_id)
-     JOIN project AS p ON (p.id = f.project_id)
-    WHERE p.team_id = ?
+    WHERE fc.file_id = ANY (SELECT f.id
+                              FROM file AS f
+                              JOIN project AS p ON (p.id = f.project_id)
+                             WHERE p.team_id = ?)
       AND fc.created_by = 'user'
       AND fc.deleted_at IS NULL
       AND fc.label IS NOT NULL")
@@ -535,9 +542,17 @@
 
 (def ^:private sql:get-upload-sessions-per-profile
   "SELECT count(*) AS total
-     FROM upload_session
-    WHERE profile_id = ?
-      AND deleted_at IS NULL")
+     FROM upload_session AS us
+    WHERE us.profile_id = ?
+      AND us.deleted_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1
+            FROM job AS j
+           WHERE j.profile_id = us.profile_id
+             AND j.tenant = ?
+             AND j.name = 'import-binfile'
+             AND j.status IN ('new', 'scheduled', 'running', 'retry')
+             AND j.params->>'upload-id' = us.id::text)")
 
 (defmethod check-quote ::upload-sessions-per-profile
   [{:keys [::profile-id ::target] :as cfg}]
@@ -545,7 +560,7 @@
   (-> cfg
       (assoc ::default (cf/get :quotes-upload-sessions-per-profile Integer/MAX_VALUE))
       (assoc ::quote-sql [sql:get-quotes-1 target profile-id])
-      (assoc ::count-sql [sql:get-upload-sessions-per-profile profile-id])
+      (assoc ::count-sql [sql:get-upload-sessions-per-profile profile-id (cf/get :tenant)])
       (generic-check!)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
