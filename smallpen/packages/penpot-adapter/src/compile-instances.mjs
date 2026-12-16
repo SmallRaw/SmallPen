@@ -653,7 +653,16 @@ function sameNodeField(field, current, value) {
 export function compileInstanceLinks(snapshot, changes) {
   const operations = [];
   const affected = new Set();
+  // A save may contain detach, undo and redo. Only materialize the final
+  // link, keeping the original overrides when the link ends where it began.
+  const links = new Map();
   for (const change of changes) {
+    if (normalizeType(change?.type) !== "mod-obj" || !Array.isArray(change.operations)) continue;
+    const attrs = new Set(change.operations.filter((op) => normalizeType(op?.type) === "set")
+      .map((op) => normalizeType(op.attr)));
+    if (attrs.has("component-id") && attrs.has("component-root")) links.set(change.id, change);
+  }
+  for (const change of links.values()) {
     if (normalizeType(change?.type) !== "mod-obj" || !Array.isArray(change.operations)) continue;
     const fields = Object.fromEntries(change.operations.filter((op) => normalizeType(op?.type) === "set")
       .map((op) => [normalizeType(op.attr), op.val]));
@@ -665,8 +674,20 @@ export function compileInstanceLinks(snapshot, changes) {
     const nodes = presentationNodes(snapshot, page);
     const current = nodes?.[nodeId];
     if (!current) continue;
+    const lastSource = domainInstanceSource(snapshot, fields);
+    if (current.instance && lastSource &&
+        sameJsonValue(current.instance.component, lastSource.component) &&
+        sameJsonValue(current.instance.variant ?? {}, lastSource.variant.selection ?? {})) {
+      const projected = projectedSnapshotNodes(snapshot, page);
+      const mark = (id) => {
+        affected.add(id);
+        for (const child of projected[id]?.children ?? []) mark(child);
+      };
+      mark(nodeId);
+      continue;
+    }
     const detach = current.instance && fields["component-root"] == null && fields["component-id"] == null;
-    const source = current.type === "FRAME" && domainInstanceSource(snapshot, fields);
+    const source = current.type === "FRAME" && lastSource;
     if (!detach && !source) continue;
     const parent = Object.values(nodes).find((node) => node.children?.includes(nodeId));
     if (!parent) continue;
@@ -730,5 +751,5 @@ export function compileInstanceLinks(snapshot, changes) {
       !["component-file", "component-id", "component-root", "shape-ref", "touched"].includes(normalizeType(op.attr)));
     return edits.length ? [{ ...change, operations: edits }] : [];
   });
-  return { changes: remaining, operations };
+  return { changes: remaining, operations, accepted: true };
 }

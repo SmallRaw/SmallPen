@@ -289,7 +289,7 @@ test("a restored or pasted shape keeps the attributes Penpot sends with it", asy
   assert.equal(Object.hasOwn(node, "opacity"), false);
 });
 
-test("mod-page clears a background, drops a cleared Token link and refuses a new one", async () => {
+test("mod-page clears a background, binds and unbinds its color Token", async () => {
   const snapshot = await roundtrip();
   const page = (extra) => ({
     changes: [{ id: pageId(snapshot), type: "mod-page", ...extra }],
@@ -309,14 +309,12 @@ test("mod-page clears a background, drops a cleared Token link and refuses a new
   assert.equal(Object.hasOwn(presentation(undone.snapshot), "background"), false);
   const detached = await commit(snapshot, page({ "background-token": null }));
   assert.deepEqual(detached.batch.operations, []);
-  assert.throws(
-    () =>
-      compilePenpotChanges(snapshot, {
-        ...page({ background: "#ff0000", "background-token": "color.bg" }),
-        commitId: "token",
-      }),
-    (error) => error.code === "unsupported_penpot_page_attribute",
-  );
+  const linked = await commit(snapshot, page({ background: "#ff0000", "background-token": "color.bg" }));
+  assert.equal(linked.snapshot.runtime.canvases[0].settings["background-token"], "color.bg");
+  const unlinked = await commit(linked.snapshot, {
+    changes: [{ id: pageId(linked.snapshot), type: "mod-page", "background-token": null }],
+  });
+  assert.equal(unlinked.snapshot.runtime.canvases[0].settings, undefined);
 });
 
 test("a mod-obj that only clears Component metadata is an accepted no-op", async () => {
@@ -394,4 +392,23 @@ test("an edit of a projected instance child that no override holds fails explici
       }),
     (error) => error.code === "component_instance_override_unsupported",
   );
+});
+
+test("flatten, restore and assign in the same save keep the last type and properties", async () => {
+  const before = await roundtrip();
+  const box = (ops) => modObj(before, "node_rectangle", ops);
+  const set = (attr, val) => ({ type: "set", attr, val });
+  const { snapshot } = await commit(before, { changes: [
+    box([set("type", "path"), set("content", [
+      { command: "move-to", params: { x: 0, y: 0 } },
+      { command: "line-to", params: { x: 40, y: 30 } },
+    ])]),
+    box([set("content", null), set("type", "rect")]),
+    box([{ type: "assign", value: { opacity: 0.75, hidden: true } }]),
+  ] });
+  const rectangle = desktopNodes(snapshot).node_rectangle;
+  assert.equal(rectangle.type, "RECTANGLE");
+  assert.equal(rectangle.pathData, undefined);
+  assert.equal(rectangle.opacity, 0.75);
+  assert.equal(rectangle.visible, false);
 });

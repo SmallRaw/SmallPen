@@ -196,20 +196,21 @@
 (defn project-located-components
   [snapshot components]
   (into {}
-        (map (fn [[component-id {:keys [mainNodeId name path
+        (map (fn [[component-id {:keys [annotation mainNodeId name path
                                         presentationId screenId]}]]
                (let [cmp-id (runtime-id snapshot :components component-id)]
                  [cmp-id
-                  {:id cmp-id
-                   :name name
-                   :path path
-                   :main-instance-id (runtime-id snapshot
-                                                 :nodes
-                                                 screenId
-                                                 presentationId
-                                                 mainNodeId)
-                   :main-instance-page (runtime-id snapshot
-                                                   :pages
-                                                   screenId
-                                                   presentationId)}])))
+                  (cond-> {:id cmp-id
+                           :name name
+                           :path path
+                           :main-instance-id (runtime-id snapshot
+                                                         :nodes
+                                                         screenId
+                                                         presentationId
+                                                         mainNodeId)
+                           :main-instance-page (runtime-id snapshot
+                                                           :pages
+                                                           screenId
+                                                           presentationId)}
+                    (some? annotation) (assoc :annotation annotation))])))
         components))

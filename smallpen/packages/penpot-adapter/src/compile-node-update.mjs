@@ -12,6 +12,7 @@ import { compileMediaReference } from "./compile-paint.mjs";
 import { compileAttribute } from "./compile-attributes.mjs";
 import {
   canonicalNumber,
+  compileTokenValues,
   isRecord,
   normalizeType,
   PENPOT_ATTRIBUTES,
@@ -163,13 +164,16 @@ export function compileNodeUpdate(
   const target = change.operations.findLast((item) =>
     normalizeType(item?.type) === "set" && normalizeType(item.attr) === "type");
   const targetType = target ? canonicalNodeType(target.val) : operation.changes.type ?? node.type;
-  if (target && targetType !== node.type) {
-    if (targetType !== "PATH" && node.type !== "PATH") {
+  const previousType = operation.changes.type ?? node.type;
+  if (target && targetType !== previousType) {
+    if (targetType !== "PATH" && previousType !== "PATH") {
       fail("invalid_shape_conversion", "Only flattening a shape or restoring its source is supported");
     }
-    operation.changes.type = targetType;
+    if (targetType === node.type) delete operation.changes.type;
+    else operation.changes.type = targetType;
     for (const field of ["pathData", "fillRule", "cornerRadius", "bool-type", "masked-group", "text", "textStyle", "textBlocks", "growType", "mediaRef"]) {
-      if (Object.hasOwn(node, field)) operation.changes[field] = null;
+      if (targetType !== node.type && Object.hasOwn(node, field)) operation.changes[field] = null;
+      else delete operation.changes[field];
     }
   }
   const instanceChild = updateState.instanceChild;
@@ -186,6 +190,10 @@ export function compileNodeUpdate(
         "unsupported_penpot_operation",
         `Phase 0 cannot compile Penpot operation: ${String(item?.type)}`,
       );
+    }
+    if (itemType === "set-token-values") {
+      compileTokenValues(operation, item, node);
+      continue;
     }
     if (itemType === "set-remote-synced") {
       // Penpot's mark for copies synced from a remote library. SmallPen

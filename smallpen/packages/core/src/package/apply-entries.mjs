@@ -406,3 +406,58 @@ export function applySetTokenValue(snapshot, operation, inverseOperations) {
   location.definition.value = structuredClone(operation.value);
   return { affectedIds: [location.token.id], entries: [location.entry] };
 }
+
+// A main can live on a design page. Keep its metadata and the frame type
+// together so an inverse operation restores both in one step.
+export function applyPageComponent(snapshot, operation, inverseOperations) {
+  const { componentId, component } = operation;
+  stableId(componentId, "cmp_", "invalid_component_id", "componentId");
+  const entries = snapshot.manifest.entries;
+  const key = entries.components.find((entry) => snapshot.entries[entry].id === componentId) ??
+    `components/${componentId}.json`;
+  const before = snapshot.entries[key];
+  if (before && before.id !== componentId || before?.componentSets || (!before && !component)) {
+    fail("invalid_component_main", "Unknown page component or conflicting entry");
+  }
+  const target = component ?? before;
+  const screen = entries.screens.find((entry) => snapshot.entries[entry].id === target.screenId);
+  const page = snapshot.entries[screen]?.presentations.find(({ id }) => id === target.presentationId);
+  const node = page?.nodes[target.mainNodeId];
+  if (!node || (before ? node.componentId !== componentId : node.type !== "FRAME")) {
+    fail("invalid_component_main", "Select a frame on the component's page");
+  }
+  inverseOperations.unshift({ type: operation.type, componentId, ...(before && { component: structuredClone(before) }) });
+  if (component) {
+    if (!before) entries.components.push(key);
+    snapshot.entries[key] = { ...component, id: componentId };
+    node.type = "COMPONENT";
+    node.componentId = componentId;
+  } else {
+    entries.components.splice(entries.components.indexOf(key), 1);
+    delete snapshot.entries[key];
+    node.type = "FRAME";
+    delete node.componentId;
+  }
+  return { entries: ["manifest.json", key, screen], affectedIds: [componentId, node.id] };
+}
+
+export function applyCopySource(snapshot, operation, inverseOperations) {
+  const { nodeId, presentationId, screenId, componentId, sourceNodeId } = operation;
+  const screen = snapshot.manifest.entries.screens.find((entry) => snapshot.entries[entry].id === screenId);
+  const page = snapshot.entries[screen]?.presentations.find(({ id }) => id === presentationId);
+  const node = page?.nodes[nodeId];
+  if (!node || node.instance || node.type === "COMPONENT" || (componentId && (!sourceNodeId ||
+      !["FRAME", "INSTANCE"].includes(node.type)))) {
+    fail("invalid_component_source", "Expected a local component copy or a detached shape");
+  }
+  const undo = { type: operation.type, nodeId, screenId, presentationId };
+  for (const key of ["sourceNodeId", "componentId"]) {
+    if (node[key] !== undefined) undo[key] = node[key];
+    if (operation[key] == null) delete node[key];
+    else node[key] = operation[key];
+  }
+  if (componentId) node.type = "INSTANCE";
+  else if (node.type === "INSTANCE") node.type = "FRAME";
+  inverseOperations.unshift(undo);
+  return { entries: [screen], affectedIds: [nodeId] };
+}

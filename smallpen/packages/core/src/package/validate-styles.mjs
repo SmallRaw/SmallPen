@@ -477,6 +477,10 @@ export function validateNodeChange(field, value, nodeId) {
     }
   } else if (field === "appliedTokens") {
     validateAppliedTokens(value, path);
+  } else if (field === "token-values") {
+    if (!isRecord(value) || Object.keys(value).some(isReservedKey)) {
+      fail("invalid_token_values", `${path} requires a map of token values`);
+    }
   } else if (field === "typography-overrides") {
     if (!Array.isArray(value) || new Set(value).size !== value.length || !value.every((name) => TYPOGRAPHY_OVERRIDE_FIELDS.has(name))) {
       fail("invalid_typography_overrides", `${path} must list text style fields a type Token does not set here: ${[...TYPOGRAPHY_OVERRIDE_FIELDS].join(", ")}; ${received(value)}`);

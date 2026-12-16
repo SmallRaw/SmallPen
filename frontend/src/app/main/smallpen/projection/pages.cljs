@@ -93,9 +93,29 @@
      :screen screen}))
 
 (defn- page-settings
-  "A one-board canvas carries its page version's background and pixel grid."
+  "Apply legacy board settings first, then settings shared by the canvas."
   [page presentation]
   (cond-> page
+    (:background-token presentation)
+    (assoc :background-token (:background-token presentation))
+
+    (:guides presentation)
+    (assoc :guides
+           (into {}
+                 (map (fn [guide]
+                        (let [id (uuid/parse (:id guide))]
+                          [id (cond-> (assoc guide :id id :axis (keyword (:axis guide)))
+                                (:frame-id guide) (update :frame-id uuid/parse))])))
+                 (vals (:guides presentation))))
+
+    (:default-grids presentation)
+    (assoc :default-grids
+           (into {}
+                 (map (fn [[kind params]]
+                        [(keyword kind) (cond-> params
+                                          (:type params) (update :type keyword))]))
+                 (:default-grids presentation)))
+
     (some? (:background presentation))
     (assoc :background (:background presentation))
 
@@ -124,6 +144,7 @@
         single     (when (= 1 (count parts)) (first parts))]
     (-> (ctp/make-empty-page {:id page-id :name (:name canvas)})
         (cond-> single (page-settings (:presentation single)))
+        (page-settings (:settings canvas))
         (assoc :objects (into {uuid/zero root-shape} (mapcat :shapes) parts))
         (cond-> (seq flows)
           (assoc :flows flows))

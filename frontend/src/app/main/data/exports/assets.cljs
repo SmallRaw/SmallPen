@@ -17,6 +17,7 @@
    [app.main.errors :as errors]
    [app.main.features :as features]
    [app.main.repo :as rp]
+   [app.main.smallpen.runtime :as sp]
    [app.main.store :as st]
    [app.main.worker :as mw]
    [app.render-wasm.api :as wasm.api]
@@ -319,14 +320,14 @@
 (def ^:private wasm-export-types #{:jpeg :webp :png :pdf :svg})
 
 (defn- wasm-export-enabled?
-  "True when the active renderer is render-wasm."
+  "The local worker can export SmallPen files even with an SVG viewport."
   [state]
-  (features/active-feature? state "render-wasm/v1"))
+  (or (sp/enabled?) (features/active-feature? state "render-wasm/v1")))
 
 (defn- export-target
   "Where a single-shape export runs.
 
-  With render-wasm off → `:exporter` (server).
+  With render-wasm off outside SmallPen → `:exporter` (server).
   With render-wasm on → never the server API: always `:client` when the
   format is supported, except true `:too-large` (beyond raster limits —
   the exporter would fail too). Oversized-for-GPU rasters still run
@@ -337,7 +338,10 @@
               (contains? wasm-export-types type)))
     :exporter
 
-    (contains? #{:pdf :svg} type)
+    ;; The SVG viewport has no main-thread WASM context to query. The
+    ;; export worker loads its own module and checks raster limits there.
+    (or (contains? #{:pdf :svg} type)
+        (and (sp/enabled?) (not (features/active-feature? state "render-wasm/v1"))))
     :client
 
     ;; Raster: only refuse when WASM reports true `:too-large`. The legacy

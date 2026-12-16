@@ -12,6 +12,7 @@ import {
 
 import { compileAttribute } from "./compile-attributes.mjs";
 import {
+  compileTokenValues,
   isRecord,
   normalizeType,
   PENPOT_ATTRIBUTES,
@@ -163,6 +164,10 @@ export function componentNodeUpdate(
     }
     // Remote-library sync state: nothing in the source to write.
     if (itemType === "set-remote-synced") continue;
+    if (itemType === "set-token-values") {
+      compileTokenValues(operation, item, canonicalNode);
+      continue;
+    }
     const attr = normalizeType(item.attr);
     if (PENPOT_DERIVED_ATTRIBUTES.has(attr)) continue;
     if (itemType === "unset") {

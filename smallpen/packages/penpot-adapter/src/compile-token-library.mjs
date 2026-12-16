@@ -414,14 +414,22 @@ export function compileTokenLibraryChanges(snapshot, changes) {
   const state = tokenCompilerState(snapshot);
   for (const change of changes) {
     const type = normalizeType(change.type);
-    if (type === "set-token") applySetToken(state, change);
+    if (type === "set-tokens-lib") {
+      const library = change["tokens-lib"] ?? { sets: [], themes: [] };
+      if (!Array.isArray(library.sets) || !Array.isArray(library.themes)) {
+        fail("invalid_token_library", "A library needs ordered sets and themes");
+      }
+      state.library = { id: state.library.id, sets: [], themes: [], activeSetIds: [], activeThemeIds: [] };
+      for (const attrs of library.sets) applySetTokenSet(state, { id: attrs.id, attrs });
+      for (const attrs of library.themes) applySetTokenTheme(state, { id: attrs.id, attrs });
+    } else if (type === "set-token") applySetToken(state, change);
     else if (type === "set-token-set") applySetTokenSet(state, change);
     else if (type === "set-token-theme") applySetTokenTheme(state, change);
     else if (type === "set-active-token-themes")
       applyActiveTokenThemes(state, change);
-    else if (type === "set-tokens-status") {
+    else if (type === "set-tokens-status" || type === "set-own-tokens-status") {
       const resolveIds = (field, map, entries, code) =>
-        listValue(change[field], code, `${field} must be an array`).map(
+        listValue(type === "set-own-tokens-status" ? change[field] ?? [] : change[field], code, `${field} must be an array`).map(
           (id) => {
             const stableId = map.get(String(id));
             if (!stableId || !entries.some((entry) => entry.id === stableId))

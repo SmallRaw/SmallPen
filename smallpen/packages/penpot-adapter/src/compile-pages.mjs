@@ -43,6 +43,48 @@ function canvasDescriptor(snapshot, runtimeId) {
   return { ...page, canvas: explicitCanvases(snapshot.manifest, snapshot.entries).find(({ id }) => id === page.canvasId) };
 }
 
+// Keep all edits in one save on the same pending canvas list.
+export function compileCanvasSettings(snapshot, change, operations) {
+  const page = pageDescriptorById(snapshot, change["page-id"] ?? change.id);
+  const pending = operations.findLast((item) => item.type === "put-canvases");
+  const canvases = pending?.canvases ?? explicitCanvases(snapshot.manifest, snapshot.entries);
+  const canvas = canvases.find((item) => item.id === page.canvasId);
+  if (!canvas) fail("unknown_canvas", "Cannot edit an unknown canvas");
+  const settings = structuredClone(canvas.settings ?? {});
+  const set = (target, key, value) => {
+    if (value == null) delete target[key];
+    else target[key] = value;
+  };
+  if (change.type === "set-guide" || change.type === "set-default-grid") {
+    const guide = change.type === "set-guide";
+    const key = guide ? "guides" : "default-grids";
+    const id = guide ? change.id : change["grid-type"];
+    if (!id || Object.hasOwn(Object.prototype, id)) fail("invalid_canvas_settings", "Invalid guide or grid key");
+    const group = settings[key] ?? {};
+    set(group, id, change.params);
+    set(settings, key, Object.keys(group).length ? group : null);
+  } else {
+    for (const key of ["background", "pixel-grid-color", "pixel-grid-opacity", "background-token"]) {
+      if (Object.hasOwn(change, key)) set(settings, key, change[key]);
+    }
+  }
+  // A legacy value on a board would otherwise reappear on clearing the
+  // shared setting or removing the second board.
+  for (const board of page.boards ?? []) {
+    const presentation = snapshotPresentation(snapshot, board);
+    const changes = {};
+    for (const key of ["background", "pixel-grid-color", "pixel-grid-opacity"]) {
+      if (Object.hasOwn(change, key) && presentation?.[key] != null) changes[key] = null;
+    }
+    if (Object.keys(changes).length) {
+      operations.push({ type: "update-presentation", ...board, changes });
+    }
+  }
+  if (JSON.stringify(settings) === JSON.stringify(canvas.settings ?? {})) return;
+  set(canvas, "settings", Object.keys(settings).length ? settings : null);
+  if (!pending) operations.push({ type: "put-canvases", canvases });
+}
+
 export function compileAddedCanvas(snapshot, change) {
   const runtimeId = change.id ?? change.page?.id;
   if (snapshot.runtime.reversePages?.[String(runtimeId)]) {
@@ -307,13 +349,6 @@ export function compileUpdatedPresentation(snapshot, change) {
   const unsupported = changedAttributes.filter(
     (attribute) => !PENPOT_PAGE_ATTRIBUTES.has(attribute),
   );
-  // A canvas color Token link has no canonical home. Clearing it (every
-  // plain color change and the detach action send background-token nil)
-  // changes nothing; applying one cannot be stored.
-  const backgroundToken = change["background-token"];
-  if (backgroundToken !== undefined && backgroundToken !== null) {
-    unsupported.push("background-token");
-  }
   if (unsupported.length > 0) {
     fail(
       "unsupported_penpot_page_attribute",
@@ -373,16 +408,26 @@ export function compileUpdatedPresentation(snapshot, change) {
   };
 }
 
-export function compilePrototypeFlow(snapshot, change) {
-  const page = pageDescriptor(snapshot, change);
-  const screenEntry = snapshot.manifest.entries.screens.find(
-    (entry) => snapshot.entries[entry].id === page.screenId,
-  );
-  const presentation = snapshot.entries[screenEntry].presentations.find(
-    ({ id }) => id === page.presentationId,
-  );
+export function compilePrototypeFlow(snapshot, change, operations = []) {
   const flowId = String(change.id);
-  let prototypeFlows = structuredClone(presentation.prototypeFlows ?? []);
+  const canvas = pageDescriptorById(snapshot, change.pageId ?? change["page-id"]);
+  const current = (board) => operations.findLast((op) =>
+    op.screenId === board.screenId && op.presentationId === board.presentationId &&
+    op.changes?.prototypeFlows)?.changes.prototypeFlows ??
+    snapshotPresentation(snapshot, board)?.prototypeFlows ?? [];
+  const previous = canvas.boards?.find((board) => current(board).some(({ id }) => id === flowId));
+  const page = change.params == null && previous
+    ? { ...canvas, ...previous }
+    : pageDescriptor(snapshot, change);
+  const presentation = snapshotPresentation(snapshot, page);
+  if (previous && previous.presentationId !== page.presentationId) {
+    operations.push({
+      ...previous,
+      type: "update-presentation",
+      changes: { prototypeFlows: current(previous).filter(({ id }) => id !== flowId) },
+    });
+  }
+  const prototypeFlows = structuredClone(current(page));
   const index = prototypeFlows.findIndex(({ id }) => id === flowId);
   if (change.params === null || change.params === undefined) {
     if (index < 0) {
@@ -407,7 +452,7 @@ export function compilePrototypeFlow(snapshot, change) {
       change.params["starting-frame"] ?? change.params.startingFrame;
     const descriptor = nodeDescriptor(snapshot, startingFrame, page, true);
     const node = presentation.nodes[descriptor.nodeId];
-    if (node?.type !== "FRAME") {
+    if (!["FRAME", "COMPONENT"].includes(node?.type)) {
       fail(
         "invalid_prototype_flow_start",
         "Penpot Flow must start from a FRAME",

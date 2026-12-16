@@ -21,6 +21,51 @@ function tokenGroupSets(library, group) {
   return matching;
 }
 
+export function createTokenRow(sets, setIds, template, newTokenId) {
+  const targets = [...new Set(setIds)]
+    .map((id) => sets.find((set) => set.id === id))
+    .filter(Boolean);
+  for (const set of targets) {
+    const existing = set.tokens.find((token) => token.name === template.name);
+    if (existing)
+      fail(
+        "duplicate_token_name",
+        `Token set ${set.name} already has ${template.name}`,
+        {
+          setId: set.id,
+          tokenId: existing.id,
+          name: template.name,
+        },
+      );
+  }
+  const { id, modifiedAt, "modified-at": modified, ...fields } = template;
+  return targets.map((set) => ({
+    setId: set.id,
+    token: { ...structuredClone(fields), id: newTokenId() },
+  }));
+}
+
+export function writeTokenCell(sets, setId, template, value, newTokenId) {
+  const set = sets.find((candidate) => candidate.id === setId);
+  if (!set) fail("unknown_token_set", `Token Set does not exist: ${setId}`);
+  const existing = set.tokens.find((token) => token.name === template.name);
+  return {
+    setId,
+    created: !existing,
+    token: existing
+      ? { ...structuredClone(existing), value: structuredClone(value) }
+      : {
+          id: newTokenId(),
+          name: template.name,
+          type: template.type,
+          description: template.description ?? "",
+          value: structuredClone(value),
+        },
+  };
+}
+
+// App matrix columns come from the native Set paths, not a theme's dependency
+// Sets. In particular, creating a Brand row must never write a shared base Set.
 export function listTokenDefinitions(snapshot, { group } = {}) {
   const library = tokenLibraryOf(snapshot);
   const sets =

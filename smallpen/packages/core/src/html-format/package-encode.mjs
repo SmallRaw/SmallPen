@@ -132,9 +132,11 @@ export function encodePackage(snapshot) {
 
   // Components.
   const componentSets = [];
+  const pageComponents = new Map();
   for (const entry of manifest.entries.components) {
     if (!Array.isArray(entries[entry].componentSets)) {
-      throw unsupported(`Component ${entries[entry].name ?? entry}: a page element cannot be a component; define components in components/*.html`);
+      pageComponents.set(entries[entry].id, entries[entry]);
+      continue;
     }
     for (const set of entries[entry].componentSets) componentSets.push({ entry, set });
   }
@@ -142,6 +144,10 @@ export function encodePackage(snapshot) {
 
   // Pages.
   const screens = manifest.entries.screens.map((entry) => entries[entry]);
+  const copySources = new Set();
+  for (const screen of screens) for (const page of screen.presentations) {
+    for (const node of Object.values(page.nodes)) if (node.sourceNodeId) copySources.add(node.sourceNodeId);
+  }
   const screenById = new Map(screens.map((screen) => [screen.id, screen]));
   const pageKey = (screen) => {
     const parts = String(screen.name).split(" / ");
@@ -222,20 +228,48 @@ export function encodePackage(snapshot) {
       remember("pres", `pres\0${key}\0${platform}`, presentation.id);
       const pageNodes = withDistinctNames(presentation.nodes, rootId);
       rememberTree(pageNodes, rootId, `${key}\0${platform}`);
+      for (const node of Object.values(pageNodes)) {
+        if (node.sourceNodeId) {
+          const { sourceNodeId, componentId, touched, ...shape } = node;
+          if (componentId && !pageComponents.has(componentId)) throw unsupported("Missing local component source");
+          pageNodes[node.id] = componentId ? { ...shape, type: "FRAME" } : shape;
+          continue;
+        }
+        if (node.type !== "COMPONENT") continue;
+        const main = pageComponents.get(node.componentId);
+        if (!main) throw unsupported(`Missing page component for ${node.name}`);
+        const { componentId, ...frame } = node;
+        pageNodes[node.id] = { ...frame, type: "FRAME" };
+      }
       const rootAttributes = [];
       for (const key of ["background", "pixel-grid-color", "pixel-grid-opacity"]) {
         if (presentation[key] !== undefined) rootAttributes.push(`data-${key}="${escapeAttribute(String(presentation[key]))}"`);
       }
       const flows = presentation.prototypeFlows ?? [];
-      if (flows.length > 1) throw unsupported(`Page ${screen.name}: one flow start per page`);
-      if (flows.length === 1) {
-        if (flows[0].startingNodeId !== rootId) throw unsupported(`Page ${screen.name}: a flow starts at the page itself`);
-        rootAttributes.push(`data-flow="${escapeAttribute(flows[0].name)}"`);
+      if (flows.length === 1 && flows[0].startingNodeId === rootId) {
+        rootAttributes.push(`data-flow="${escapeAttribute(flows[0].name)}"`, `data-flow-id="${flows[0].id}"`);
+      } else if (flows.length) {
+        // Sibling names are unique in the encoded tree, even after a rename.
+        const paths = new Map([[rootId, []]]);
+        for (const [id, path] of paths) {
+          for (const child of pageNodes[id].children ?? []) {
+            paths.set(child, [...path, pageNodes[child].name]);
+          }
+        }
+        const starts = flows.map(({ id, name, startingNodeId }) => {
+          if (!paths.has(startingNodeId)) throw unsupported(`Missing flow start: ${name}`);
+          return { id, name, path: paths.get(startingNodeId) };
+        });
+        rootAttributes.push(`data-flows="${escapeAttribute(JSON.stringify(starts))}"`);
       }
       const canvas = canvasByScreen.get(screen.id);
       if (canvas) rootAttributes.push(`data-canvas="${escapeAttribute(canvas)}"`);
       const ctx = {
         ...baseCtx,
+        copySources,
+        original: presentation.nodes,
+        pageComponent: (id) => presentation.nodes[id]?.type === "COMPONENT"
+          ? pageComponents.get(presentation.nodes[id].componentId) : undefined,
         platformSize: PLATFORM_SIZES[platform],
         currentFile: file,
         interactionLookups: interactionLookups(pageNodes, rootId),
@@ -311,12 +345,19 @@ export function encodePackage(snapshot) {
     }
   }
   const defaultScreen = manifest.defaultScreenId && screenById.get(manifest.defaultScreenId);
+  if (manifest.baseFontSize !== undefined) {
+    head.push(`  <meta name="smallpen:base-font-size" content="${escapeAttribute(manifest.baseFontSize)}">`);
+  }
   if (defaultScreen && defaultScreen !== autoDefault) {
     head.push(`  <meta name="smallpen:default-page" content="${escapeAttribute(pageKey(defaultScreen))}">`);
   }
   // A canvas the App made that holds no page yet has no page to carry its
   // data-canvas; index.html declares it.
   for (const canvas of manifest.canvases ?? []) {
+    if (canvas.settings) {
+      const data = JSON.stringify({ name: canvas.name, settings: canvas.settings });
+      head.push(`  <meta name="smallpen:canvas-settings" content="${escapeAttribute(data)}">`);
+    }
     if (!canvas.screens?.length) head.push(`  <meta name="smallpen:canvas" content="${escapeAttribute(canvas.name)}">`);
   }
   files.set("index.html", [...head, "</head>", "<body></body>", "</html>", ""].join("\n"));

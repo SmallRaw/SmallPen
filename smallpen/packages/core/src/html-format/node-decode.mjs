@@ -3,6 +3,7 @@
 // POS:    HTML element tree -> Presentation / Variant nodes. Positions and
 //         sizes that layout derives are seeds; the App's layout settles them.
 
+import { validatePaint, validateStrokes } from "../package/validate-styles.mjs";
 import { STROKE_CAPS } from "../package/common.mjs";
 import { attributeValue } from "./html-parse.mjs";
 import { gridCells, placeGridItems } from "./grid-cells.mjs";
@@ -28,15 +29,15 @@ export const TRIGGER_ATTRIBUTES = [
   ["data-mouse-leave", "mouse-leave"],
   ["data-after-delay", "after-delay"],
 ];
-const COMMON_ATTRIBUTES = new Set(["class", "data-name", "data-visible", "data-locked", "data-fills-styles", "data-strokes-styles", "data-stroke-details", "data-proportion-lock", "data-hide-fill-on-export", "data-grids", "data-exports", ...TRIGGER_ATTRIBUTES.map(([name]) => name)]);
+const COMMON_ATTRIBUTES = new Set(["class", "data-name", "data-visible", "data-locked", "data-fills-styles", "data-strokes-styles", "data-strokes", "data-stroke-details", "data-proportion-lock", "data-hide-fill-on-export", "data-source-key", "data-copy-of", "data-token-values", "data-grids", "data-exports", ...TRIGGER_ATTRIBUTES.map(([name]) => name)]);
 const ALLOWED_ATTRIBUTES = {
-  body: new Set([...COMMON_ATTRIBUTES, "data-flow", "data-canvas", "data-background", "data-pixel-grid-color", "data-pixel-grid-opacity"]),
-  div: new Set([...COMMON_ATTRIBUTES, "data-shape", "data-boolean"]),
-  p: new Set([...COMMON_ATTRIBUTES, "data-text", "data-typography"]),
+  body: new Set([...COMMON_ATTRIBUTES, "data-main-component", "data-flow", "data-flow-id", "data-flows", "data-canvas", "data-background", "data-pixel-grid-color", "data-pixel-grid-opacity"]),
+  div: new Set([...COMMON_ATTRIBUTES, "data-main-component", "data-shape", "data-boolean"]),
+  p: new Set([...COMMON_ATTRIBUTES, "data-fills", "data-text", "data-typography"]),
   img: new Set([...COMMON_ATTRIBUTES, "src", "alt"]),
   svg: new Set([...COMMON_ATTRIBUTES, "viewbox", "xmlns"]),
   "sp-use": new Set([...COMMON_ATTRIBUTES, "component", "props"]),
-  span: new Set(["class", "data-typography", "data-fills-styles"]),
+  span: new Set(["class", "data-fills", "data-typography", "data-fills-styles"]),
   path: new Set(["d", "fill-rule"]),
 };
 // A mask is a group whose first child (its bottom layer) masks the rest.
@@ -45,7 +46,6 @@ const DEFAULT_NAMES = {
   FRAME: "Board", RECTANGLE: "Rectangle", ELLIPSE: "Ellipse", GROUP: "Group",
   IMAGE: "Image", PATH: "Path", TEXT: "Text", COMPONENT: "Component",
 };
-const PAGE_ONLY_TYPES = new Set(["ELLIPSE", "GROUP", "PATH"]);
 const ELEMENT_HINTS = {
   section: "<div>", header: "<div>", footer: "<div>", nav: "<div>", main: "<div>",
   aside: "<div>", article: "<div>", button: "<div> or a component copy", ul: "<div>",
@@ -228,9 +228,6 @@ export function decodeElement(element, ctx, parent, path, name) {
   if (shape !== undefined && !SHAPES[shape]) {
     ctx.issue("unknown_attribute", "data-shape takes rectangle, ellipse, group or mask", element.offset);
   }
-  if (ctx.kind === "component" && PAGE_ONLY_TYPES.has(type)) {
-    ctx.issue("page_only_element", `${type.toLowerCase()} works in pages only; use a <div> or an <img> in components`, element.offset);
-  }
   checkAttributes(element, ctx);
   const isRoot = parent === undefined;
   const nodeType = isRoot && ctx.kind === "component" ? "COMPONENT" : type;
@@ -248,6 +245,44 @@ export function decodeElement(element, ctx, parent, path, name) {
   (slot, payload, offset) => ctx.raw?.(slot, payload, offset));
 
   const node = { children: [], id, name, type: nodeType };
+  const source = attributeValue(element, "data-source-key");
+  const copy = attributeValue(element, "data-copy-of");
+  if (source !== undefined || copy !== undefined) {
+    if (ctx.kind !== "page") ctx.issue("invalid_component_source", "Local copies belong on a page", element.offset);
+    else if (source !== undefined) {
+      if (!source || copy !== undefined || ctx.sourceKeys.has(source)) {
+        ctx.issue("invalid_component_source", "A source needs a unique key", element.offset);
+      } else ctx.sourceKeys.set(source, id);
+    } else {
+      try {
+        const { componentId, sourceNodeId, touched } = JSON.parse(copy);
+        if (!sourceNodeId || (componentId && node.type !== "FRAME")) throw new Error();
+        if (componentId) {
+          node.type = "INSTANCE";
+          node.componentId = componentId;
+        }
+        if (touched) node.touched = touched;
+        ctx.localCopies.push({ node, sourceNodeId, file: ctx.file, offset: element.offset });
+      } catch {
+        ctx.issue("invalid_component_source", "Invalid copy reference", element.offset);
+      }
+    }
+  }
+  const main = attributeValue(element, "data-main-component");
+  if (main !== undefined) {
+    try {
+      const component = JSON.parse(main);
+      if (ctx.kind !== "page" || node.type !== "FRAME" ||
+          !/^cmp_[A-Za-z0-9_-]+$/.test(component.id) || ctx.pageComponents.has(component.id)) throw new Error();
+      node.type = "COMPONENT";
+      node.componentId = component.id;
+      ctx.pageComponents.set(component.id, {
+        ...component, mainNodeId: id, screenId: ctx.screenId, presentationId: ctx.presentationId,
+      });
+    } catch {
+      ctx.issue("invalid_component_main", "A main component needs a unique id and a page frame", element.offset);
+    }
+  }
   const boolean = attributeValue(element, "data-boolean");
   if (boolean !== undefined) {
     if (shape !== "group" || !["union", "difference", "intersection", "exclude"].includes(boolean)) {
@@ -259,6 +294,13 @@ export function decodeElement(element, ctx, parent, path, name) {
     if (value === undefined) continue;
     if (value === "true" || value === "false") node[field] = value === "true";
     else ctx.issue("invalid_flag", `data-${key} takes true or false`, element.offset);
+  }
+  const tokenValues = attributeValue(element, "data-token-values");
+  if (tokenValues !== undefined) {
+    let values;
+    try { values = JSON.parse(tokenValues); } catch { /* reported below */ }
+    if (values && typeof values === "object" && !Array.isArray(values)) node["token-values"] = values;
+    else ctx.issue("invalid_token_values", "data-token-values requires an object", element.offset);
   }
   for (const field of ["exports", "grids"]) {
     const raw = attributeValue(element, `data-${field}`);
@@ -649,6 +691,25 @@ function readSharedStyles(element, node, ctx) {
     else ctx.issue("invalid_typography_ref", "Invalid typography style ID", element.offset);
   }
   for (const key of ["fills", "strokes"]) {
+    const raw = attributeValue(element, `data-${key}`);
+    if (raw !== undefined) {
+      try {
+        const layers = JSON.parse(raw);
+        if (!Array.isArray(layers) || !layers.length || node[key]?.length) throw new Error("Use a single layer list");
+        const paints = layers.map((layer) => layer.type === "image"
+          ? { ...layer, mediaRef: ctx.mediaRef(layer.mediaRef, element) }
+          : layer);
+        // Images get their package ids after the asset table is complete.
+        const check = paints.map((layer) => layer.type === "image"
+          ? { ...layer, mediaRef: "media_pending" }
+          : layer);
+        if (key === "strokes") validateStrokes(check, key);
+        else check.forEach((layer) => validatePaint(layer, key));
+        node[key] = paints;
+      } catch (error) {
+        ctx.issue("invalid_paint_layers", `data-${key}: ${error.message}`, element.offset);
+      }
+    }
     const refs = attributeValue(element, `data-${key}-styles`)?.split(",");
     if (!refs) continue;
     if (refs.length !== node[key]?.length || refs.some((id) => id && !/^color_[a-zA-Z0-9_-]+$/.test(id))) {

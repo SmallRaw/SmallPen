@@ -1,3 +1,4 @@
+import { validateCanvasSettings } from "../canvases.mjs";
 import { sha256Hex, stableRuntimeUuid } from "../canonical.mjs";
 import { attributeValue, createLineIndex, elementChildren, findElement, parseHtml } from "./html-parse.mjs";
 import { unquoteCss } from "./css-parse.mjs";
@@ -72,6 +73,8 @@ export async function decodePackageFiles(files, options = {}) {
   let packageId;
   let defaultPage;
   const emptyCanvases = [];
+  let baseFontSize;
+  const canvasSettings = new Map();
   const sharedStyles = { colors: [], typographies: [] };
   const styleIds = new Set();
   const defaults = new Map();
@@ -113,6 +116,17 @@ export async function decodePackageFiles(files, options = {}) {
         } else {
           styleIds.add(style.id);
           sharedStyles[color ? "colors" : "typographies"].push(style);
+        }
+      }
+      if (name === "smallpen:base-font-size") baseFontSize = attributeValue(meta, "content");
+      if (name === "smallpen:canvas-settings") {
+        try {
+          const { name: canvas, settings } = JSON.parse(attributeValue(meta, "content"));
+          if (!canvas || canvasSettings.has(canvas)) throw new Error("Duplicate or missing canvas name");
+          validateCanvasSettings(settings);
+          canvasSettings.set(canvas, settings);
+        } catch (error) {
+          report("index.html", "invalid_canvas_settings", error.message, meta.offset);
         }
       }
       if (name === "smallpen:canvas") {
@@ -340,6 +354,9 @@ export async function decodePackageFiles(files, options = {}) {
 
   const pendingInteractions = [];
   const pageRoots = new Map();
+  const pageComponents = new Map();
+  const sourceKeys = new Map();
+  const localCopies = [];
 
   let treeCounter = 0;
   const makeContext = (file, kind, scopeKey, extra = {}) => {
@@ -350,6 +367,9 @@ export async function decodePackageFiles(files, options = {}) {
       file,
       kind,
       nodes: {},
+      pageComponents,
+      sourceKeys,
+      localCopies,
       sizing: new Map(),
       tokenTable,
       tokenValue,
@@ -864,8 +884,24 @@ export async function decodePackageFiles(files, options = {}) {
       if (flow !== undefined) {
         if (!flow.trim()) report(entry.file, "invalid_flow", "data-flow needs a flow name", body.offset);
         else {
-          presentation.prototypeFlows = [{ id: uuidFromKey(`flow\0${screen.key}\0${platform}\0${flow}`), name: flow, startingNodeId: rootId }];
+          presentation.prototypeFlows = [{ id: attributeValue(body, "data-flow-id") ?? uuidFromKey(`flow\0${screen.key}\0${platform}\0${flow}`), name: flow, startingNodeId: rootId }];
           flowNames.push(flow);
+        }
+      }
+      const starts = attributeValue(body, "data-flows");
+      if (starts !== undefined) {
+        try {
+          const parsed = JSON.parse(starts);
+          if (flow !== undefined || !Array.isArray(parsed)) throw new Error();
+          presentation.prototypeFlows = parsed.map(({ id, name, path }) => {
+            const startingNodeId = path.reduce((parent, part) =>
+              ctx.nodes[parent]?.children.find((child) => ctx.nodes[child].name === part), rootId);
+            if (!["FRAME", "COMPONENT"].includes(ctx.nodes[startingNodeId]?.type) || typeof name !== "string" || !name.trim()) throw new Error();
+            flowNames.push(name);
+            return { id, name, startingNodeId };
+          });
+        } catch {
+          report(entry.file, "invalid_flow", "data-flows requires named frame paths and cannot accompany data-flow", body.offset);
         }
       }
       const canvas = attributeValue(body, "data-canvas");
@@ -911,6 +947,10 @@ export async function decodePackageFiles(files, options = {}) {
         else delete node.mediaRef;
       }
       if (node.fills) node.fills = fixFills(node.fills);
+      if (node.strokes) node.strokes = fixFills(node.strokes);
+      for (const block of node.textBlocks ?? []) {
+        for (const run of block.runs) if (run.fills) run.fills = fixFills(run.fills);
+      }
       for (const [key, value] of Object.entries(node.instance?.overrides ?? {})) {
         if (key.endsWith(":fills")) node.instance.overrides[key] = fixFills(value);
       }
@@ -926,6 +966,12 @@ export async function decodePackageFiles(files, options = {}) {
     } else {
       pending.interaction[pending.field] = await stableRuntimeUuid(packageId, "node", pending.runtimeKey);
     }
+  }
+
+  // A copy may appear before its main, including on another page.
+  for (const { node, sourceNodeId, file, offset } of localCopies) {
+    if (sourceKeys.has(sourceNodeId)) node.sourceNodeId = sourceKeys.get(sourceNodeId);
+    else report(file, "invalid_component_source", "Missing main component shape", offset);
   }
 
   // Assemble the package-model values.
@@ -944,6 +990,11 @@ export async function decodePackageFiles(files, options = {}) {
     screenEntries.push(entryKey);
   }
   const componentEntryKeys = [];
+  for (const [id, component] of pageComponents) {
+    const key = `components/${id}.json`;
+    componentEntryKeys.push(key);
+    values.set(key, component);
+  }
   for (const [file, sets] of componentEntries) {
     const value = {
       componentSets: sets.map((component) => ({
@@ -983,6 +1034,7 @@ export async function decodePackageFiles(files, options = {}) {
     packageId,
     role: "foundation",
   };
+  if (baseFontSize !== undefined) manifest.baseFontSize = baseFontSize;
   if (defaultScreenId) manifest.defaultScreenId = defaultScreenId;
   for (const name of emptyCanvases) if (!canvases.has(name)) canvases.set(name, []);
   if (canvases.size) {
@@ -990,6 +1042,7 @@ export async function decodePackageFiles(files, options = {}) {
       id: idFor("cnv", `cnv\0${name}`, name),
       name,
       screens: screenIds,
+      ...(canvasSettings.has(name) && { settings: canvasSettings.get(name) }),
     }));
   }
   values.set("manifest.json", manifest);

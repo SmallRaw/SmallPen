@@ -9,6 +9,8 @@ import {
   applyDeleteComponentSet,
   applyDeleteScreen,
   applyPutCanvases,
+  applyPageComponent,
+  applyCopySource,
   applyPutComponentSet,
   applyRestoreCanonicalEntry,
   applySetDefaultScreen,
@@ -399,9 +401,23 @@ export async function prepareOperationBatch(before, batch, options = {}) {
             inverseOperations,
           );
           break;
+        case "set-copy-source":
+          applied = applyCopySource(candidate, operation, inverseOperations);
+          break;
+        case "set-page-component":
+          applied = applyPageComponent(candidate, operation, inverseOperations);
+          break;
         case "put-canvases":
           applied = applyPutCanvases(candidate, operation, inverseOperations);
           break;
+        case "set-base-font-size": {
+          const { baseFontSize } = candidate.manifest;
+          inverseOperations.unshift({ type: operation.type, ...(baseFontSize !== undefined && { baseFontSize }) });
+          if (operation.baseFontSize === undefined) delete candidate.manifest.baseFontSize;
+          else candidate.manifest.baseFontSize = operation.baseFontSize;
+          applied = { affectedIds: ["baseFontSize"], entries: ["manifest.json"] };
+          break;
+        }
         case "set-default-screen":
           applied = applySetDefaultScreen(
             candidate,

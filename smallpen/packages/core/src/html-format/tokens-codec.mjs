@@ -458,6 +458,37 @@ export function cssThemeName(name) {
   return String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "default";
 }
 
+// Localized duplicate names (for example "default 复制") may normalize to
+// the same selector. Reserve existing CSS names before assigning suffixes.
+function cssNames(names) {
+  const result = new Map();
+  const used = new Set(names.filter((name) => cssThemeName(name) === name));
+  for (const name of names) {
+    if (result.has(name)) continue;
+    const base = cssThemeName(name);
+    let candidate = base;
+    if (name !== base) {
+      for (let i = 2; used.has(candidate); i += 1) candidate = `${base}-${i}`;
+    }
+    used.add(candidate);
+    result.set(name, candidate);
+  }
+  return result;
+}
+
+function cssThemes(themes) {
+  const groups = cssNames(themes.map(({ group }) => group));
+  const options = new Map();
+  for (const { group, name } of themes) {
+    if (!options.has(group)) options.set(group, []);
+    options.get(group).push(name);
+  }
+  for (const [group, names] of options) options.set(group, cssNames(names));
+  return themes.map((theme) => ({
+    ...theme, group: groups.get(theme.group), name: options.get(theme.group).get(theme.name),
+  }));
+}
+
 export function cssTokenLibrary(library) {
   if (!library) return library;
   const renames = new Map();
@@ -492,7 +523,7 @@ export function cssTokenLibrary(library) {
         value: alias(token.value),
       })),
     })),
-    themes: (library.themes ?? []).map((theme) => ({ ...theme, group: cssThemeName(theme.group), name: cssThemeName(theme.name) })),
+    themes: cssThemes(library.themes ?? []),
   };
 }
 
@@ -504,18 +535,20 @@ export function encodeTokensCss(library, { fontFaces = [] } = {}) {
     if (!groups.has(theme.group)) groups.set(theme.group, []);
     groups.get(theme.group).push(theme);
   }
-  // A group with one option is always on: its sets join :root.
-  const multiGroups = [...groups].filter(([, members]) => members.length > 1);
+  // An axis starts with one option, often still empty. Keep its selector so
+  // the next save can add a second column without losing the first one.
+  const scopedGroups = [...groups].filter(([group]) => Boolean(group));
   const alwaysOnSetIds = new Set();
+  if (sets.has(BASE_SET_ID)) alwaysOnSetIds.add(BASE_SET_ID);
   if (themes.length === 0) {
     const active = library?.activeSetIds?.length ? library.activeSetIds : [...sets.keys()];
     for (const id of active) alwaysOnSetIds.add(id);
   }
-  for (const [, members] of groups) {
-    if (members.length === 1) for (const id of members[0].setIds) alwaysOnSetIds.add(id);
+  for (const theme of groups.get("") ?? []) {
+    for (const id of theme.setIds) alwaysOnSetIds.add(id);
   }
-  if (multiGroups.length > 0) {
-    const everyTheme = multiGroups.flatMap(([, members]) => members);
+  const everyTheme = scopedGroups.flatMap(([, members]) => members);
+  if (everyTheme.length > 1) {
     for (const id of everyTheme[0].setIds) {
       if (everyTheme.every((theme) => theme.setIds.includes(id))) alwaysOnSetIds.add(id);
     }
@@ -523,7 +556,7 @@ export function encodeTokensCss(library, { fontFaces = [] } = {}) {
   // A set the App turned on outside the themes applies everywhere, so it
   // joins :root. A set that is off and in no option has no place in
   // tokens.css; its Tokens are refused rather than dropped.
-  const optionSetIds = new Set(multiGroups.flatMap(([, members]) => members.flatMap((theme) => theme.setIds)));
+  const optionSetIds = new Set(scopedGroups.flatMap(([, members]) => members.flatMap((theme) => theme.setIds)));
   for (const id of library?.activeSetIds ?? []) if (!optionSetIds.has(id) && sets.has(id)) alwaysOnSetIds.add(id);
   const unplaced = [...sets.values()].filter((set) => !alwaysOnSetIds.has(set.id) && !optionSetIds.has(set.id) && set.tokens?.length);
   if (unplaced.length) {
@@ -541,7 +574,7 @@ export function encodeTokensCss(library, { fontFaces = [] } = {}) {
   blocks.push(formatBlock(":root", rootTokens));
   const defaults = [];
   const defaultIds = new Set(library?.defaultThemeIds ?? library?.activeThemeIds ?? []);
-  for (const [group, members] of multiGroups) {
+  for (const [group, members] of scopedGroups) {
     assertCssName(group, "theme group");
     let chosen;
     for (const theme of members) {

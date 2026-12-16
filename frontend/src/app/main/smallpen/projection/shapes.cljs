@@ -319,6 +319,9 @@
        (some? blend-mode)
        (assoc :blend-mode (keyword blend-mode))
 
+       (seq (:token-values node))
+       (assoc :token-values (:token-values node))
+
        (some? grids)
        (assoc :grids (mapv project-guide-grid grids))
 

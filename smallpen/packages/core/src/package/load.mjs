@@ -297,7 +297,7 @@ async function createRuntime(manifest, entries, domain, locator) {
   runtime.canvases = [];
   for (const canvas of canvasLayout(manifest, entries, runtime)) {
     const listed = (manifest.canvases ?? []).some(({ id }) => id === canvas.id);
-    const anchor = listed
+    const anchor = listed && canvas.id !== "cnv_pages"
       ? undefined
       : (canvas.boards.find(({ screenId }) => screenId === manifest.defaultScreenId) ?? canvas.boards[0]);
     const pageRuntimeId =
@@ -309,6 +309,7 @@ async function createRuntime(manifest, entries, domain, locator) {
     const single = canvas.boards.length === 1 ? canvas.boards[0] : undefined;
     registerRuntimeId(pageRuntimeId, `canvas:${canvas.id}`);
     runtime.canvases.push({
+      ...(canvas.settings && { settings: canvas.settings }),
       boards: canvas.boards.map(({ presentationId, screenId }) => ({ presentationId, screenId })),
       id: canvas.id,
       name: canvas.name,

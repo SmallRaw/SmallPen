@@ -671,7 +671,7 @@ test("expanded component text measurements do not require a source-page mapping"
   }), /runtime page is not mapped/);
 });
 
-test("a page element made a Component in the App is refused before anything is written", async (context) => {
+test("a local main can be created, renamed and detached on its original page", async (context) => {
   const parent = await mkdtemp(join(tmpdir(), "smallpen-component-delete-"));
   const packagePath = join(parent, "component.smallpen");
   await cp(fixture, packagePath, { recursive: true });
@@ -679,12 +679,55 @@ test("a page element made a Component in the App is refused before anything is w
   context.after(() => rm(parent, { force: true, recursive: true }));
 
   const before = await openPackage(packagePath);
-  const pageFile = join(packagePath, "pages", "Round Trip.html");
-  const pageBefore = await readFile(pageFile, "utf8");
-  assert.throws(
-    () => compilePenpotChanges(before, componentCreationCommit(before)),
-    (error) => error.code === "unsupported_in_html_format" && /components\/\*\.html/.test(error.message),
+  const save = async (snapshot, commitId, changes) => {
+    const batch = compilePenpotChanges(snapshot, { changes, commitId });
+    await applyOperationBatch(packagePath, { ...batch, baseRevision: snapshot.revision, batchId: commitId });
+    return openPackage(packagePath);
+  };
+  const created = await save(before, "create", componentCreationCommit(before).changes);
+  const id = created.runtime.reverseComponents[componentRuntimeId].componentId;
+  assert.equal(created.domain.locatedComponents.get(id).mainNodeId, "node_canvas");
+  const renamed = await save(created, "rename", [
+    { type: "mod-component", id: componentRuntimeId, name: "Renamed", path: "Cards" },
+  ]);
+  assert.equal(renamed.domain.locatedComponents.get(id).name, "Renamed");
+  assert.equal(renamed.domain.locatedComponents.get(id).path, "Cards");
+  const deleted = await save(renamed, "detach", [{ type: "del-component", id: componentRuntimeId }]);
+  assert.equal(deleted.domain.locatedComponents.size, 0);
+  assert.equal(deleted.entries[deleted.manifest.entries.screens[0]].presentations[0].nodes.node_canvas.type, "FRAME");
+});
+
+test("detaching and undoing in one batch keeps the original component link", async () => {
+  const values = await fixtureValues();
+  const presentation = values.get("screens/roundtrip.json").presentations[0];
+  presentation.nodes[instanceId] = frame(instanceId, {
+    instance: {
+      component: {
+        assetId: componentId,
+        packageId: "pkg_shared_component_sets",
+      },
+      variant: {},
+    },
+    name: "Shared Button instance",
+    type: "INSTANCE",
+  });
+  presentation.nodes.node_canvas.children.push(instanceId);
+  const product = await loadPackageFromValues(
+    "memory://library-component-consumer.smallpen",
+    values,
   );
-  assert.equal(await readFile(pageFile, "utf8"), pageBefore);
-  assert.equal((await openPackage(packagePath)).revision, before.revision);
+  const library = await externalComponentSetSnapshot({ assetReferences: true });
+  const id = product.runtime.nodes.scr_roundtrip.pres_desktop[instanceId];
+  const link = {
+    "component-id": library.runtime.variants[componentId][variantId],
+    "component-file": library.runtime.file,
+    "component-root": true,
+    "shape-ref": library.runtime.componentNodes[componentId][variantId][masterId],
+  };
+  const changes = [false, true].map((restore) => ({
+    type: "mod-obj", id,
+    operations: Object.entries(link).map(([attr, val]) => ({ type: "set", attr, val: restore ? val : null })),
+  }));
+  const batch = compilePenpotChanges(product, { changes, commitId: "undo-detach" }, { libraries: [library] });
+  assert.deepEqual(batch.operations, []);
 });

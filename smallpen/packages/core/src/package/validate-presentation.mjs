@@ -230,7 +230,7 @@ function validatePrototypeFlows(value, path, nodes) {
       `${flowPath}.startingNodeId`,
     );
     if (
-      ownValue(nodes, flow.startingNodeId)?.type !== "FRAME"
+      !["FRAME", "COMPONENT"].includes(ownValue(nodes, flow.startingNodeId)?.type)
     ) {
       fail(
         "invalid_prototype_flow_start",
@@ -296,7 +296,7 @@ function validateNodeAttributes(node, nodeId, nodePath) {
     "lint-ignore",
     "masked-group",
     "show-content",
-    "typography-overrides",
+    "token-values", "typography-overrides",
   ]) {
     if (node[field] !== undefined) {
       validateNodeChange(field, node[field], nodeId);

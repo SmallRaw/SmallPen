@@ -339,6 +339,7 @@ export function validateComponent(value, entry) {
   const fields = new Set([
     "id",
     "mainNodeId",
+    "annotation",
     "name",
     "path",
     "presentationId",
@@ -371,6 +372,7 @@ export function validateComponent(value, entry) {
   if (typeof component.name !== "string" || component.name.length === 0) {
     fail("invalid_component_name", `${entry}.name must be non-empty`);
   }
+  if (component.annotation != null && typeof component.annotation !== "string") fail("invalid_component_annotation", "Expected a text annotation");
   if (typeof component.path !== "string") {
     fail("invalid_component_path", `${entry}.path must be a string`);
   }

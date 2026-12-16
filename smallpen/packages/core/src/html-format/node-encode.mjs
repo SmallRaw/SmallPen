@@ -18,7 +18,7 @@ const KNOWN_FIELDS = new Set([
   "interactions", "mediaRef", "fillRule", "pathData", "shadow", "rotation", "flipX", "flipY",
   "blend-mode", "show-content", "hide-in-viewer", "fixed-scroll", "constraints-h", "constraints-v", "blur", "backgroundBlur",
   "locked", "proportionLock", "exports", "hide-fill-on-export", "grids", "bool-type",
-  "masked-group", "lint-ignore", "typography-overrides",
+  "masked-group", "lint-ignore", "token-values", "typography-overrides",
   "layout", "layout-flex-dir", "layout-wrap-type", "layout-align-items",
   "layout-justify-content", "layout-gap", "layout-padding", "layout-item-margin",
   "layout-item-h-sizing", "layout-item-v-sizing", "layout-item-min-w", "layout-item-max-w",
@@ -176,7 +176,7 @@ function fillClasses(writer, node, ctx, path) {
 
 // Two or more strokes: border-[1px_#e5e7eb,2px_dashed_var(--color-brand)_outside].
 function strokeListClass(writer, strokes, path) {
-  if (writer.bound("strokeWidth")) throw unsupported(`${path}: a stroke-width Token on more than one stroke has no SmallPen HTML form`, { path });
+  const widthToken = writer.bound("strokeWidth");
   const layers = strokes.map((stroke, index) => {
     if ((stroke.type ?? "solid") !== "solid") throw unsupported(`${path}: ${stroke.type} strokes are not supported`, { path });
     for (const field of Object.keys(stroke)) {
@@ -185,7 +185,7 @@ function strokeListClass(writer, strokes, path) {
       }
     }
     const color = writer.bound(`strokes.${index}`) ?? (index === 0 ? writer.bound("stroke") : undefined);
-    const words = [formatLength(stroke.width ?? 1)];
+    const words = [index === 0 && widthToken ? `var(--${widthToken})` : formatLength(stroke.width ?? 1)];
     if (stroke.style && stroke.style !== "solid") words.push(stroke.style);
     words.push(color ? `var(--${color})` : colorLiteral(stroke));
     if (stroke.alignment === "center") words.push("center");
@@ -664,6 +664,22 @@ function stretchedAxes(node, parent, cell) {
   return result;
 }
 
+// Use a layer list for paints without a lossless CSS shorthand. Image
+// references use relative asset paths, as they do in normal fill classes.
+function paintAttribute(field, layers, ctx, file) {
+  const encoded = layers.map(({ colorRef, ...paint }) => {
+    if (paint.type !== "image") return paint;
+    const src = ctx.mediaPath(paint.mediaRef, file);
+    if (!src) throw unsupported(`Missing image for ${field}`);
+    return { ...paint, mediaRef: src };
+  });
+  return `data-${field}="${escapeAttribute(JSON.stringify(encoded))}"`;
+}
+
+function layeredText(fills) {
+  return fills?.length > 1 || (fills?.length === 1 && fills[0].type !== "solid");
+}
+
 // Encodes one tree. Returns an array of lines (without trailing newline).
 export function encodeTree(nodes, rootId, ctx, options) {
   const lines = [];
@@ -682,11 +698,20 @@ export function encodeTree(nodes, rootId, ctx, options) {
       isRoot,
       isPageRoot: isRoot && options.kind === "page",
     };
-    const writer = nodeClasses(node, ctx, `${path}`, info);
+    const styles = { ...node };
+    const attrs = [];
+    if (node.type === "TEXT" && layeredText(node.fills)) {
+      attrs.push(paintAttribute("fills", node.fills, ctx, options.file));
+      delete styles.fills;
+    }
+    if (node.strokes?.some((stroke) => stroke.type !== "solid")) {
+      attrs.push(paintAttribute("strokes", node.strokes, ctx, options.file));
+      delete styles.strokes;
+    }
+    const writer = nodeClasses(styles, ctx, `${path}`, info);
     const indent = "  ".repeat(depth + (options.baseDepth ?? 0));
     // Muted warnings stay with their element: <!-- smallpen-ignore … -->.
     if (Array.isArray(node["lint-ignore"]) && node["lint-ignore"].length) lines.push(`${indent}<!-- smallpen-ignore ${node["lint-ignore"].join(" ")} -->`);
-    const attrs = [];
     const type = node.type;
     let tag;
     switch (type) {
@@ -710,9 +735,19 @@ export function encodeTree(nodes, rootId, ctx, options) {
         .map((axis) => `${axis.name}: ${node.instance.variant[axis.id]}`);
       if (props.length) attrs.push(`props="${escapeAttribute(props.join("; "))}"`);
     }
+    if (ctx.copySources?.has(id)) attrs.push(`data-source-key="${escapeAttribute(id)}"`);
+    if (ctx.original?.[id]?.sourceNodeId) {
+      const { componentId, sourceNodeId, touched } = ctx.original[id];
+      attrs.push(`data-copy-of="${escapeAttribute(JSON.stringify({ componentId, sourceNodeId, touched }))}"`);
+    }
+    const main = ctx.pageComponent?.(id);
+    if (main) {
+      const { name, path, id, annotation } = main;
+      attrs.push(`data-main-component="${escapeAttribute(JSON.stringify({ id, name, path, annotation }))}"`);
+    }
     if (node["bool-type"]) attrs.push(`data-boolean="${escapeAttribute(node["bool-type"])}"`);
     attrs.push(...sharedStyleAttributes(node));
-    const details = node.strokes?.map((stroke) => Object.fromEntries(
+    const details = styles.strokes?.map((stroke) => Object.fromEntries(
       ["capStart", "capEnd", "dash", "gap"].filter((key) => stroke[key] !== undefined).map((key) => [key, stroke[key]]),
     ));
     if (details?.some((entry) => Object.keys(entry).length)) {
@@ -721,6 +756,7 @@ export function encodeTree(nodes, rootId, ctx, options) {
     if (node.locked) attrs.push('data-locked="true"');
     if (node.proportionLock !== undefined) attrs.push(`data-proportion-lock="${node.proportionLock}"`);
     if (node["hide-fill-on-export"]) attrs.push('data-hide-fill-on-export="true"');
+    if (node["token-values"]) attrs.push(`data-token-values="${escapeAttribute(JSON.stringify(node["token-values"]))}"`);
     for (const field of ["exports", "grids"]) {
       if (node[field]?.length) attrs.push(`data-${field}="${escapeAttribute(JSON.stringify(node[field]))}"`);
     }
@@ -840,9 +876,10 @@ function encodeTextContent(node, ctx) {
           const writer = createClassWriter({}, ctx, "text run");
           textStyleClasses(writer, style, ctx, base);
           const paint = run.fills?.[0];
-          if (paint) writer.add(`text-[${colorLiteral(paint)}]`);
+          if (paint && !layeredText(run.fills)) writer.add(`text-[${colorLiteral(paint)}]`);
           const text = escapeText(run.text ?? "");
           const attrs = sharedStyleAttributes({ textStyle: style, fills: run.fills });
+          if (layeredText(run.fills)) attrs.push(paintAttribute("fills", run.fills, ctx, ctx.currentFile));
           if (writer.classes.length) attrs.push(`class="${writer.classes.join(" ")}"`);
           return attrs.length ? `<span ${attrs.join(" ")}>${text}</span>` : text;
         })

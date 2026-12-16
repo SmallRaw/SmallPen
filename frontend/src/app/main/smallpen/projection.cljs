@@ -50,6 +50,8 @@
                                                   components
                                                   layout)))
         data     (-> (ctf/make-file-data file-id nil)
+                     (cond-> (:baseFontSize manifest)
+                       (ctf/set-base-font-size (:baseFontSize manifest)))
                      (assoc :pages (mapv :id pages))
                      (assoc :pages-index (into {} (map (juxt :id identity)) pages))
                      (assoc :components

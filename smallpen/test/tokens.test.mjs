@@ -673,3 +673,26 @@ test("the first Penpot Token changes create one library entry whose inverse remo
   assert.equal(reversed.snapshot.revision, snapshot.revision);
   assert.deepEqual(reversed.result.deletedFiles, ["tokens/tokens.json"]);
 });
+
+test("whole library imports resolve their own selection and can be undone", async () => {
+  const snapshot = await loadPackageFromValues("memory://import.smallpen", await tokenValues());
+  const batch = compilePenpotChanges(snapshot, {
+    commitId: "import",
+    changes: [{
+      type: "set-tokens-lib",
+      "tokens-lib": {
+        sets: [{ id: setRuntimeId, name: "Base", tokens: [
+          { id: colorTokenRuntimeId, name: "color.primary", type: "color", value: "#123456" },
+          { id: addedTokenRuntimeId, name: "size.card", type: "sizing", value: 144 },
+        ] }],
+        themes: [{ id: themeRuntimeId, name: "Night", sets: ["Base"] }],
+      },
+    }, { type: "set-own-tokens-status", "theme-ids": [themeRuntimeId], "set-ids": null }],
+  });
+  const prepared = await prepareOperationBatch(snapshot, batch);
+  const library = tokenEntry(prepared.snapshot);
+  assert.equal(library.sets[0].tokens[0].value, "#123456");
+  assert.deepEqual(library.activeThemeIds, [themeId]);
+  const undone = await prepareOperationBatch(prepared.snapshot, prepared.result.inverseBatch);
+  assert.deepEqual(tokenEntry(undone.snapshot), tokenEntry(snapshot));
+});

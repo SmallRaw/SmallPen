@@ -212,6 +212,28 @@ export const OPERATION_SCHEMAS = Object.freeze({
     "put-canvases",
     { canvases: [{ id: "cnv_settings", name: "Settings", screens: ["scr_settings"] }], type: "put-canvases" },
   ),
+  "set-copy-source": op(
+    "Link a local copy to its main shape, or omit the source to detach it",
+    "product",
+    { nodeId: NODE_ID, screenId: SCREEN_ID, presentationId: PRESENTATION_ID,
+      componentId: field("string", "Component id on the copy root"), sourceNodeId: field("string", "Original shape id") },
+    "set-copy-source",
+    { nodeId: "node_copy", screenId: "scr_home", presentationId: "pres_home", type: "set-copy-source" },
+  ),
+  "set-page-component": op(
+    "Make a page frame a local main component or omit component to detach the main",
+    "product",
+    { componentId: COMPONENT_ID, component: field("object", "Main frame location, name, path and optional annotation") },
+    "set-page-component",
+    { componentId: "cmp_card", component: { name: "Card", path: "", mainNodeId: "node_card", screenId: "scr_home", presentationId: "pres_home" }, type: "set-page-component" },
+  ),
+  "set-base-font-size": op(
+    "Set the document base font size used for rem units, or omit it to restore the default",
+    "product",
+    { baseFontSize: field("string", "Base font size, for example 16px") },
+    "set-base-font-size",
+    { baseFontSize: "16px", type: "set-base-font-size" },
+  ),
   "set-default-screen": op(
     "Choose the Screen that reads and renders use by default",
     "product",

@@ -107,6 +107,11 @@ export function validateManifest(value) {
     "invalid_manifest",
     "manifest.json must contain an object",
   );
+  if (manifest.baseFontSize !== undefined &&
+      (typeof manifest.baseFontSize !== "string" || !/^\d+(?:\.\d+)?(?:px)?$/.test(manifest.baseFontSize) ||
+       !(parseFloat(manifest.baseFontSize) > 0) || !Number.isFinite(parseFloat(manifest.baseFontSize)))) {
+    fail("invalid_base_font_size", "Base font size must be a positive pixel value");
+  }
   if (manifest.formatVersion !== 1) {
     fail(
       "unsupported_format_version",

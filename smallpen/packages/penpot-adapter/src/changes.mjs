@@ -4,6 +4,7 @@ import { compileAssetLibraryChanges } from "./compile-assets.mjs";
 import {
   isRecord,
   normalizeType,
+  stableIdFromRuntime,
   PENPOT_DERIVED_ATTRIBUTES,
   PENPOT_GEOMETRY_ATTRIBUTES,
   PENPOT_WRITE,
@@ -14,6 +15,7 @@ import {
 } from "./compile-components.mjs";
 import {
   addedShapeBoards,
+  snapshotPresentation,
   deletedCanonicalNodeIds,
   deletedWithOwnerInstance,
   nodeDescriptor,
@@ -41,6 +43,7 @@ import {
   compileMovedCanvas,
   compilePrototypeFlow,
   compileRenamedCanvas,
+  compileCanvasSettings,
   compileUpdatedPresentation,
 } from "./compile-pages.mjs";
 import {
@@ -66,7 +69,7 @@ const TOKEN_CHANGE_TYPES = new Set([
   "move-token-set-group",
   "rename-token-set-group",
   "set-active-token-themes",
-  "set-tokens-status",
+  "set-tokens-lib", "set-own-tokens-status", "set-tokens-status",
   "set-token",
   "set-token-set",
   "set-token-theme",
@@ -91,6 +94,95 @@ const COMPONENT_METADATA_ATTRIBUTES = new Set([
   "shape-ref",
   "touched",
 ]);
+
+// A local main stays on its original page. Penpot sends the component
+// record and the main's link attributes separately, in either order.
+function pageComponentChanges(snapshot, changes) {
+  const records = new Map(snapshot.domain?.locatedComponents ?? []);
+  const operations = [];
+  const consumed = new Set();
+  const mains = new Set();
+  const linked = new Set();
+  const newMains = new Set();
+  const afterAdds = [];
+  const boards = addedShapeBoards(snapshot, changes);
+  for (const change of changes) {
+    const type = normalizeType(change.type);
+    if (!["add-component", "mod-component", "del-component"].includes(type)) continue;
+    const runtime = String(change.id);
+    if (snapshot.runtime.reverseVariants?.[runtime]) continue;
+    const id = snapshot.runtime.reverseComponents?.[runtime]?.componentId ??
+      stableIdFromRuntime(runtime, "cmp_", "invalid_component_id");
+    const previous = records.get(id);
+    if (!previous && type !== "add-component") continue;
+    if (change.operations?.length || change.objects?.length) {
+      fail("unsupported_component_payload", "Use the main frame to edit component shapes");
+    }
+    const component = { ...previous };
+    if (type === "add-component") {
+      const frameId = String(change["main-instance-id"]);
+      const board = boards.get(frameId);
+      const frame = snapshot.runtime.reverseNodes[frameId] ??
+        (board && nodeDescriptor(snapshot, frameId, board, true));
+      if (board) newMains.add(id);
+      mains.add(frameId);
+      if (!frame || snapshot.runtime.pages[frame.screenId]?.[frame.presentationId] !== change["main-instance-page"]) {
+        fail("invalid_component_main", "The main must be a frame on the selected page");
+      }
+      Object.assign(component, { mainNodeId: frame.nodeId, screenId: frame.screenId,
+        presentationId: frame.presentationId, path: "" });
+    }
+    for (const key of ["name", "path", "annotation"]) {
+      if (change[key] != null) component[key] = change[key];
+      else if (key === "annotation" && change[key] === null) delete component.annotation;
+    }
+    if (!newMains.has(id)) {
+      mains.add(snapshot.runtime.nodes[component.screenId][component.presentationId][component.mainNodeId]);
+    }
+    const op = { type: "set-page-component", componentId: id };
+    if (type === "del-component") records.delete(id);
+    else {
+      records.set(id, component);
+      op.component = component;
+    }
+    (newMains.has(id) ? afterAdds : operations).push(op);
+    consumed.add(change);
+  }
+  // A local copy stores each shape separately. Its children only carry a
+  // shape-ref, while the root also identifies the owning component.
+  for (const change of changes) {
+    if (normalizeType(change.type) !== "mod-obj" || mains.has(change.id)) continue;
+    const target = snapshot.runtime.reverseNodes?.[change.id];
+    if (!target) continue;
+    const attrs = Object.fromEntries((change.operations ?? [])
+      .filter((op) => normalizeType(op.type) === "set").map((op) => [normalizeType(op.attr), op.val]));
+    if (!Object.hasOwn(attrs, "shape-ref")) continue;
+    const page = snapshotPresentation(snapshot, target);
+    const current = page?.nodes[target.nodeId];
+    if (!current || current.instance || current.type === "COMPONENT") continue;
+    const source = snapshot.runtime.reverseNodes?.[attrs["shape-ref"]];
+    const componentId = snapshot.runtime.reverseComponents?.[attrs["component-id"]]?.componentId;
+    if (attrs["shape-ref"] != null && (!source || (attrs["component-id"] && !records.has(componentId)))) continue;
+    if (!source && !current.sourceNodeId && !linked.has(change.id)) continue;
+    const { nodeId, screenId, presentationId } = target;
+    const op = { type: "set-copy-source", nodeId, screenId, presentationId };
+    if (source) {
+      op.sourceNodeId = source.nodeId;
+      if (componentId) op.componentId = componentId;
+    }
+    operations.push(op);
+    linked.add(change.id);
+  }
+  return {
+    operations,
+    afterAdds,
+    changes: changes.filter((change) => !consumed.has(change)).map((change) => {
+      if ((!mains.has(change.id) && !linked.has(change.id)) || normalizeType(change.type) !== "mod-obj") return change;
+      return { ...change, operations: change.operations.filter((op) =>
+        !COMPONENT_METADATA_ATTRIBUTES.has(normalizeType(op.attr))) };
+    }),
+  };
+}
 
 function stripClearedComponentMetadata(change) {
   const ops = Array.isArray(change.operations) ? change.operations : [];
@@ -129,7 +221,16 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   if (typeof commit.commitId !== "string" || commit.commitId.length === 0) {
     fail("invalid_penpot_commit", "Penpot commit must contain a commitId");
   }
-  const shiftedChanges = childOrderAsReorder(commit.changes).map((change) =>
+  const expanded = commit.changes.map((change) => {
+    if (normalizeType(change?.type) !== "mod-obj" || !Array.isArray(change.operations)) return change;
+    return { ...change, operations: change.operations.flatMap((op) => {
+      if (normalizeType(op?.type) !== "assign") return [op];
+      if (!isRecord(op.value)) fail("invalid_penpot_operation", "assign requires a map");
+      const { value, ...flags } = op;
+      return Object.entries(value).map(([attr, val]) => ({ ...flags, type: "set", attr, val }));
+    }) };
+  });
+  const shiftedChanges = childOrderAsReorder(expanded).map((change) =>
     withoutLayoutOffset(snapshot, change),
   );
   // Native variants: a variant switch on a copy, and every structural edit
@@ -145,7 +246,8 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
     options,
   );
   snapshot = componentSetState.snapshot;
-  const links = compileInstanceLinks(snapshot, componentSetState.changes);
+  const local = pageComponentChanges(snapshot, componentSetState.changes);
+  const links = compileInstanceLinks(snapshot, local.changes);
   const unshiftedChanges = links.changes;
   const domainInstances = domainInstanceAdds(snapshot, unshiftedChanges);
   snapshot.addedNodeIds = domainInstances.nodeIds;
@@ -174,6 +276,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   const operations = [
     ...switches.operations,
     ...componentSetState.operations,
+    ...local.operations,
     ...links.operations,
   ];
   const movedChildIds = new Set();
@@ -190,7 +293,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   const addedNodes = new Map();
   const childOrderSpecs = new Map();
   let acceptedNoOp =
-    switches.operations.length > 0 || componentSetState.accepted === true;
+    switches.operations.length > 0 || links.accepted === true || componentSetState.accepted === true;
   const reverseComponentNodes = snapshot.runtime?.reverseComponentNodes ?? {};
   const sourceChanges = commitChanges.filter((change) => !isEmptyMove(change));
   const geometry = penpotGeometryContext(sourceChanges);
@@ -199,7 +302,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
     if (type === "add-component" || type === "del-component") {
       fail(
         "unsupported_in_html_format",
-        "A page element cannot be a component; define components in components/*.html",
+        "No matching local main component was found for this change",
       );
     } else if (type === "mod-component") {
       // Component metadata sync rides along on unrelated commits with an
@@ -220,7 +323,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
       } else {
         fail(
           "unsupported_in_html_format",
-          "A page element cannot be a component; define components in components/*.html",
+          "No matching local main component was found for this change",
         );
       }
     } else if (type === "reg-objects") {
@@ -280,21 +383,38 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
       operations.push(compileAddedCanvas(snapshot, change));
     } else if (type === "del-page") {
       operations.push(...compileDeletedCanvas(snapshot, change));
+    } else if (type === "set-guide" || type === "set-default-grid") {
+      compileCanvasSettings(snapshot, { ...change, type }, operations);
+      acceptedNoOp = true;
     } else if (type === "mod-page") {
-      // The page name is the canvas name; a one-board canvas still takes
-      // the page's other settings (background, pixel grid) as before.
-      const { name, ...settings } = change;
-      const renamed = name !== undefined ? compileRenamedCanvas(snapshot, change) : undefined;
-      const others = Object.keys(settings).some((key) => ["background", "pixel-grid-color", "pixel-grid-opacity"].includes(key));
+      const { name, "background-token": token, ...settings } = change;
       const page = pageDescriptorById(snapshot, change.id);
-      const operation = others && page.screenId !== undefined ? compileUpdatedPresentation(snapshot, settings) : undefined;
-      if (renamed) operations.push(renamed);
-      if (operation) operations.push(operation);
-      if (!renamed && !operation) acceptedNoOp = true;
+      if (name !== undefined) {
+        const renamed = compileRenamedCanvas(snapshot, change);
+        if (renamed) {
+          const pending = operations.findLast((item) => item.type === "put-canvases");
+          if (pending) pending.canvases.find((canvas) => canvas.id === page.canvasId).name = name;
+          else operations.push(renamed);
+        }
+      }
+      const stored = snapshot.runtime.canvases?.find((canvas) => canvas.id === page.canvasId)?.settings;
+      const useCanvas = !page.screenId || ["background", "pixel-grid-color", "pixel-grid-opacity"]
+        .some((key) => Object.hasOwn(stored ?? {}, key));
+      if (useCanvas) compileCanvasSettings(snapshot, change, operations);
+      else {
+        if (token !== undefined) compileCanvasSettings(snapshot, { id: change.id, "background-token": token }, operations);
+        if (["background", "pixel-grid-color", "pixel-grid-opacity"].some((key) => Object.hasOwn(settings, key))) {
+          const operation = compileUpdatedPresentation(snapshot, settings);
+          if (operation) operations.push(operation);
+        }
+      }
+      acceptedNoOp = true;
     } else if (type === "mov-page") {
       operations.push(compileMovedCanvas(snapshot, change));
+    } else if (type === "set-base-font-size") {
+      operations.push({ type, baseFontSize: change["base-font-size"] });
     } else if (type === "set-flow") {
-      operations.push(compilePrototypeFlow(snapshot, change));
+      operations.push(compilePrototypeFlow(snapshot, change, operations));
     } else if (type === "mod-obj") {
       const { change: cleaned, stripped } = stripClearedComponentMetadata(change);
       if (stripped && cleaned.operations.length === 0) {
@@ -471,6 +591,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
     operations,
     operationsByNode,
   );
+  operations.push(...local.afterAdds);
   compileChildOrder(snapshot, sourceChanges, operations, childOrderSpecs);
   for (const tokenOperation of operationsByToken.values()) {
     if (tokenOperation.value !== undefined) {

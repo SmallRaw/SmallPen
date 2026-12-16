@@ -88,3 +88,16 @@ export function sameJsonValue(left, right) {
   }
   return left === right;
 }
+
+export function compileTokenValues(operation, item, node) {
+  if (!isRecord(item.values)) fail("invalid_token_values", "Expected a map of values");
+  const source = Object.hasOwn(operation.changes, "token-values") ? operation.changes : node;
+  const values = new Map(Object.entries(source["token-values"] ?? {}));
+  for (const [key, value] of Object.entries(item.values)) {
+    if (value == null) values.delete(key);
+    else values.set(key, value);
+  }
+  if (values.size) operation.changes["token-values"] = Object.fromEntries(values);
+  else if (node["token-values"]) operation.changes["token-values"] = null;
+  else delete operation.changes["token-values"];
+}

@@ -8,6 +8,7 @@
    [app.common.files.helpers :as cfh]
    [app.common.geom.point :as gpt]
    [app.common.transit :as t]
+   [app.common.types.tokens-lib :as ctob]
    [app.common.uuid :as uuid]
    [app.main.data.changes :as-alias dch]
    [app.main.data.helpers :as dsh]
@@ -31,6 +32,7 @@
    [app.main.store :as st]
    [app.util.i18n :refer [tr]]
    [beicon.v2.core :as rx]
+   [clojure.datafy :refer [datafy]]
    [clojure.string :as str]
    [potok.v2.core :as ptk]))
 
@@ -488,6 +490,19 @@
     (into [] (mapcat :changes) changes-with-metadata)
     changes))
 
+(defn- serialize-token-library
+  "Flatten Penpot's ordered set and theme trees for the local JSON bridge."
+  [change]
+  (if (= :set-tokens-lib (:type change))
+    (update change :tokens-lib
+            (fn [lib]
+              (when lib
+                {:sets (mapv (fn [token-set]
+                               (update (datafy token-set) :tokens (comp vec vals)))
+                             (ctob/get-sets lib))
+                 :themes (vec (ctob/get-themes lib))})))
+    change))
+
 (defn commit-workspace
   [{:keys [commit-id revn] :as params}]
   (if-let [changes (not-empty (->> (save-changes params)
@@ -503,7 +518,7 @@
       (->> (serialized-write
             #(post-json "/v1/penpot/commit"
                         {:baseRevision (:revision @workspace-state)
-                         :changes changes
+                         :changes (mapv serialize-token-library changes)
                          :commitId (str commit-id)}))
            (rx/from)
            (rx/map #(save-acknowledgement % revn))

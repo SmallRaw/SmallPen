@@ -75,10 +75,8 @@ function assign(node, field, value) {
         { field, nodeId: node.id },
       );
     }
-    node.strokes = node.strokes.map((stroke) => ({
-      ...stroke,
-      width: value,
-    }));
+    // Penpot applies a shape-level width token to the first stroke.
+    node.strokes = [{ ...node.strokes[0], width: value }, ...node.strokes.slice(1)];
     return;
   }
   // stroke binds the first stroke's color, strokes.N one stroke's color;

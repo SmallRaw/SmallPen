@@ -3,7 +3,7 @@ name: smallpen-ui-design
 description: "Design complete application screens and prototype flows, or reusable UI components, variants and page parts in SmallPen. Compose business content with those definitions into native previews, inspect and maintain the design. Use for application UI design and preview, rather than production code or character/animation materials."
 metadata:
   cli-version: "0.2.1"
-  cli-contract-revision: "ae788ca727d7433a62d3e03878e8ee79b78173707a5badd708a35396b3d9064c"
+  cli-contract-revision: "633d366ace7359c0c598d6aa750935ebae7423f30b218b71fedc0750efc7c7a6"
 ---
 
 ## Start with the task

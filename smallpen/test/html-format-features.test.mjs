@@ -355,7 +355,7 @@ test("mask mistakes name the fix", async () => {
   const component = await codes("<body></body>", {
     "components/Avatar.html": '<sp-component name="Avatar">\n  <div class="w-[64px] h-[64px]">\n    <div data-name="M" data-shape="mask"><div data-name="Shape" class="w-[10px] h-[10px]"></div></div>\n  </div>\n</sp-component>\n',
   });
-  assert.ok(component.some(([code]) => code === "page_only_element"), JSON.stringify(component));
+  assert.deepEqual(component, []);
 });
 
 test("hidden keeps a stroke, a shadow layer or a blur without drawing it", async () => {
@@ -586,4 +586,127 @@ test("local color and typography styles stay linked after the HTML is saved", as
   assert.equal(title.textStyle.typographyRef, typography.id);
   assert.equal(title.fills[0].colorRef, color.id);
   assert.equal(nodes.find((node) => node.name === "Button").strokes[0].colorRef, color.id);
+});
+
+test("a shared canvas keeps its background, guides and grid when reopened", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-canvas-"));
+  const path = join(folder, "test.smallpen");
+  try {
+    await writePackage(path, Object.fromEntries(files('<body data-background="#abcdef" class="w-[400px] h-[400px]"></body>')));
+    assert.equal((await openPackage(path)).runtime.canvases[0].settings.background, "#abcdef");
+    const save = async (changes) => {
+      const snapshot = await openPackage(path);
+      const canvas = snapshot.runtime.canvases[0];
+      assert.equal(canvas.boards.length, 2);
+      const batch = compilePenpotChanges(snapshot, { commitId: "canvas", changes: changes(canvas.pageId) });
+      await applyOperationBatch(path, { ...batch, baseRevision: snapshot.revision, batchId: "canvas-" + Math.random() });
+      return (await openPackage(path)).runtime.canvases[0];
+    };
+    const guide = { id: "d2d22222-3333-4444-8555-666666666666", axis: "x", position: 130 };
+    const settings = { background: "#224466", "background-token": "color.brand", "pixel-grid-opacity": 0.25 };
+    const canvas = await save((id) => [
+      { type: "mod-page", id, ...settings },
+      { type: "set-guide", "page-id": id, id: guide.id, params: guide },
+      { type: "set-default-grid", "page-id": id, "grid-type": "square", params: { size: 12 } },
+    ]);
+    assert.deepEqual(canvas.settings, { ...settings, guides: { [guide.id]: guide }, "default-grids": { square: { size: 12 } } });
+    const cleared = await save((id) => [
+      { type: "set-guide", "page-id": id, id: guide.id, params: null },
+      { type: "set-default-grid", "page-id": id, "grid-type": "square", params: null },
+      { type: "mod-page", id, "background-token": null },
+    ]);
+    assert.deepEqual(cleared.settings, { background: "#224466", "pixel-grid-opacity": 0.25 });
+    const reset = await save((id) => [{ type: "mod-page", id, background: null }]);
+    assert.deepEqual(reset.settings, { "pixel-grid-opacity": 0.25 });
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("nested flow starts and resolved token values survive save, partial undo and reopen", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-starts-"));
+  const path = join(folder, "test.smallpen");
+  try {
+    await writePackage(path, Object.fromEntries(files('<body class="w-[400px] h-[400px]"><div data-name="Nested" class="w-[50px] h-[50px]"></div></body>')));
+    let snapshot = await openPackage(path);
+    const page = snapshot.runtime.canvases[0].pageId;
+    const home = () => Object.values(snapshot.entries).find((entry) => entry.name === "Home").presentations[0];
+    const runtime = Object.values(snapshot.runtime.nodes).flatMap(Object.values).find((ids) => ids[home().rootId]);
+    const root = runtime[home().rootId];
+    const child = runtime[home().nodes[home().rootId].children[0]];
+    const ids = ["14313456-1111-4111-9111-123456789abc", "14313456-1111-4111-9111-123456789abd"];
+    const flow = (i, start) => ({ type: "set-flow", "page-id": page, id: ids[i],
+      params: start ? { name: "Start " + i, "starting-frame": start } : null });
+    const tokens = (values) => ({ type: "mod-obj", id: child, "page-id": page,
+      operations: [{ type: "set-token-values", values }] });
+    const save = async (batchId, changes) => {
+      const batch = compilePenpotChanges(snapshot, { commitId: batchId, changes });
+      await applyOperationBatch(path, { ...batch, baseRevision: snapshot.revision, batchId });
+      snapshot = await openPackage(path);
+    };
+    await save("starts", [{ type: "set-base-font-size", "base-font-size": "18px" }, flow(0, root), flow(1, child), tokens({ fill: "#225566", opacity: 0.4 })]);
+    assert.equal(snapshot.manifest.baseFontSize, "18px");
+    assert.deepEqual(home().prototypeFlows.map(({ id }) => id), ids);
+    assert.equal(home().prototypeFlows[1].startingNodeId, home().nodes[home().rootId].children[0]);
+    await save("remove", [flow(1), tokens({ fill: null })]);
+    assert.deepEqual(home().prototypeFlows.map(({ id }) => id), [ids[0]]);
+    assert.deepEqual(home().nodes[home().nodes[home().rootId].children[0]]["token-values"], { opacity: 0.4 });
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("gradient and image strokes and layered text fills reopen unchanged", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-paints-"));
+  const path = join(folder, "paints.smallpen");
+  try {
+    await writePackage(path, Object.fromEntries(files(`<body class="w-[400px] h-[400px]">
+      <p data-name="Title">Title</p>
+      <img data-name="Logo" src="../assets/logo.svg" alt="" class="w-[10px] h-[10px]">
+    </body>`, { "assets/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>' })));
+    const before = await openPackage(path);
+    const home = (snapshot) => Object.values(snapshot.entries).find((entry) => entry.name === "Home");
+    const screen = home(before);
+    const page = screen.presentations[0];
+    const title = Object.values(page.nodes).find((node) => node.type === "TEXT");
+    const image = Object.values(page.nodes).find((node) => node.type === "IMAGE");
+    const gradient = { type: "linear-gradient", startX: 0, startY: 0, endX: 1, endY: 1, gradientWidth: 1,
+      stops: [{ color: "#112233", offset: 0, opacity: 1 }, { color: "#aabbcc", offset: 1, opacity: 1 }] };
+    const fills = [gradient, { type: "solid", color: "#ff3322" }];
+    const strokes = [{ ...gradient, width: 3 }, { type: "image", mediaRef: image.mediaRef, width: 2 }];
+    await applyOperationBatch(path, { baseRevision: before.revision, batchId: "paints", operations: [{
+      type: "update-presentation-node", nodeId: title.id, screenId: screen.id,
+      presentationId: page.id, changes: { fills, strokes },
+    }] });
+    const saved = home(await openPackage(path)).presentations[0].nodes[title.id];
+    assert.deepEqual(saved.fills, fills);
+    assert.deepEqual(saved.strokes, strokes);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("empty token columns keep distinct CSS selectors after localized duplication", async () => {
+  const { cssTokenLibrary, decodeTokensCss, encodeTokensCss } =
+    await import("../packages/core/src/html-format/tokens-codec.mjs");
+  for (const names of [["Default"], ["default", "default 复制"], ["default", "default 复制", "default-2"]]) {
+    const library = cssTokenLibrary({
+      sets: names.map((name, i) => ({ id: "tset_" + i, name, tokens: [] })),
+      themes: names.map((name, i) => ({ id: "theme_" + i, group: "Theme", name, setIds: ["tset_" + i] })),
+      activeThemeIds: ["theme_0"],
+    });
+    const { css, defaults } = encodeTokensCss(library);
+    const result = decodeTokensCss(css, new Map(defaults));
+    assert.deepEqual(result.issues, []);
+    assert.equal(result.library.themes.length, names.length);
+    assert.equal(result.library.themes[0].name, "default");
+    if (names.length === 3) assert.equal(result.library.themes[2].name, "default-2");
+  }
+});
+
+test("a multi-stroke width binding stays on the first layer", async () => {
+  const { result, byName } = await decoded('<body><div data-name="Card" class="w-[20px] h-[20px] border-[var(--border-thin)_#445566,3px_#112233]"></div></body>');
+  assert.deepEqual(errors(result), []);
+  assert.deepEqual(byName("Card").strokes.map((stroke) => stroke.width), [1, 3]);
+  assert.ok(byName("Card").tokenBindings.strokeWidth);
 });

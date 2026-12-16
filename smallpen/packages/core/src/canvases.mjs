@@ -22,6 +22,25 @@ export function pageFlowName(screen) {
   return parts.length > 1 && parts[0].trim() ? parts[0].trim() : "";
 }
 
+const GUIDE_UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+export function validateCanvasSettings(settings) {
+  if (!isRecord(settings)) fail("invalid_canvas_settings", "Canvas settings must be an object");
+  for (const [key, value] of Object.entries(settings)) {
+    if (key === "pixel-grid-opacity" && Number.isFinite(value) && value >= 0 && value <= 1) continue;
+    if (["background", "pixel-grid-color"].includes(key) && typeof value === "string" && /^#[\da-f]{6}$/i.test(value)) continue;
+    if (key === "background-token" && typeof value === "string" && value.trim()) continue;
+    if (key === "guides" && isRecord(value) && Object.entries(value).every(([id, guide]) =>
+      GUIDE_UUID.test(id) && guide?.id === id &&
+      (guide["frame-id"] == null || GUIDE_UUID.test(guide["frame-id"])) &&
+      (guide.color == null || /^#[\da-f]{6}$/i.test(guide.color)) &&
+      ["x", "y"].includes(guide.axis) && Number.isFinite(guide.position))) continue;
+    if (key === "default-grids" && isRecord(value) && Object.entries(value).every(([type, params]) =>
+      ["column", "row", "square"].includes(type) && isRecord(params))) continue;
+    fail("invalid_canvas_settings", 'Invalid canvas setting ' + key);
+  }
+}
+
 export function validateCanvases(value, screenIds) {
   if (value === undefined) return;
   if (!Array.isArray(value)) fail("invalid_canvases", "manifest.canvases must be an array");
@@ -31,7 +50,8 @@ export function validateCanvases(value, screenIds) {
     const path = `manifest.canvases[${index}]`;
     if (!isRecord(canvas)) fail("invalid_canvases", `${path} must contain an object`);
     for (const field of Object.keys(canvas))
-      if (!["id", "name", "screens"].includes(field)) fail("invalid_canvases", `${path}.${field} is unsupported`);
+      if (!["id", "name", "screens", "settings"].includes(field)) fail("invalid_canvases", `${path}.${field} is unsupported`);
+    if (canvas.settings !== undefined) validateCanvasSettings(canvas.settings);
     stableId(canvas.id, "cnv_", "invalid_canvas_id", `${path}.id`);
     if (ids.has(canvas.id)) fail("duplicate_canvas_id", `${path}.id repeats ${canvas.id}`);
     ids.add(canvas.id);
@@ -53,6 +73,7 @@ export function resolveCanvases(manifest, entries) {
   const byId = new Map(screens.map((screen) => [screen.id, screen]));
   const canvases = (manifest.canvases ?? []).map((canvas) => ({
     explicit: true,
+    ...(canvas.settings && { settings: canvas.settings }),
     id: canvas.id,
     name: canvas.name,
     screens: canvas.screens.filter((id) => byId.has(id)),
@@ -63,6 +84,18 @@ export function resolveCanvases(manifest, entries) {
     let canvas = canvases.find((candidate) => candidate.id === DEFAULT_CANVAS_ID);
     if (!canvas) canvases.push((canvas = { id: DEFAULT_CANVAS_ID, name: DEFAULT_CANVAS_NAME, screens: [] }));
     canvas.screens.push(...rest);
+  }
+  // A package that grew from one board can still have settings on that
+  // board. Inherit unambiguous values only, preserving all original files
+  // until the user edits that setting on the canvas.
+  for (const canvas of canvases) {
+    const boards = canvas.screens.flatMap((id) => byId.get(id).presentations ?? []);
+    if (boards.length < 2) continue;
+    for (const key of ["background", "pixel-grid-color", "pixel-grid-opacity"]) {
+      if (canvas.settings?.[key] !== undefined) continue;
+      const values = new Set(boards.map((board) => board[key]).filter((value) => value != null));
+      if (values.size === 1) canvas.settings = { ...canvas.settings, [key]: [...values][0] };
+    }
   }
   return canvases;
 }
@@ -186,7 +219,7 @@ export function withCanvasPositions(snapshot) {
 // listed, so order and membership are explicit once a person or the CLI
 // arranges them.
 export function explicitCanvases(manifest, entries) {
-  return resolveCanvases(manifest, entries).map(({ id, name, screens }) => ({ id, name, screens: [...screens] }));
+  return resolveCanvases(manifest, entries).map(({ explicit, ...canvas }) => structuredClone(canvas));
 }
 
 // --- by name, for the CLI ---------------------------------------------------

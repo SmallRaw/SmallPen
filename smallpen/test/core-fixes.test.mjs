@@ -74,6 +74,9 @@ function strokeTokenValues(values) {
 test("stroke-width token bindings bind, apply, project, clear, and inverse-restore", async () => {
   const values = await fixtureValues();
   await snapshotWith(strokeTokenValues(values));
+  values.get("screens/roundtrip.json").presentations[0].nodes.node_rectangle.strokes.push(
+    { color: "#112233", type: "solid", width: 3 },
+  );
   const before = await snapshotWith(structuredClone(values));
   const batch = {
     baseRevision: before.revision,
@@ -97,9 +100,10 @@ test("stroke-width token bindings bind, apply, project, clear, and inverse-resto
       .tokenBindings.strokeWidth.assetId,
     "tok_stroke_width",
   );
-  // Projection resolves the binding to every stroke width.
+  // The shape-level token leaves other layers alone.
   const read = readDesignView(applied, { selector: { viewFormat: "structure" } });
   assert.equal(read.result.nodes.node_rectangle.strokes[0].width, 6);
+  assert.equal(read.result.nodes.node_rectangle.strokes[1].width, 3);
 
   // Clear returns to the raw value and the inverse restores the bound state.
   const cleared = await prepareOperationBatch(applied, {

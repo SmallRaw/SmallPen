@@ -9,6 +9,7 @@
   (:require
    [app.common.data :as d]
    [app.main.data.exports.assets :as de]
+   [app.main.data.helpers :as dsh]
    [app.main.data.workspace.shapes :as dwsh]
    [app.main.refs :as refs]
    [app.main.store :as st]
@@ -66,18 +67,6 @@
         toggle-content
         (mf/use-fn #(swap! open* not))
 
-        shapes-with-exports
-        (mf/with-memo [shapes]
-          (filter (comp seq :exports) shapes))
-
-        sname
-        (when (seqable? exports)
-          (let [sname  (-> shapes-with-exports first :name)
-                suffix (-> exports first :suffix)]
-            (cond-> sname
-              (and (= 1 (count exports)) (some? suffix))
-              (str suffix))))
-
         scale-enabled?
         (mf/use-fn
          (fn [export]
@@ -85,42 +74,29 @@
 
         on-download
         (mf/use-fn
-         (mf/deps ids page-id file-id exports)
+         (mf/deps ids page-id file-id type shapes)
          (fn [event]
            (dom/prevent-default event)
-           (if (= :multiple type)
-             ;; I can select multiple shapes all of them with no export settings and one of them with only one
-             ;; In that situation we must export it directly
-             (if (and (= 1 (count shapes-with-exports)) (= 1 (-> shapes-with-exports first :exports count)))
-               (let [shape       (-> shapes-with-exports first)
-                     export      (-> shape :exports first)
-                     suffix      (:suffix export)
-                     sname       (cond-> (:name shape)
-                                   (some? suffix)
-                                   (str suffix))
-                     defaults    {:page-id page-id
-                                  :file-id file-id
-                                  :name sname
-                                  :object-id (:id (first shapes-with-exports))}
-                     full-export (merge export defaults)]
-                 (st/emit! (de/request-simple-export {:export full-export})
-                           (de/export-shapes-event [full-export] "workspace:sidebar")))
-               (st/emit!
-                (de/show-workspace-export-dialog {:selected (reverse ids) :origin "workspace:sidebar"})))
-
-             ;; In other all cases we only allowed to have a single
-             ;; shape-id because multiple shape-ids are handled
-             ;; separately by the export-modal.
-             (let [defaults {:page-id page-id
-                             :file-id file-id
-                             :name sname
-                             :object-id (first ids)}
-                   exports  (mapv #(merge % defaults) exports)]
-
-               (st/emit!
-                (de/request-export {:exports exports})
-                (de/export-shapes-event exports "workspace:sidebar"))))))
-
+           ;; Sidebar props are throttled. A click immediately after a format
+           ;; change must use the current shape, including its new suffix.
+           (let [objects (dsh/lookup-page-objects @st/state file-id page-id)
+                 active  (->> (if objects (keep (d/getf objects) ids) shapes)
+                              (filter (comp seq :exports)))
+                 shape   (first active)
+                 specs   (:exports shape)]
+             (if (and (= :multiple type)
+                      (not (and (= 1 (count active)) (= 1 (count specs)))))
+               (st/emit! (de/show-workspace-export-dialog {:selected (reverse ids)
+                                                          :origin "workspace:sidebar"}))
+               (when (seq specs)
+                 (let [defaults {:page-id page-id
+                                 :file-id file-id
+                                 :name (cond-> (:name shape)
+                                         (= 1 (count specs)) (str (:suffix (first specs))))
+                                 :object-id (:id shape)}
+                       entries  (mapv #(merge % defaults) specs)]
+                   (st/emit! (de/request-export {:exports entries})
+                             (de/export-shapes-event entries "workspace:sidebar"))))))))
 
         ;; TODO: maybe move to specific events for avoid to have this logic here?
         add-export
@@ -274,7 +250,7 @@
                        :disabled in-progress?}
            (if in-progress?
              (tr "workspace.options.exporting-object")
-             (tr "workspace.options.export-object" (c (count shapes-with-exports))))])
+             (tr "workspace.options.export-object" (c (count (filter (comp seq :exports) shapes)))))])
 
         (when (and (= 1 (count ids)) (vector? exports) (seq exports))
           [:> export-preview* {:key (first ids)

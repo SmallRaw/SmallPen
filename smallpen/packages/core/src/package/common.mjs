@@ -59,7 +59,7 @@ export const OPTIONAL_NODE_FIELDS = new Set([
   "interactions",
   "lint-ignore",
   "locked",
-  "typography-overrides",
+  "token-values", "typography-overrides",
   "fillRule",
   "bool-type",
   "masked-group",

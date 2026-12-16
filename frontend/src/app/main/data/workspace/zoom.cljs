@@ -18,6 +18,7 @@
    [app.main.data.event :as ev]
    [app.main.data.helpers :as dsh]
    [app.main.data.workspace.viewport-wasm :as dwvw]
+   [app.main.smallpen.runtime :as sp]
    [app.main.streams :as ms]
    [app.util.mouse :as mse]
    [beicon.v2.core :as rx]
@@ -111,6 +112,13 @@
     (effect [_ state _]
       (dwvw/maybe-sync-workspace-local-viewport! state))))
 
+(defn- fit-margin
+  "Leave room for the floating toolbar, board title and connection port."
+  [state vport]
+  (if (and (sp/enabled?) (= :prototype (get-in state [:workspace-global :options-mode])))
+    (max mconst/viewport-fit-min-padding (min 140 (/ (:height vport) 4) (/ (:width vport) 4)))
+    mconst/viewport-fit-min-padding))
+
 (def zoom-to-fit-all
   (ptk/reify ::zoom-to-fit-all
     ptk/UpdateEvent
@@ -127,7 +135,7 @@
                     (fn [{:keys [vport] :as local}]
                       (let [srect (gal/adjust-to-viewport vport srect {:padding 160
                                                                        :min-zoom 0.01
-                                                                       :min-screen-padding mconst/viewport-fit-min-padding})
+                                                                       :min-screen-padding (fit-margin state vport)})
                             zoom  (/ (:width vport) (:width srect))]
                         (-> local
                             (assoc :zoom zoom)
@@ -182,7 +190,7 @@
                       (fn [{:keys [vport] :as local}]
                         (let [srect (gal/adjust-to-viewport vport srect {:padding 40
                                                                          :min-zoom 0.01
-                                                                         :min-screen-padding mconst/viewport-fit-min-padding})
+                                                                         :min-screen-padding (fit-margin state vport)})
                               zoom  (/ (:width vport) (:width srect))]
                           (-> local
                               (assoc :zoom zoom)
@@ -212,7 +220,7 @@
                                  vport srect
                                  {:padding 40
                                   :min-zoom 0.01
-                                  :min-screen-padding mconst/viewport-fit-min-padding})
+                                  :min-screen-padding (fit-margin state vport)})
                           zoom  (/ (:width vport)
                                    (:width srect))]
                       (-> local

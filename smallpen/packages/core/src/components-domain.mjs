@@ -11,12 +11,13 @@ import {
 // state: an interaction state the user causes (hover, pressed, disabled).
 export const AXIS_ROLES = Object.freeze(["configuration", "state"]);
 
-// The node types a Component variant may hold; Presentations also allow
-// ELLIPSE, GROUP and PATH.
 export const VARIANT_NODE_TYPES = Object.freeze([
   "COMPONENT",
   "COMPONENT_SET",
+  "ELLIPSE",
   "FRAME",
+  "GROUP",
+  "PATH",
   "IMAGE",
   "INSTANCE",
   "RECTANGLE",
@@ -65,11 +66,7 @@ function validateNode(nodeValue, nodeId, path) {
     fail(
       "unsupported_node_type",
       `${path}.type ${JSON.stringify(nodeValue.type ?? null)} is unsupported in a Component variant. ` +
-        `Variant node types: ${[...NODE_TYPES].join(", ")}` +
-        (["ELLIPSE", "GROUP", "PATH"].includes(nodeValue.type)
-          ? ` (${nodeValue.type} is allowed only in Screen Presentations; in a variant use a RECTANGLE ` +
-            "with cornerRadius for a circle, a FRAME to group, an IMAGE for an icon)"
-          : ""),
+        `Variant node types: ${[...NODE_TYPES].join(", ")}`,
       { allowedValues: [...NODE_TYPES], path: `${path}.type`, type: nodeValue.type },
     );
   }

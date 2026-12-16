@@ -204,10 +204,10 @@ export function visualFields(type, state, ctx) {
     const single = state.strokeList.length === 1;
     fields.strokes = state.strokeList.map((entry, index) => {
       const color = paint(entry.color, ctx, single ? "stroke" : `strokes.${index}`, bindings);
-      const width = entry.width ? valueOf(entry.width, ctx, single ? "strokeWidth" : undefined) : { value: 1 };
+      const width = entry.width ? valueOf(entry.width, ctx, index === 0 ? "strokeWidth" : undefined) : { value: 1 };
       if (width.binding) bindings[width.binding[0]] = width.binding[1];
-      if (entry.width?.token && !single) {
-        ctx.issue?.("unsupported_class", "A stroke-width Token binds one stroke only; write the width in px in a stroke list", ctx.currentElement?.offset ?? 0);
+      if (entry.width?.token && index !== 0) {
+        ctx.issue?.("unsupported_class", "The width Token binds the first stroke; use px for later strokes", ctx.currentElement?.offset ?? 0);
       }
       const stroke = { alignment: entry.alignment ?? "inner", color: color.color, type: "solid", width: width.value };
       if (color.opacity !== undefined) stroke.opacity = color.opacity;

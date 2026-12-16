@@ -230,6 +230,19 @@
     :project (str project-id)
     :team (str team-id)}})
 
+(t/deftest project-canvas-settings
+  (let [settings {:background-token "color.brand"
+                  :guides {page-id {:id (str page-id) :axis "x" :position 42 :frame-id (str canvas-id)}}
+                  :default-grids {:column {:type "stretch"}}}
+        result   (projection/project-snapshot
+                  (assoc-in snapshot [:runtime :canvases 0 :settings] settings)
+                  {:file-id file-id :project-id project-id})
+        page     (get-in result [:file :data :pages-index page-id])]
+    (t/is (= "color.brand" (:background-token page)))
+    (t/is (= {:id page-id :axis :x :position 42 :frame-id canvas-id}
+             (get-in page [:guides page-id])))
+    (t/is (= :stretch (get-in page [:default-grids :column :type])))))
+
 (t/deftest project-snapshot-preserves-stable-runtime-identities
   (let [{:keys [file]} (projection/project-snapshot
                         snapshot
