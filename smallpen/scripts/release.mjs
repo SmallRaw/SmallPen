@@ -530,10 +530,9 @@ export async function smokeWeb(dir, commit) {
     });
     const html = await fetch(ready.url).then((response) => response.text());
     assert.match(html, /smallpenLocalFilesReady/);
-    assert.equal(
-      (await fetch(new URL("/js/main-workspace.js", ready.url))).status,
-      200,
-    );
+    const { frontendJsPath } = await import("./copy-frontend.mjs");
+    const workspace = new URL(`/${frontendJsPath(html)}/main-workspace.js`, ready.url);
+    assert.equal((await fetch(workspace)).status, 200);
     assert.equal(
       (
         await fetch(new URL("/local/directories", ready.url), {

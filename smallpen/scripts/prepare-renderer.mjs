@@ -1,3 +1,4 @@
+import { frontendJsDirectory } from "./copy-frontend.mjs";
 import { readFile } from "node:fs/promises";
 import { copyRenderer } from "./copy-renderer.mjs";
 import { createHash } from "node:crypto";
@@ -10,11 +11,12 @@ export async function prepareRenderer() {
     root,
     "../frontend/resources/public/rendering-runtime",
   );
+  const js = await frontendJsDirectory(resolve(source, ".."));
   const target = join(root, "packages/local-package/runtime");
   const [manifest, wasm, appWasm] = await Promise.all([
     readFile(join(source, "manifest.json"), "utf8").then(JSON.parse),
     readFile(join(source, "render-wasm.wasm")),
-    readFile(resolve(root, "../frontend/resources/public/js/render-wasm.wasm")),
+    readFile(join(js, "render-wasm.wasm")),
   ]);
   const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
   if (manifest.kernelHash !== hash(wasm) || hash(wasm) !== hash(appWasm))

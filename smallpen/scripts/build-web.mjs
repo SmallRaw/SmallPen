@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import {
-  access,
   chmod,
   cp,
   mkdir,
@@ -16,7 +15,7 @@ import {
 import { dirname, join, parse, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepareRenderer } from "./prepare-renderer.mjs";
-import { copyFrontend } from "./copy-frontend.mjs";
+import { checkFrontend, copyFrontend } from "./copy-frontend.mjs";
 import { copyRuntimeDependencies } from "./copy-runtime-dependencies.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,8 +40,7 @@ export async function buildWeb({
       if (error.code !== "ENOENT") throw error;
     }
   }
-  for (const required of ["index.html", "js/main.js", "js/main-workspace.js"])
-    await access(join(frontendRoot, required));
+  await checkFrontend(frontendRoot);
   await prepareRenderer();
   await mkdir(dirname(output), { recursive: true });
   const transaction = await mkdtemp(

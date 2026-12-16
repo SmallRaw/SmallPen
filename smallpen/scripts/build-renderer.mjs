@@ -1,3 +1,4 @@
+import { frontendJsDirectory } from "./copy-frontend.mjs";
 import { createRequire } from "node:module";
 import {
   cp,
@@ -28,8 +29,9 @@ await build({
   format: "esm",
   target: "node24",
 });
+const js = await frontendJsDirectory(dirname(output));
 for (const name of ["render-wasm.js", "render-wasm.wasm"])
-  await cp(join(frontend, "resources/public/js", name), join(candidate, name));
+  await cp(join(js, name), join(candidate, name));
 await mkdir(join(candidate, "fonts"), { recursive: true });
 for (const name of await readdir(join(frontend, "resources/public/fonts")))
   if (/^sourcesanspro-.*\.ttf$/.test(name))

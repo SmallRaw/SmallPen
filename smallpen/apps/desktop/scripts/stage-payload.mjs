@@ -1,13 +1,11 @@
-import { access, cp, mkdir } from "node:fs/promises";
+import { cp, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { prepareRenderer } from "../../../scripts/prepare-renderer.mjs";
-import { copyFrontend } from "../../../scripts/copy-frontend.mjs";
+import { checkFrontend, copyFrontend } from "../../../scripts/copy-frontend.mjs";
 import { copyRuntimeDependencies } from "../../../scripts/copy-runtime-dependencies.mjs";
 
 export async function stagePayload(smallpenRoot, resources, frontendRoot) {
-  for (const required of ["index.html", "js/main.js", "js/main-workspace.js"]) {
-    await access(join(frontendRoot, required));
-  }
+  await checkFrontend(frontendRoot);
   await prepareRenderer();
   const appRoot = join(resources, "app");
   for (const [name, relative, children] of [
