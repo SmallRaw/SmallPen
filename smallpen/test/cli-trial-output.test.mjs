@@ -304,7 +304,7 @@ test("a Token missing from a theme option is named, and a partial accept says it
   await run(["check", path]);
   await edit(path, "tokens.css", "  --color-demo-ink: #25232c;\n", "");
   const { stdout } = await run(["check", path]);
-  assert.match(stdout, /warning missing_theme_value --color-demo-ink has a value for color\/dark but none for color\/light and none in :root, so under color\/light it shows another option's value/);
+  assert.match(stdout, /warning missing_theme_value --color-demo-ink has a value for color\/dark but none for color\/light and none in :root, so under color\/light it has no value unless another active group defines it/);
   await edit(path, "pages/Showcase/Composition example.html", "</body>", '  <div data-name="Bad" class="w-[10px] h-[10px] bg-nope"></div>\n</body>');
   const failed = await run(["check", path], 1);
   assert.match(failed.stdout, /^accepted revision [0-9a-f]{64}$/m);

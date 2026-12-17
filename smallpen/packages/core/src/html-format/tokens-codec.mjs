@@ -184,7 +184,6 @@ export function decodeTokensCss(source, defaults = new Map(), idFor = (prefix, k
   const tokens = new Map();
   const groups = new Map();
   const fonts = [];
-  const scopeOrder = ["base"];
   const tracking = [];
 
   for (const rule of rules) {
@@ -207,7 +206,6 @@ export function decodeTokensCss(source, defaults = new Map(), idFor = (prefix, k
       if (!groups.has(rule.group)) groups.set(rule.group, []);
       const options = groups.get(rule.group);
       if (!options.includes(rule.option)) options.push(rule.option);
-      if (!scopeOrder.includes(scope)) scopeOrder.push(scope);
     }
     for (const declaration of rule.declarations) {
       if (!declaration.name.startsWith("--")) {
@@ -300,19 +298,22 @@ export function decodeTokensCss(source, defaults = new Map(), idFor = (prefix, k
     } else byClassRest.set(key, token.name);
   }
 
+  // The editor moves whole groups. Normalize interleaved external CSS
+  // before resolving anything so a later save cannot change the winner.
+  const scopeOrder = ["base", ...[...groups].flatMap(([group, options]) =>
+    options.map((option) => group + "/" + option))];
+  const rank = new Map(scopeOrder.map((scope, i) => [scope, i]));
+  for (const token of tokens.values()) {
+    token.scopes = new Map([...token.scopes].sort(([a], [b]) => rank.get(a) - rank.get(b)));
+  }
   missingThemeValues(tokens, groups, issues);
   missingTranslations(tokens, groups, defaults, issues);
   const library = buildLibrary(tokens, groups, scopeOrder, defaults, issues, idFor);
   return { library, tokens, groups, fonts, issues };
 }
 
-// An option that gives some strings its own words (a language) should give
-// all of them: a string it leaves out shows :root's words there. The option
-// selected by default holds :root's words, so it may leave them out.
-// A Token with no :root value takes its value from the options that set
-// it; under an option of the same group that leaves it out it has none,
-// and a page draws another option's value. A warning, so packages made
-// that way in the App still open.
+// Other active groups may supply a missing value. Warn without
+// borrowing an inactive option or preventing the package from opening.
 function missingThemeValues(tokens, groups, issues) {
   for (const token of tokens.values()) {
     if (token.scopes.has("base")) continue;
@@ -324,7 +325,7 @@ function missingThemeValues(tokens, groups, issues) {
         issueAt(
           issues,
           "missing_theme_value",
-          `--${token.name} has a value for ${set.map((name) => `${group}/${name}`).join(", ")} but none for ${group}/${option} and none in :root, so under ${group}/${option} it shows another option's value; add it to :root[data-${group}="${option}"] (or to :root for every option)`,
+          `--${token.name} has a value for ${set.map((name) => `${group}/${name}`).join(", ")} but none for ${group}/${option} and none in :root, so under ${group}/${option} it has no value unless another active group defines it; add it to :root[data-${group}="${option}"] (or to :root for every option)`,
           token.offset,
           "warning",
         );
@@ -538,6 +539,10 @@ export function encodeTokensCss(library, { fontFaces = [] } = {}) {
   // An axis starts with one option, often still empty. Keep its selector so
   // the next save can add a second column without losing the first one.
   const scopedGroups = [...groups].filter(([group]) => Boolean(group));
+  const order = new Map([...sets.keys()].map((id, index) => [id, index]));
+  const position = (theme) => Math.max(-1, ...theme.setIds.map((id) => order.get(id) ?? -1));
+  for (const [, options] of scopedGroups) options.sort((a, b) => position(a) - position(b));
+  scopedGroups.sort((a, b) => position(a[1][0]) - position(b[1][0]));
   const alwaysOnSetIds = new Set();
   if (sets.has(BASE_SET_ID)) alwaysOnSetIds.add(BASE_SET_ID);
   if (themes.length === 0) {
@@ -662,7 +667,6 @@ export function resolveTokenValue(tokens, name, selection, depth = 0) {
     const [group, option] = scope.split("/");
     if (selection.get(group) === option) entry = candidate;
   }
-  entry ??= [...token.scopes.values()][0];
   if (!entry) return undefined;
   if (entry.alias) return resolveTokenValue(tokens, entry.alias, selection, depth + 1);
   return entry.value;

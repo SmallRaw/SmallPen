@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { checkPackageFiles, decodePackageFiles, encodePackage } from "@smallpen/core";
+import { checkPackageFiles, decodePackageFiles, encodePackage, projectEffectiveSnapshot, resolveEffectiveToken, selectTokenThemes } from "@smallpen/core";
 import { applyOperationBatch, openPackage } from "@smallpen/local-package";
 import { compilePenpotChanges } from "@smallpen/penpot-adapter";
 import { pageHtml, writePackage } from "./helpers/named.mjs";
@@ -881,4 +881,60 @@ test("the first canvas edit preserves the displayed flow order instead of alphab
   ] });
   await applyOperationBatch(path, { ...batch, baseRevision: snapshot.revision, batchId: "settings" });
   assert.deepEqual((await openPackage(path)).runtime.canvases[0].boards, canvas.boards);
+});
+
+async function overrideFixture(t, css, selected = "dark") {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-overrides-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, "test.smallpen");
+  await writePackage(path, Object.fromEntries(files('<body class="w-[400px] h-[400px] bg-[var(--color-ink)]"></body>', {
+    "index.html": INDEX.replace("<html>", `<html data-theme="${selected}">`),
+    "tokens.css": css,
+  })));
+  const save = async (batchId, operations) => {
+    const { revision } = await openPackage(path);
+    await applyOperationBatch(path, { batchId, operations, baseRevision: revision });
+    return openPackage(path);
+  };
+  const surface = (snapshot) => {
+    const presentation = projectEffectiveSnapshot(snapshot).entries["pages/Home"].presentations[0];
+    return presentation.nodes[presentation.rootId].fills[0].color;
+  };
+  return { initial: await openPackage(path), save, surface };
+}
+
+test("interleaved external groups, aliases and explicit priority survive unrelated edits and reopen", async (t) => {
+  const { initial, save, surface } = await overrideFixture(t, `
+    :root { --color-main: #111111; --color-ink: var(--color-main); --radius-other: 4px; }
+    :root[data-theme="light"] {}
+    :root[data-density="compact"] { --color-main: #333333; }
+    :root[data-theme="dark"] { --color-main: #222222; }
+  `);
+  assert.equal(surface(initial), "#333333");
+  const edited = await save("edit", [{ type: "set-token-value", path: "radius-other", value: 8 }]);
+  assert.equal(surface(edited), "#333333");
+  const library = structuredClone(edited.entries["tokens.css"]);
+  const density = library.sets.find((set) => set.name === "density/compact");
+  library.sets = library.sets.filter((set) => set !== density);
+  library.sets.splice(1, 0, density);
+  const moved = await save("move", [{ type: "replace-token-library", library }]);
+  assert.equal(surface(moved), "#222222");
+  assert.equal(surface(selectTokenThemes({ product: moved }, ["theme/light"]).product), "#333333");
+});
+
+test("removing a bound definition rebinds by name and inactive options cannot leak through aliases", async (t) => {
+  const { initial, save, surface } = await overrideFixture(t, `
+    :root { --color-ink: #111111; --color-alias: var(--color-ink); }
+    :root[data-theme="dark"] { --color-ink: #222222; }
+    :root[data-theme="light"] {}
+  `);
+  const library = structuredClone(initial.entries["tokens.css"]);
+  library.sets[0].tokens = library.sets[0].tokens.filter((token) => token.name !== "color-ink");
+  const dark = await save("clear", [{ type: "replace-token-library", library }]);
+  assert.equal(surface(dark), "#222222");
+  const light = selectTokenThemes({ product: dark }, ["theme/light"]).product;
+  for (const token of light.entries["tokens.css"].sets.flatMap((set) => set.tokens)) {
+    assert.ok(!resolveEffectiveToken(light, { packageId: light.manifest.packageId, assetId: token.id }));
+  }
+  assert.notEqual(surface(light), "#222222");
 });

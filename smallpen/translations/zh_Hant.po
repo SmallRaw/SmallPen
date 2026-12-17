@@ -633,6 +633,50 @@ msgstr "預覽"
 msgid "workspace.tokens.matrix.contract-draft-note"
 msgstr "本次評審草稿只保存在面板本地，暫不變更 Package 格式。"
 
-#: src/app/main/smallpen/ui/toolbar.cljs
-msgid "smallpen.tokens.manager"
-msgstr "Token 管理器"
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.base"
+msgstr "全域"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.default-value"
+msgstr "預設值"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.available"
+msgstr "可繼承變數"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.priority"
+msgstr "拖曳調整順序，右側模式群組優先"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.search"
+msgstr "搜尋變數"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.copy-option"
+msgstr "複製此欄及其值"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.override-existing"
+msgstr "覆寫現有變數"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.shadowed"
+msgstr "已被覆寫 · 最後一項生效"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.source"
+msgstr "值來源 · 最後一項生效"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.clear"
+msgstr "清除此項，有可用值時恢復繼承"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.scope"
+msgstr "新增變數範圍"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.every-option"
+msgstr "所有細分項"

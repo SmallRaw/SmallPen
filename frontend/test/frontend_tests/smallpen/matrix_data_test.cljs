@@ -151,6 +151,11 @@
                 (ctob/add-set (token-set "Light" [(token "--accent" :color "#ffffff")])))]
     (t/is (= [] (matrix-data/project-axes lib)))))
 
+(t/deftest empty-base-is-hidden-but-available-for-the-first-global-variable
+  (let [lib (ctob/add-set (ctob/make-tokens-lib) (token-set "base" []))]
+    (t/is (empty? (matrix-data/root-axes lib)))
+    (t/is (some? (ctob/get-set-by-name lib "base")))))
+
 (t/deftest base-tokens-are-editable-without-a-theme
   (let [base (token-set "base" [(token "--brand" :color "#12594c")])
         lib  (-> (ctob/make-tokens-lib)
@@ -218,3 +223,23 @@
                   "--space-md" {:resolved-value 16}}
         result (matrix-data/with-resolved-values options resolved)]
     (t/is (= ["#7c4dff" 16] (mapv :resolved-value result)))))
+
+(t/deftest external-tokens-keep-their-own-source-and-write-to-the-selected-option
+  (let [lib    (-> (ctob/make-tokens-lib)
+                   (ctob/add-set (token-set "base" [(token "gap" :spacing 8)]))
+                   (ctob/add-set (token-set "Mode/Light" []))
+                   (ctob/add-set (token-set "Mode/Dark" [(token "ink" :color "#121212")]))
+                   (ctob/add-set (token-set "Brand/Alt" [(token "accent" :color "#fa3412")])))
+        axis   (first (matrix-data/project-axes lib))
+        index  (matrix-data/variable-index lib)
+        rows   (matrix-data/indexed-rows lib index axis)
+        by-key (into {} (map (juxt :name identity)) rows)
+        gap    (get by-key "gap")]
+    (t/is (= ["accent" "gap" "ink"] (mapv :name rows)))
+    (t/is (:external? gap))
+    (t/is (empty? (:definitions gap)))
+    (t/is (= [8 8] (mapv #(get-in % [:inherited :value]) (:cells gap))))
+    (t/is (= ["Mode/Light" "Mode/Dark"] (mapv :set-name (:cells gap))))
+    (t/is (nil? (get-in by-key ["ink" :cells 0 :inherited])))
+    (t/is (nil? (get-in by-key ["accent" :cells 0 :inherited])))
+    (t/is (= 1 (count (get index "gap"))))))

@@ -32,7 +32,9 @@
   [{:keys [axes active-axis axis-menu can-edit expanded show-expand-action
            on-select-axis on-axis-menu-change on-rename
            on-open-combination on-toggle-expanded on-close]}]
-  (let [axis-menu-position* (mf/use-state nil)
+  (let [dragged*            (mf/use-ref nil)
+        groups              (mapv :id (remove :root? axes))
+        axis-menu-position* (mf/use-state nil)
         popup-container     (hooks/use-portal-container :popup)
 
         toggle-axis-menu
@@ -74,8 +76,6 @@
 
     [:header {:class (stl/css-case :axis-bar true
                                    :axis-bar-expanded expanded)}
-     (when expanded
-       [:strong {:class (stl/css :manager-title)} (tr "smallpen.tokens.manager")])
      [:nav {:class (stl/css :axis-tabs)
             :on-scroll #(on-axis-menu-change nil)
             :aria-label (tr "workspace.tokens.matrix.axes")}
@@ -83,6 +83,23 @@
             :let [editable-axis? (and can-edit (not (:root? axis)))]]
         [:div {:key (str id)
                :class (stl/css :axis-tab-wrapper)
+               :draggable (boolean editable-axis?)
+               :title (when editable-axis? (tr "smallpen.tokens.priority"))
+               :on-drag-start (when editable-axis?
+                                (fn [event]
+                                  (mf/set-ref-val! dragged* id)
+                                  (.setData (.-dataTransfer event) "text/plain" name)))
+               :on-drag-end #(mf/set-ref-val! dragged* nil)
+               :on-drag-over (when editable-axis?
+                               (fn [event]
+                                 (when (mf/ref-val dragged*) (dom/prevent-default event))))
+               :on-drop (when editable-axis?
+                          (fn [event]
+                            (when-let [source (mf/ref-val dragged*)]
+                              (dom/prevent-default event)
+                              (dom/stop-propagation event)
+                              (st/emit! (sptm/move-domain groups source id))
+                              (mf/set-ref-val! dragged* nil))))
                :on-context-menu (when editable-axis?
                                   (fn [event]
                                     (dom/prevent-default event)
@@ -158,7 +175,7 @@
              (dom/stop-propagation event)
              (st/emit! (sptm/duplicate-token-matrix-variant
                         (:name active-axis)
-                        write-set-id)))))
+                        write-set-id :inherit? true)))))
 
         confirm-delete-variant
         (mf/use-fn
@@ -223,6 +240,10 @@
            [:> dropdown-menu-item* {:class (stl/css :matrix-menu-item)
                                     :on-click #(on-rename % :variant variant)}
             (tr "labels.rename")]
+           [:> dropdown-menu-item* {:class (stl/css :matrix-menu-item)
+                                    :on-click #(st/emit! (sptm/duplicate-token-matrix-variant
+                                                          (:name active-axis) (:set-id variant)))}
+            (tr "smallpen.tokens.copy-option")]
            [:> dropdown-menu-item* {:class (stl/css :matrix-menu-item :danger-menu-item)
                                     :on-click #(confirm-delete-variant variant)}
             (tr "labels.delete")]])])
@@ -233,7 +254,7 @@
                          :on-click add-variant}])]))
 
 (mf/defc add-variable-menu*
-  [{:keys [position types on-add on-close]}]
+  [{:keys [position types on-add on-close on-override]}]
   (let [popup-container (hooks/use-portal-container :popup)]
     (mf/portal
      (mf/html
@@ -244,6 +265,10 @@
                            :id "token-matrix-add-variable"
                            :class (stl/css :matrix-menu :add-variable-menu)
                            :on-close on-close}
+        (when on-override
+          [:> dropdown-menu-item* {:class (stl/css :matrix-menu-item)
+                                   :on-click on-override}
+           (tr "smallpen.tokens.override-existing")])
         (for [type types]
           (let [{:keys [title]} (get dwta/token-properties type)]
             [:> dropdown-menu-item* {:key (name type)

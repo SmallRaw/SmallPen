@@ -633,6 +633,50 @@ msgstr "Unset"
 msgid "workspace.tokens.matrix.variant-menu"
 msgstr "Open %s variant menu"
 
-#: src/app/main/smallpen/ui/toolbar.cljs
-msgid "smallpen.tokens.manager"
-msgstr "Token Manager"
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.base"
+msgstr "Global"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.default-value"
+msgstr "Default value"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.available"
+msgstr "Available variables"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.priority"
+msgstr "Drag to reorder. Groups on the right take priority."
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.search"
+msgstr "Search variables"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.copy-option"
+msgstr "Duplicate with values"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.override-existing"
+msgstr "Override existing variable"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.shadowed"
+msgstr "Overridden · last value wins"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.source"
+msgstr "Sources · last value wins"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.clear"
+msgstr "Remove this definition and inherit if available"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.scope"
+msgstr "Create variable in"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.every-option"
+msgstr "All options"

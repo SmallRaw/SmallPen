@@ -230,6 +230,22 @@ export function applyEffectiveTokenBindings(nodeValue, product, options = {}) {
   for (const [field, reference] of bindings) {
     const effective = resolveEffectiveToken(product, reference, options);
     if (!effective) {
+      // A sparse CSS variable may be undefined for the selected option.
+      // The decoded field can still contain the previous theme's value.
+      const inactive = reference.packageId === product.manifest.packageId &&
+        product.domain.tokens.get(reference.assetId);
+      if (inactive?.filePath === "tokens.css" && compatible(field, inactive)) {
+        if (field === "typography") {
+          const keep = new Set(node["typography-overrides"] ?? []);
+          node.textStyle = Object.fromEntries(Object.entries(node.textStyle ?? {}).filter(([key]) => keep.has(key)));
+        } else {
+          const defaults = { text: "", visible: true, opacity: 1, fontSize: 16,
+            fontFamily: "Source Sans Pro", fontWeight: 400, lineHeight: 1.2,
+            textTransform: "none", textDecoration: "none", shadow: [] };
+          assign(node, field, inactive.type === "color" ? "#000000" : defaults[field] ?? 0);
+        }
+        continue;
+      }
       fail("missing_token", `Token not found: ${reference.assetId}`, {
         field,
         nodeId: node.id,

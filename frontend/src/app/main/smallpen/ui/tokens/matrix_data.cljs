@@ -183,11 +183,13 @@
                           :active-theme-id (:theme-id active-variant))))))))
 
 (defn root-axes
-  "Expose each ungrouped set independently. The package base set owns :root."
+  "Keep the empty CSS base set writable without displaying a blank tab."
   [tokens-lib]
   (into []
         (keep (fn [token-set]
-                (when (= 1 (count (ctob/get-set-path token-set)))
+                (when (and (= 1 (count (ctob/get-set-path token-set)))
+                           (or (not= "base" (ctob/get-name token-set))
+                               (seq (ctob/get-tokens tokens-lib (ctob/get-id token-set)))))
                   (let [id   (ctob/get-id token-set)
                         name (ctob/get-name token-set)]
                     {:id id
@@ -304,7 +306,7 @@
           (-> active-set-names
               (set/difference axis-set-names)
               (set/union variant-set-names)
-              (conj (:set-name variant)))]
+              (conj "base" (:set-name variant)))]
       (reduce
        (fn [tokens set-name]
          (if (contains? selected-set-names set-name)
@@ -315,3 +317,53 @@
            tokens))
        {}
        (ctob/get-set-names tokens-lib)))))
+
+
+(defn variable-index
+  "Index every definition, including inactive options. The index never
+  creates a token in the destination set."
+  [lib]
+  (reduce (fn [index token-set]
+            (let [id    (ctob/get-id token-set)
+                  label (ctob/get-name token-set)
+                  path  (ctob/get-set-path token-set)]
+              (reduce (fn [result token]
+                        (update result (:name token) (fnil conj [])
+                                {:set-id id :set-name label :token token
+                                 :axis-id (if (= 1 (count path)) id (first path))}))
+                      index (vals (ctob/get-tokens lib id)))))
+          {} (when lib (ctob/get-sets lib))))
+
+(defn- contextual-cell
+  [definitions axis variant active]
+  (let [own       (some #(when (= (:set-id %) (:set-id variant)) %) definitions)
+        enabled   (-> active
+                      (set/union (or (-> variant :theme :sets) #{}))
+                      (conj "base" (:set-name variant)))
+        sources   (filterv #(contains? enabled (:set-name %)) definitions)
+        winner    (peek sources)
+        inherited (when-not own (:token winner))]
+    {:set-id (:write-set-id variant)
+     :set-name (:write-set-name variant)
+     :variant (assoc variant :set-names enabled)
+     :token (:token own)
+     :template-token (or inherited (:token own) (:token (first definitions)))
+     :unset? (nil? own)
+     :inherited inherited
+     :sources sources
+     :shadowed? (and (some? own) (not= (:set-id winner) (:set-id own)))
+     :reset? (and own (not (:root? axis)) (> (count definitions) 1))}))
+
+(defn indexed-rows
+  [lib index axis]
+  (let [variants (:variants axis)
+        active   (set/difference (spts/get-active-themes-set-names lib)
+                                 (set (map :set-name variants)))]
+    (mapv (fn [key]
+            (let [definitions (get index key)
+                  local       (filterv #(= (:id axis) (:axis-id %)) definitions)]
+              {:name key :type (-> definitions first :token :type)
+               :definitions local :locations definitions
+               :external? (empty? local)
+               :cells (mapv #(contextual-cell definitions axis % active) variants)}))
+          (sort (keys index)))))

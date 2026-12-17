@@ -98,7 +98,7 @@ function tokenByPath(snapshot, path, byPath, cache) {
 
 function activeTargetToken(owner, token, byPath) {
   return token?.filePath === penpotTokenEntry(owner)
-    ? (byPath.get(token.path) ?? token)
+    ? (byPath.get(token.path) ?? (token.filePath === "tokens.css" ? undefined : token))
     : token;
 }
 
@@ -143,6 +143,11 @@ function contextualTokenValue(token, owner, byPath, cache) {
       break;
     }
     const target = tokenByPath(owner, alias, byPath, cache);
+    // JSON libraries allow direct references into disabled sets. CSS
+    // variables only exist under selectors matching the current context.
+    if (target?.filePath === "tokens.css" && !byPath.has(alias)) {
+      return { found: false, value: undefined };
+    }
     if (!target) {
       fail("missing_token_alias", `Missing Token alias: ${alias}`, {
         path: current.path,

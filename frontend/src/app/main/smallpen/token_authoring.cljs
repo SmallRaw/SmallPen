@@ -37,19 +37,37 @@
               (update :type keyword)
               (ctob/make-token))})
 
+(defn- package-value
+  "The creation form returns text even for numeric CSS variables.
+  Keep aliases and text tokens unchanged."
+  [type value]
+  (if (and (string? value)
+           (contains? #{:border-radius :dimensions :font-size :letter-spacing
+                        :number :opacity :rotation :sizing :spacing :stroke-width} type)
+           (re-matches #"[+-]?(?:\d+\.?\d*|\.\d+)(?:px|deg|%)?" value))
+    (cond
+      (and (= :opacity type) (.endsWith value "%")) (/ (js/parseFloat value) 100)
+      (.endsWith value "%") value
+      (and (.endsWith value "deg") (not= type :rotation)) value
+      (and (.endsWith value "px") (contains? #{:opacity :number :rotation} type)) value
+      :else (js/parseFloat value))
+    value))
+
 (defn create-row
   [tokens-lib set-ids token]
-  (mapv #(edit->clj % (:value token))
-        (array-seq (core/createTokenRow (sets->js tokens-lib)
-                                        (to-array (map str set-ids))
-                                        (token->js token)
-                                        #(str (uuid/next))))))
+  (let [token (update token :value #(package-value (:type token) %))]
+    (mapv #(edit->clj % (:value token))
+          (array-seq (core/createTokenRow (sets->js tokens-lib)
+                                          (to-array (map str set-ids))
+                                          (token->js token)
+                                          #(str (uuid/next)))))))
 
 (defn write-cell
   [tokens-lib set-id template value]
-  (edit->clj (core/writeTokenCell (sets->js tokens-lib)
-                                  (str set-id)
-                                  (token->js template)
-                                  (clj->js value)
-                                  #(str (uuid/next)))
-             value))
+  (let [value (package-value (:type template) value)]
+    (edit->clj (core/writeTokenCell (sets->js tokens-lib)
+                                    (str set-id)
+                                    (token->js template)
+                                    (clj->js value)
+                                    #(str (uuid/next)))
+               value)))

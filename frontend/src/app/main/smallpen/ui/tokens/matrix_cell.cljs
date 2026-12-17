@@ -363,7 +363,7 @@
   {::mf/private true}
   [{:keys [cell can-edit? choices reference-options on-save]}]
   (let [token (cell-token cell)
-        value (if (:token cell)
+        value (if (or (:token cell) (:inherited cell))
                 (dwtf/format-token-value (:value token))
                 "")
         option-values (set choices)
@@ -395,19 +395,21 @@
                      (str " · " resolved-value)))]))])]]))
 
 (mf/defc token-value-cell*
-  [{:keys [cell can-edit? edit expanded reference-options resolved-tokens on-start-edit
+  [{:keys [cell can-edit? edit expanded reference-options options-fn resolved-tokens on-start-edit
            on-change-value on-save-value on-save-choice on-open-color on-cancel]}]
   (if-let [token (cell-token cell)]
     (let [cell-id (cell-edit-id cell)
           editing? (= cell-id (:id edit))
-          defined? (some? (:token cell))
+          defined? (some? (or (:token cell) (:inherited cell)))
           value (when defined? (dwtf/format-token-value (:value token)))
-          reference? (boolean (token-reference? (:value token)))
-          resolved-value (when reference?
+          reference? (and defined? (token-reference? (:value token)))
+          resolved-value (when (and reference? (not (:shadowed? cell)))
                            (resolved-value-label token resolved-tokens))
           displayed-value (or resolved-value value)
+          ;; Build the library-wide list only when this cell needs it.
           resolved-reference-options
-          (matrix-data/with-resolved-values reference-options resolved-tokens)
+          #(matrix-data/with-resolved-values (if options-fn (options-fn) reference-options)
+                                             resolved-tokens)
           color-data (when (and defined? (= :color (:type token)))
                        (color-picker-data displayed-value))
           value-title (if resolved-value
@@ -419,13 +421,13 @@
         [:> choice-value-cell* {:cell cell
                                 :can-edit? can-edit?
                                 :choices choices
-                                :reference-options resolved-reference-options
+                                :reference-options (resolved-reference-options)
                                 :on-save on-save-choice}]
 
         editing?
         [:> inline-reference-editor* {:cell cell
                                       :edit edit
-                                      :reference-options resolved-reference-options
+                                      :reference-options (resolved-reference-options)
                                       :on-change-value on-change-value
                                       :on-save-value on-save-value
                                       :on-cancel on-cancel}]
@@ -437,7 +439,7 @@
                   :aria-label (str (:name token) " " value-title)
                   :disabled (not can-edit?)
                   :on-click #(on-open-color % cell displayed-value value
-                                            resolved-reference-options)}
+                                            (resolved-reference-options))}
          [:span {:class (stl/css :color-swatch)
                  :style #js {:backgroundColor (:color color-data)}}]
          (if reference?
@@ -523,7 +525,7 @@
                                                      :variant (-> cell :variant :name)}
                                      :token modal-token})))
                  (reset! inline-edit* {:id (cell-edit-id cell)
-                                       :value (if defined?
+                                       :value (if (or defined? (:inherited cell))
                                                 (dwtf/format-token-value (:value token))
                                                 "")
                                        :original-value (when defined? (:value token))
@@ -573,6 +575,11 @@
                      (or (first (wte/humanize-errors [validation-error]))
                          (tr "errors.generic"))))]
              (cond
+               (and defined-token (:reset? cell) (str/blank? value-text))
+               (do
+                 (reset! inline-edit* nil)
+                 (st/emit! (sptm/delete-token-matrix-row [cell])))
+
                (and (nil? defined-token) (str/blank? value-text))
                (when active?
                  (reset! inline-edit* nil))

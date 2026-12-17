@@ -109,6 +109,17 @@
            (t/is (= [12 12] (mapv :value [mobile-token desktop-token])))
            (t/is (not= (:id mobile-token) (:id desktop-token)))))))))
 
+(t/deftest numeric-form-values-survive-the-first-save
+  (let [lib (current-tokens-library (setup-file-with-matrix-token-lib))
+        create (fn [type value]
+                 (let [token (ctob/make-token :name "radius-test" :type type :value value)]
+                   (get-in (spta/create-row lib [(cthi/id :mobile-set)] token) [0 :token :value])))]
+    (t/is (= 12 (create :border-radius "12")))
+    (t/is (= 12 (create :border-radius "12px")))
+    (t/is (= 0.5 (create :opacity "50%")))
+    (t/is (= "{radius.other}" (create :border-radius "{radius.other}")))
+    (t/is (= "12" (create :font-family "12")))))
+
 (t/deftest shared-authoring-preserves-opaque-composite-values
   (let [lib (current-tokens-library (setup-file-with-matrix-token-lib))
         value {"fontFamily" "Brand Sans" "fontSize" {"value" 16 "unit" "px"}}

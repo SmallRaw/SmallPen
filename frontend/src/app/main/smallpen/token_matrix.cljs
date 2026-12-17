@@ -112,8 +112,8 @@
                    (dwtp/with-propagation changes nil))))))))
 
 (defn duplicate-token-matrix-variant
-  "Creates an independent matrix column by copying the first Set once."
-  [domain-name source-set-id]
+  "Creates an independent column, optionally without copying values."
+  [domain-name source-set-id & {:keys [inherit?]}]
   (assert (string? domain-name) "expected a string for `domain-name`")
   (assert (uuid? source-set-id) "expected a uuid for `source-set-id`")
   (ptk/reify ::duplicate-token-matrix-variant
@@ -132,7 +132,9 @@
                               variant-names
                               :suffix suffix)
                 set-name (ctob/join-set-path [domain-name variant-name])
-                token-set (copy-token-set tokens-lib source-set-id set-name)
+                token-set (if inherit?
+                            (ctob/make-token-set :name set-name)
+                            (copy-token-set tokens-lib source-set-id set-name))
                 dependency-sets (disj (or (:sets source-theme) #{})
                                       (ctob/get-name source-set))
                 token-theme (ctob/make-token-theme
@@ -540,3 +542,24 @@
                    (ev/event (-> {::ev/name "delete-token"
                                   :type token-type}
                                  (merge (meta it)))))))))))
+
+
+(defn move-domain
+  "Move one top-level mode group to the drop target's position."
+  [groups source target]
+  (ptk/reify ::move-domain
+    ptk/WatchEvent
+    (watch [it state _]
+      (let [i     (.indexOf groups source)
+            j     (.indexOf groups target)
+            other (vec (remove #{source} groups))]
+        (when (and (<= 0 i) (<= 0 j) (not= i j))
+          (let [changes (-> (pcb/empty-changes it)
+                            (pcb/with-library-data (dsh/lookup-file-data state))
+                            (pcb/move-token-set-group
+                             {:from-path [source] :to-path [source]
+                              :before-path (some-> (get other j) vector)
+                              :before-group? true
+                              :prev-before-path (some-> (get groups (inc i)) vector)
+                              :prev-before-group? true}))]
+            (rx/of (dwtp/with-propagation changes nil))))))))

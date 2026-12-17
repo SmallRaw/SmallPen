@@ -27,6 +27,43 @@ function penpotTokenLibraryEntry(snapshot) {
   });
 }
 
+// HTML bindings name a variable, but the in-memory reference points to
+// one definition. Clearing that cell must keep the other definitions bound.
+function rebindRemovedDefinitions(snapshot, previous, library, inverseOperations) {
+  validateTokenLibrary(library, "tokens.css");
+  const remaining = library.sets.flatMap((set) => set.tokens);
+  const ids = new Set(remaining.map((token) => token.id));
+  const key = (token) => token.type + "/" + token.name;
+  const byName = new Map(remaining.map((token) => [key(token), token]));
+  const replacements = new Map();
+  for (const token of previous.sets.flatMap((set) => set.tokens)) {
+    if (ids.has(token.id)) continue;
+    const next = byName.get(key(token));
+    if (next) replacements.set(token.id, next.id);
+  }
+  if (!replacements.size) return [];
+  const touched = [];
+  for (const kind of ["screens", "components"]) {
+    for (const entry of snapshot.manifest.entries[kind]) {
+      const refs = new Set();
+      const visit = (value) => {
+        if (!value || typeof value !== "object") return;
+        if (value.packageId === snapshot.manifest.packageId && replacements.has(value.assetId)) {
+          refs.add(value);
+          return;
+        }
+        for (const child of Object.values(value)) visit(child);
+      };
+      visit(snapshot.entries[entry]);
+      if (!refs.size) continue;
+      restoreEntryInverse(snapshot, kind, entry, inverseOperations);
+      for (const ref of refs) ref.assetId = replacements.get(ref.assetId);
+      touched.push(entry);
+    }
+  }
+  return touched;
+}
+
 export function applyReplaceTokenLibrary(snapshot, operation, inverseOperations) {
   const previousEntry = penpotTokenLibraryEntry(snapshot);
   const previous = previousEntry
@@ -75,6 +112,8 @@ export function applyReplaceTokenLibrary(snapshot, operation, inverseOperations)
       entry,
     );
   }
+  const rebound = previous && entry === "tokens.css"
+    ? rebindRemovedDefinitions(snapshot, previous, library, inverseOperations) : [];
   snapshot.entries[entry] = library;
   inverseOperations.unshift({
     ...(previousEntry ? {} : { entry }),
@@ -86,7 +125,7 @@ export function applyReplaceTokenLibrary(snapshot, operation, inverseOperations)
       ...tokenLibraryAffectedIds(previous),
       ...tokenLibraryAffectedIds(library),
     ],
-    entries: previousEntry ? [entry] : ["manifest.json", entry],
+    entries: previousEntry ? [entry, ...rebound] : ["manifest.json", entry],
   };
 }
 

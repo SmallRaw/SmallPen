@@ -20,12 +20,6 @@
   border-block-end: $b-1 solid var(--color-background-quaternary);
 }
 
-.manager-title {
-  @include use-typography("body-medium");
-  padding-inline: var(--sp-m);
-  white-space: nowrap;
-}
-
 .axis-tabs {
   display: flex;
   flex: 1;

@@ -34,6 +34,8 @@ The `--components` catalog shows representative samples: read `preview.component
 - When the project uses Tokens: No --theme: use each project's group defaults (data-GROUP="option" on index.html's <html>), never the App's active selection. A group without a default uses its option named default, else its first option.
 - Project defaults < explicit --theme. Override only named groups; unspecified groups keep defaults. A page version chooses structure and does not choose a theme.
 - Groups and options are project-defined (lowercase): :root[data-GROUP="option"] blocks in tokens.css. Platform, language, light/dark, brand and density are examples, never required dimensions or fixed flags. --locale changes CLI labels only.
+- Put shared defaults in `:root`. Give each option only its intentional differences. Remove an override to inherit again. Keep aliases intact unless the user asks for a fixed value. Prefer one group per key. For deliberate overlaps, keep each group's blocks together in priority order, lowest first. Later groups win. SmallPen uses each group's first appearance to order interleaved blocks. Preserve that order when editing.
+- Check each affected combination, including an option without an override. A missing key never borrows from an inactive option. Fix missing values with a suitable default or explicit option values. Report unresolved keys and unintended overlaps.
 - Change a project default by editing the data-GROUP attribute on index.html's <html>; the App's own active selection changes only in the App. check, view and export never save a selection.
 - Checks: Check the package's HTML, tokens.css and rules: one line per problem with file:line:column; --render also checks text fit, bounds, overlaps and contrast.
 
