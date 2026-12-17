@@ -31,12 +31,14 @@
    [app.main.errors]
    [app.main.features :as features]
    [app.main.router :as rt]
+   [app.main.smallpen.runtime :as smallpen]
    [app.main.worker :as mw]
    [app.render-wasm.shape :as wasm.shape]
    [app.util.http :as http]
    [app.util.i18n :as i18n :refer [tr]]
    [beicon.v2.core :as rx]
    [cljs.spec.alpha :as s]
+   [clojure.walk :as walk]
    [cuerdas.core :as str]
    [potok.v2.core :as ptk]))
 
@@ -239,6 +241,26 @@
                 :interrupt
                 (dcm/go-to-workspace :file-id file-id :page-id id)))))))
 
+(defn- independent-page
+  "Penpot scopes object IDs to a page. Local packages index them across the
+  file. Remap local references but keep links to component source shapes."
+  [page]
+  (let [ids (into {} (keep (fn [id] (when (not= id uuid/zero) [id (uuid/next)])))
+                  (concat (keys (:objects page)) (keys (:flows page)) (keys (:guides page))))
+        remap #(walk/postwalk-replace ids %)
+        copy (fn [[id shape]]
+               (let [next-id (get ids id id)]
+                 [next-id (-> (reduce (fn [shape key]
+                                        (if (contains? shape key)
+                                          (update shape key remap)
+                                          shape))
+                                      shape [:parent-id :frame-id :shapes :interactions
+                                             :layout-grid-cells :variant-id])
+                              (assoc :id next-id))]))]
+    (cond-> (update page :objects #(into {} (map copy) %))
+      (:flows page) (update :flows remap)
+      (:guides page) (update :guides remap))))
+
 (defn duplicate-page
   [page-id]
   (ptk/reify ::duplicate-page
@@ -366,10 +388,11 @@
                         (assoc :objects
                                objects))
 
+            page    (if (smallpen/enabled?) (independent-page page) page)
             changes (-> (pcb/empty-changes it)
                         (pcb/add-page page)
                         (pcb/with-page page)
-                        (pcb/with-objects objects)
+                        (pcb/with-objects (:objects page))
                         ;; Create new components for each duplicated variant main
                         (as-> changes
                               (reduce add-comp changes variant-mains)))]

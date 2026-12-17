@@ -503,61 +503,116 @@
                  :themes (vec (ctob/get-themes lib))})))
     change))
 
+(defn- writable-changes
+  [state changes]
+  (->> changes
+       (into [] (comp (remove #(true? (::dps/derived-layout (meta %))))
+                      (remove no-op-change?)
+                      (remove (partial decoration-change? state))))
+       (with-layout-offsets state)))
+
+(defn- prefix-boundaries
+  "Never split a user action, even when a group spans intervening commits."
+  [commits]
+  (let [groups (mapv (comp :undo-group meta) commits)
+        starts (reduce-kv (fn [m i group]
+                            (if (and group (not (contains? m group)))
+                              (assoc m group i)
+                              m))
+                          {} groups)]
+    (loop [i (count groups) limit (count groups) result []]
+      (if (zero? i)
+        result
+        (let [j     (dec i)
+              limit (min limit (get starts (nth groups j) j))]
+          (recur j limit (cond-> result (= limit j) (conj j))))))))
+
+(defn- save-local-batch
+  "Try the whole batch first. Only a definitive validation refusal permits
+  retrying a shorter prefix on the same revision. The native save queue
+  rolls back the rejected suffix and any pending edits that depend on it."
+  [file-id commit-id commits changes state]
+  (let [revision (:revision @workspace-state)
+        send     (fn [id items]
+                   (post-json "/v1/penpot/commit"
+                              {:baseRevision revision
+                               :changes (mapv serialize-token-library items)
+                               :commitId id}))]
+    (letfn [(attempt [items n remaining cause]
+              (let [id (if cause (str commit-id "-" n) (str commit-id))]
+                (-> (if (seq items)
+                      (send id items)
+                      (js/Promise.resolve {:revision revision :operationTypes []}))
+                    (.then (fn [response]
+                             (cond-> (assoc response ::accepted items)
+                               cause
+                               (assoc :rejected {:commit-ids (mapv :commit-id (subvec commits n))
+                                                 :reason (rejection-reason cause)
+                                                 :error (select-keys (ex-data cause) [:code :type])}))))
+                    (.catch (fn [error]
+                              (if (and (rejected-commit? error)
+                                       (= file-id (:file-id @workspace-state))
+                                       (seq remaining))
+                                (let [k (first remaining)]
+                                  (attempt (writable-changes state (mapcat :changes (subvec commits 0 k)))
+                                           k (next remaining) error))
+                                (throw error)))))))]
+      (attempt changes (count commits)
+               (when (and (seq commits) (every? :commit-id commits))
+                 (prefix-boundaries commits))
+               nil))))
+
 (defn commit-workspace
-  [{:keys [commit-id revn] :as params}]
-  (if-let [changes (not-empty (->> (save-changes params)
-                                   (into [] (comp (remove #(true? (::dps/derived-layout (meta %))))
-                                                  (remove no-op-change?)
-                                                  (remove (partial decoration-change? @st/state))))
-                                   (with-layout-offsets @st/state)))]
-    (let [{:keys [file-id]} @workspace-state
-          structural? (boolean
-                       (some #(contains? structural-change-types
-                                         (name (or (:type %) %)))
-                             changes))]
-      (->> (serialized-write
-            #(post-json "/v1/penpot/commit"
-                        {:baseRevision (:revision @workspace-state)
-                         :changes (mapv serialize-token-library changes)
-                         :commitId (str commit-id)}))
-           (rx/from)
-           (rx/map #(save-acknowledgement % revn))
-           ;; 切换文件后到达的旧响应不能污染新文件的修订状态。
-           (rx/tap (fn [response]
-                     (when (= file-id (:file-id @workspace-state))
-                       (swap! local-media #(reduce disj % (referenced-local-media changes)))
-                       (update-revision! response)
-                       ;; Structural edits resync generated pages; component
-                       ;; properties refresh their labels. Token edits resync
-                       ;; bound content on screen pages too (DSE-R11/R26).
-                       (when-let [options (reprojection-options
-                                           structural? (generated-page-open?)
-                                           (:operationTypes response))]
-                         (st/async-emit! (reproject-generated-page options)))
-                       ;; A name the edit repeated was numbered ("Card 2"):
-                       ;; show the stored name and say so.
-                       (when-let [renamed (seq (:renamed response))]
-                         (st/async-emit!
-                          (reproject-generated-page {:recenter? false})
-                          (ntf/show
-                           {:content (tr "smallpen.save.renamed"
-                                         (str/join ", " (map (fn [{:keys [requested to]}] (str requested " → " to)) renamed)))
-                            :level :info
-                            :timeout 6000
-                            :type :toast}))))))
-           ;; Acknowledge a rejected change as a no-op save so the queue
-           ;; moves on; the workspace drops it locally.
-           (rx/catch (fn [cause]
-                       (if (and (rejected-commit? cause)
-                                (= file-id (:file-id @workspace-state)))
-                         (->> (remove-orphan-media changes)
-                              (rx/map (fn [_]
-                                        (st/async-emit! (drop-rejected-commit cause))
-                                        {:revision (:revision @workspace-state)
-                                         :revn (or revn 0)})))
-                         (rx/throw cause))))))
-    (rx/of {:revision (:revision @workspace-state)
-            :revn (or revn 0)})))
+  [{:keys [commit-id revn changes-with-metadata] :as params}]
+  (let [state @st/state]
+    (if-let [changes (not-empty (writable-changes state (save-changes params)))]
+      (let [{:keys [file-id]} @workspace-state
+            commits (vec changes-with-metadata)]
+        (->> (serialized-write #(save-local-batch file-id commit-id commits changes state))
+             (rx/from)
+             (rx/map #(save-acknowledgement % revn))
+             ;; 切换文件后到达的旧响应不能污染新文件的修订状态。
+             (rx/tap (fn [{accepted ::accepted :as response}]
+                       (when (= file-id (:file-id @workspace-state))
+                         (swap! local-media #(reduce disj % (referenced-local-media accepted)))
+                         (update-revision! response)
+                         ;; Structural edits resync generated pages; component
+                         ;; properties refresh their labels. Token edits resync
+                         ;; bound content on screen pages too (DSE-R11/R26).
+                         (when-let [options (reprojection-options
+                                             (some #(contains? structural-change-types (name (or (:type %) %))) accepted)
+                                             (generated-page-open?)
+                                             (:operationTypes response))]
+                           (st/async-emit! (reproject-generated-page options)))
+                         ;; A name the edit repeated was numbered ("Card 2"):
+                         ;; show the stored name and say so.
+                         (when-let [renamed (seq (:renamed response))]
+                           (st/async-emit!
+                            (reproject-generated-page {:recenter? false})
+                            (ntf/show
+                             {:content (tr "smallpen.save.renamed"
+                                           (str/join ", " (map (fn [{:keys [requested to]}] (str requested " → " to)) renamed)))
+                              :level :info
+                              :timeout 6000
+                              :type :toast}))))))
+             (rx/mapcat (fn [response]
+                          (let [ack (dissoc response ::accepted)]
+                            (if (and (:rejected ack) (= file-id (:file-id @workspace-state)))
+                              (->> (remove-orphan-media changes)
+                                   (rx/map (constantly ack)))
+                              (rx/of ack)))))
+             ;; Legacy callers without commit IDs cannot use grouped rollback.
+             (rx/catch (fn [cause]
+                         (if (and (rejected-commit? cause)
+                                  (= file-id (:file-id @workspace-state)))
+                           (->> (remove-orphan-media changes)
+                                (rx/map (fn [_]
+                                          (st/async-emit! (drop-rejected-commit cause))
+                                          {:revision (:revision @workspace-state)
+                                           :revn (or revn 0)})))
+                           (rx/throw cause))))))
+      (rx/of {:revision (:revision @workspace-state)
+              :revn (or revn 0)}))))
 
 (defn- freeze-for-external-reconciliation
   []

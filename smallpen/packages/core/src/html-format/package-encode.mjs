@@ -208,7 +208,6 @@ export function encodePackage(snapshot) {
   for (const canvas of manifest.canvases ?? []) {
     for (const screenId of canvas.screens) canvasByScreen.set(screenId, canvas.name);
   }
-  const autoDefault = screens.find((screen) => screen.presentations.some((presentation) => presentation.prototypeFlows?.length)) ?? screens[0];
 
   for (const screen of screens) {
     if (screen.counterparts?.length) throw unsupported(`Page ${screen.name}: counterparts are not supported`);
@@ -221,13 +220,21 @@ export function encodePackage(snapshot) {
       if (seen.has(platform)) throw unsupported(`Page ${screen.name} has two ${platform} versions`);
       seen.add(platform);
       if (presentation.interactions?.length) throw unsupported(`Page ${screen.name}: Canonical interactions are not supported; use element links`);
-      if (presentation.rootIds?.length > 1) throw unsupported(`Page ${screen.name}: a page has one root`);
       const file = `pages/${key}${platform === "desktop" ? "" : `.${platform}`}.html`;
-      const rootId = presentation.rootId ?? presentation.rootIds?.[0];
+      const roots = presentation.rootIds ?? [presentation.rootId];
+      // A page can also have loose layers outside its board. Only the HTML
+      // document needs a single body. The editor never sees this wrapper.
+      const wrapped = roots.length !== 1 || !["FRAME", "COMPONENT"].includes(presentation.nodes[roots[0]]?.type);
+      const rootId = wrapped ? "__canvas_body" : roots[0];
+      const tree = wrapped ? {
+        ...presentation.nodes,
+        [rootId]: { type: "FRAME", name: `${page} · ${platform}`, ...presentation.viewport, children: roots },
+      } : presentation.nodes;
       remember("scr", `scr\0${key}`, screen.id);
       remember("pres", `pres\0${key}\0${platform}`, presentation.id);
-      const pageNodes = withDistinctNames(presentation.nodes, rootId);
+      const pageNodes = withDistinctNames(tree, rootId);
       rememberTree(pageNodes, rootId, `${key}\0${platform}`);
+      if (wrapped) identity.delete(`node\0${key}\0${platform}\0`);
       for (const node of Object.values(pageNodes)) {
         if (node.sourceNodeId) {
           const { sourceNodeId, componentId, touched, ...shape } = node;
@@ -288,6 +295,7 @@ export function encodePackage(snapshot) {
           "<html>",
           "<head>",
           '  <meta charset="utf-8">',
+          ...(wrapped ? ['  <meta name="smallpen:canvas-roots" content="children">'] : []),
           `  <title>${escapeText(page)}</title>`,
           `  <link rel="stylesheet" href="${relativeFrom(file, "tokens.css")}">`,
           "</head>",
@@ -348,8 +356,18 @@ export function encodePackage(snapshot) {
   if (manifest.baseFontSize !== undefined) {
     head.push(`  <meta name="smallpen:base-font-size" content="${escapeAttribute(manifest.baseFontSize)}">`);
   }
-  if (defaultScreen && defaultScreen !== autoDefault) {
+  // Adding a flow can change the implicit default. For explicit canvases
+  // also pin it across reorderings and copies with identical flow names.
+  const autoDefault = screens.find((screen) => screen.presentations.some((p) => p.prototypeFlows?.length)) ?? screens[0];
+  if (defaultScreen && (defaultScreen !== autoDefault || manifest.canvases?.length)) {
     head.push(`  <meta name="smallpen:default-page" content="${escapeAttribute(pageKey(defaultScreen))}">`);
+  }
+  // File traversal order is independent of sidebar order and board order.
+  // Use page paths so hand edits can move a file without leaving a stale ID.
+  if (manifest.canvases?.length) {
+    const order = manifest.canvases.map(({ name, screens }) =>
+      [name, screens.map((id) => pageKey(screenById.get(id)))]);
+    head.push(`  <meta name="smallpen:canvas-order" content="${escapeAttribute(JSON.stringify(order))}">`);
   }
   // A canvas the App made that holds no page yet has no page to carry its
   // data-canvas; index.html declares it.

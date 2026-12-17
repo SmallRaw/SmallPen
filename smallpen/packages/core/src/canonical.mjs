@@ -93,3 +93,32 @@ async function computeRuntimeUuid(packageId, kind, stableId) {
   const value = hex(bytes);
   return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
 }
+
+export function runtimeUuidFromStableId(stableValue, prefix) {
+  const match = new RegExp(`^${prefix}([a-f0-9]{32})$`, "i").exec(stableValue);
+  if (!match) return null;
+  const hex = match[1].toLowerCase();
+  const uuid = [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+  return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+    uuid,
+  )
+    ? uuid
+    : null;
+}
+
+export function runtimeUuidFromNodeId(nodeId) {
+  return runtimeUuidFromStableId(nodeId, "node_");
+}
+
+// Nodes created in the editor carry the original UUID. Link resolution
+// must use the same identity as the workspace projection after a reopen.
+export async function nodeRuntimeUuid(packageId, screenId, presentationId, nodeId) {
+  return runtimeUuidFromNodeId(nodeId) ??
+    stableRuntimeUuid(packageId, "node", `${screenId}\0${presentationId}\0${nodeId}`);
+}

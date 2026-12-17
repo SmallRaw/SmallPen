@@ -69,9 +69,11 @@
                                     (project-node snapshot
                                                   components
                                                   node-path
-                                                  #(screen-plugin-data screen-id
-                                                                       presentation-id
-                                                                       %)
+                                                  #(cond-> (screen-plugin-data screen-id presentation-id %)
+                                                     (and (contains? root-id-set %) (:platform presentation))
+                                                     (update :smallpen assoc
+                                                             "screen-name" (:name screen)
+                                                             "platform" (:platform presentation)))
                                                   origins
                                                   nodes
                                                   parents

@@ -3,6 +3,7 @@ import { canonicalTreePlacement, fail, ROOT_PLACEMENT } from "@smallpen/core";
 import { isRecord, normalizeType } from "./compile-common.mjs";
 import { runtimeNodeId } from "./compile-descriptors.mjs";
 import { penpotPlacement } from "./compile-geometry.mjs";
+import { canonicalDomainInstance, domainInstanceSource } from "./compile-instances.mjs";
 import { canonicalAddedNode } from "./compile-nodes.mjs";
 import {
   attribute,
@@ -91,14 +92,34 @@ function nodeTreeFor(snapshot, owned, model, mainId, geometry) {
     if (!node && removedItem(snapshot, runtimeId, "node")) {
       node = structuredClone(removedItem(snapshot, runtimeId, "node").node);
     }
+    // A dragged copy carries the main's plugin data too. Resolve its real
+    // component reference before interpreting that data as a duplicated layer.
+    if (!node && parentShape && shape.obj?.["component-id"] != null &&
+        shape.obj["shape-ref"] && !shape.obj["main-instance"]) {
+      const obj = { ...shape.obj, "component-root": true };
+      const source = domainInstanceSource(snapshot, obj);
+      if (!source) {
+        fail("variant_nested_instance_unsupported", "The nested copy has no component set source", { runtimeId });
+      }
+      const children = new Map();
+      const collect = (parent) => {
+        for (const childId of parent.children) {
+          const child = model.shapes.get(childId);
+          if (!child?.obj?.["shape-ref"] || children.has(childId)) {
+            fail("variant_structure_unsupported", "Invalid component copy child", { childId });
+          }
+          children.set(childId, { rootId: runtimeId, value: child.obj });
+          collect(child);
+        }
+      };
+      collect(shape);
+      node = canonicalDomainInstance(snapshot, { id: runtimeId, obj }, page,
+        source, absolute(parentShape), { children, childNodeIds: new Map() });
+    }
     node ??= canonicalNodeAt(owned, pluginOrigin(owned, shape.obj));
     if (!node) {
       if (shape.obj?.["component-id"] != null && parentShape !== undefined) {
-        fail(
-          "variant_nested_instance_unsupported",
-          "Placing a component copy inside a variant is not supported yet; edit the Component Set with smallpen",
-          { runtimeId },
-        );
+        fail("variant_nested_instance_unsupported", "The nested component has no source shape", { runtimeId });
       }
       node = canonicalAddedNode(
         snapshot,

@@ -1,10 +1,10 @@
 import {
   canvasLayout,
-  explicitCanvases,
   fail,
   ROOT_PLACEMENT,
 } from "@smallpen/core";
 
+import { editableCanvases } from "./compile-canvases.mjs";
 import { isRecord, PENPOT_WRITE } from "./compile-common.mjs";
 import {
   boardOffset,
@@ -38,16 +38,11 @@ function applyPresentationRoots(presentation, rootIds) {
 // A Penpot page is a canvas; its boards are page versions. Adding, renaming,
 // moving and deleting a page change the canvas list (put-canvases).
 
-function canvasDescriptor(snapshot, runtimeId) {
-  const page = pageDescriptorById(snapshot, runtimeId);
-  return { ...page, canvas: explicitCanvases(snapshot.manifest, snapshot.entries).find(({ id }) => id === page.canvasId) };
-}
-
 // Keep all edits in one save on the same pending canvas list.
 export function compileCanvasSettings(snapshot, change, operations) {
   const page = pageDescriptorById(snapshot, change["page-id"] ?? change.id);
   const pending = operations.findLast((item) => item.type === "put-canvases");
-  const canvases = pending?.canvases ?? explicitCanvases(snapshot.manifest, snapshot.entries);
+  const canvases = pending?.canvases ?? editableCanvases(snapshot);
   const canvas = canvases.find((item) => item.id === page.canvasId);
   if (!canvas) fail("unknown_canvas", "Cannot edit an unknown canvas");
   const settings = structuredClone(canvas.settings ?? {});
@@ -85,35 +80,10 @@ export function compileCanvasSettings(snapshot, change, operations) {
   if (!pending) operations.push({ type: "put-canvases", canvases });
 }
 
-export function compileAddedCanvas(snapshot, change) {
-  const runtimeId = change.id ?? change.page?.id;
-  if (snapshot.runtime.reversePages?.[String(runtimeId)]) {
-    fail("duplicate_runtime_page", `Penpot page already exists: ${String(runtimeId)}`);
-  }
-  const name = change.name ?? change.page?.name;
-  if (typeof name !== "string" || name.length === 0) {
-    fail("invalid_presentation_name", "Penpot page name must be non-empty");
-  }
-  // A page that arrives with shapes is a copy of a canvas and its pages.
-  const objects = Object.keys(change.page?.objects ?? {}).filter((key) => key !== ZERO_UUID);
-  if (objects.length > 0) {
-    fail(
-      "duplicate_canvas_unsupported",
-      "Copying a whole canvas is not supported yet; ask the agent to copy the pages with the CLI (page draw)",
-    );
-  }
-  // The canvas keeps the page's identity: its id carries the page UUID.
-  const id = runtimePresentationId(runtimeId).replace(/^pres_/, "cnv_");
-  return {
-    canvases: [...explicitCanvases(snapshot.manifest, snapshot.entries), { id, name, screens: [] }],
-    type: "put-canvases",
-  };
-}
-
 // Deleting a page deletes what is on it, as in Penpot: each page whose every
 // version is there, or just the versions that are, then the canvas.
-export function compileDeletedCanvas(snapshot, change) {
-  const { boards = [], canvasId } = canvasDescriptor(snapshot, change.id);
+export function compileDeletedCanvas(snapshot, change, pending) {
+  const { boards = [], canvasId } = pageDescriptorById(snapshot, change.id);
   const operations = [];
   const deletedScreens = new Set();
   for (const { screenId, presentationId } of boards) {
@@ -128,7 +98,7 @@ export function compileDeletedCanvas(snapshot, change) {
       operations.push({ presentationId, screenId, type: "delete-presentation" });
     }
   }
-  const remaining = explicitCanvases(snapshot.manifest, snapshot.entries)
+  const remaining = (pending ?? editableCanvases(snapshot))
     .filter(({ id }) => id !== canvasId)
     .map((canvas) => ({ ...canvas, screens: canvas.screens.filter((id) => !deletedScreens.has(id)) }));
   operations.push({ canvases: remaining, type: "put-canvases" });
@@ -136,20 +106,20 @@ export function compileDeletedCanvas(snapshot, change) {
 }
 
 export function compileRenamedCanvas(snapshot, change) {
-  const { canvasId, canvasName } = canvasDescriptor(snapshot, change.id);
+  const { canvasId, canvasName } = pageDescriptorById(snapshot, change.id);
   if (typeof change.name !== "string" || change.name.length === 0)
     fail("invalid_presentation_name", "Penpot page name must be non-empty");
   if (change.name === canvasName) return undefined;
   return {
-    canvases: explicitCanvases(snapshot.manifest, snapshot.entries).map((canvas) =>
+    canvases: editableCanvases(snapshot).map((canvas) =>
       canvas.id === canvasId ? { ...canvas, name: change.name } : canvas),
     type: "put-canvases",
   };
 }
 
-export function compileMovedCanvas(snapshot, change) {
-  const { canvasId } = canvasDescriptor(snapshot, change.id);
-  const canvases = explicitCanvases(snapshot.manifest, snapshot.entries);
+export function compileMovedCanvas(snapshot, change, pending) {
+  const { canvasId } = pageDescriptorById(snapshot, change.id);
+  const canvases = pending ?? editableCanvases(snapshot);
   if (!Number.isInteger(change.index) || change.index < 0)
     fail("invalid_page_index", "Penpot page index is outside the file");
   const moved = canvases.find(({ id }) => id === canvasId);
@@ -191,7 +161,8 @@ export function boardMovesAsOrder(snapshot, operations) {
   }
   if (!moves.length) return operations;
   const layout = canvasLayout(snapshot.manifest, snapshot.entries, snapshot.runtime);
-  const canvases = explicitCanvases(snapshot.manifest, snapshot.entries);
+  const canvases = structuredClone(kept.findLast((op) => op.type === "put-canvases")?.canvases) ??
+    editableCanvases(snapshot);
   for (const move of moves) {
     const canvas = layout.find((candidate) => candidate.boards.some((board) => board.screenId === move.screenId));
     const board = canvas.boards.find((candidate) => candidate.screenId === move.screenId && candidate.presentationId === move.presentationId);
@@ -201,6 +172,7 @@ export function boardMovesAsOrder(snapshot, operations) {
       .sort((left, right) => left.x - right.x)
       .map(({ screenId }) => screenId);
     const target = canvases.find(({ id }) => id === canvas.id);
+    if (!target) continue;
     // Pages of this flow take the dropped order; other pages keep theirs.
     const flowPages = target.screens.filter((id) => order.includes(id));
     let index = 0;
@@ -451,7 +423,9 @@ export function compilePrototypeFlow(snapshot, change, operations = []) {
     const startingFrame =
       change.params["starting-frame"] ?? change.params.startingFrame;
     const descriptor = nodeDescriptor(snapshot, startingFrame, page, true);
-    const node = presentation.nodes[descriptor.nodeId];
+    const node = presentation.nodes[descriptor.nodeId] ?? operations.findLast((op) =>
+      op.type === "add-presentation-node" && op.screenId === page.screenId &&
+      op.presentationId === page.presentationId && op.node.id === descriptor.nodeId)?.node;
     if (!["FRAME", "COMPONENT"].includes(node?.type)) {
       fail(
         "invalid_prototype_flow_start",

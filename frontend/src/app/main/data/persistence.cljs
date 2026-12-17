@@ -704,7 +704,7 @@
   "Text, tag and timeout of the notice that the changes `rejected` in a
   save of `file-id` were undone. A file other than the open one is named;
   a repair notice of the open file still on screen is folded into it."
-  [state file-id {:keys [preexisting-damage]}]
+  [state file-id {:keys [preexisting-damage reason]}]
   (let [file-name (dm/get-in state [:files file-id :name])
         current?  (= file-id (:current-file-id state))
         repaired? (contains? #{file-repaired-tag repaired-rejected-tag}
@@ -726,7 +726,8 @@
        :timeout rejected-timeout-ms}
 
       :else
-      {:hint    (tr "errors.save-rejected-changes-undone")
+      {:hint    (cond-> (tr "errors.save-rejected-changes-undone")
+                  (and current? (string? reason) (seq reason)) (str " " reason))
        :tag     (if current? rejected-tag other-file-rejected-tag)
        :timeout rejected-timeout-ms})))
 
@@ -942,8 +943,10 @@
   commit so the backend can reject them one by one."
   [params {:keys [commits]}]
   (assoc params :changes-with-metadata
-         (mapv (fn [{:keys [id origin redo-changes]}]
-                 (cond-> {:commit-id id :changes (vec redo-changes)}
+         (mapv (fn [{:keys [id origin redo-changes undo-group]}]
+                 ;; Keep group boundaries for local saves off the RPC wire.
+                 (cond-> (with-meta {:commit-id id :changes (vec redo-changes)}
+                           {:undo-group undo-group})
                    (keyword? origin)
                    (assoc :hint-origin origin)))
                commits)))

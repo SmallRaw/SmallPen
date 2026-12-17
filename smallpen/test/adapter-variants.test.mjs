@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -13,7 +14,8 @@ import {
 import { compilePenpotChanges } from "@smallpen/penpot-adapter";
 
 import { createWebWorkspaceSnapshot } from "../apps/background/src/web-projection.mjs";
-import { onlyScreen, readModelEntry } from "./helpers/named.mjs";
+import { applyOperationBatch, openPackage } from "@smallpen/local-package";
+import { componentOf, onlyScreen, pageHtml, readModelEntry, writePackage } from "./helpers/named.mjs";
 
 // Commits recorded from Penpot's native variant UI on the Components page
 // (and a copy's variant switch on a screen) of two Packages: the Flowboard
@@ -370,4 +372,69 @@ test("renaming a container into another folder writes the set's category", async
   });
   assert.equal(unfiled.operations[0].componentSet.name, "Button");
   assert.equal(Object.hasOwn(unfiled.operations[0].componentSet, "category"), false);
+});
+
+test("dropping a component into a variant keeps its reference instead of copying the source", async () => {
+  const editor = session(await load("variant-acme.smallpen"));
+  const snapshot = await editor.served();
+  const { runtime } = snapshot;
+  const id = "33333333-3333-4333-8333-333333333333";
+  const parent = runtime.componentNodes.cmp_chip.var_chip_neutral.node_chip_root;
+  const source = runtime.componentNodes.cmp_button.var_button_default.node_button_root;
+  const change = {
+    type: "add-obj", id, "page-id": runtime.componentsPage, "parent-id": parent,
+    obj: {
+      id, type: "frame", name: "Inner", x: 12, y: 8, width: 120, height: 40,
+      "component-id": runtime.variants.cmp_button.var_button_default,
+      "component-file": runtime.file, "shape-ref": source, "parent-id": parent,
+      "plugin-data": { smallpen: {
+        "component-id": "cmp_button", "variant-id": "var_button_default", "node-id": "node_button_root",
+      } },
+      shapes: [], fills: [{ "fill-color": "#6750a4", "fill-opacity": 1 }],
+    },
+  };
+  const batch = compilePenpotChanges(snapshot, { changes: [change], commitId: "nested" });
+  const saved = await prepareOperationBatch(snapshot, batch);
+  const chip = componentSet(saved.snapshot, "cmp_chip").variants.find((v) => v.id === "var_chip_neutral");
+  const node = chip.nodes[chip.nodes[chip.rootId].children.at(-1)];
+  assert.equal(node.type, "INSTANCE");
+  assert.equal(node.instance.component.assetId, "cmp_button");
+  assert.deepEqual([node.x, node.y], [12, 8]);
+  const undone = await prepareOperationBatch(saved.snapshot, saved.result.inverseBatch);
+  assert.deepEqual(componentSet(undone.snapshot, "cmp_chip"), componentSet(snapshot, "cmp_chip"));
+});
+
+test("a nested component dropped in the editor reopens as a linked sp-use", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-nested-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, "nested.smallpen");
+  await writePackage(path, {
+    "pages/Test.html": pageHtml('<body class="w-[320px] h-[400px]"></body>'),
+    "components/Controls.html": '<sp-component name="Badge"><div class="w-[60px] h-[30px]"></div></sp-component>\n' +
+      '<sp-component name="Panel"><div class="w-[240px] h-[120px]"></div></sp-component>',
+  });
+  const snapshot = await session(await openPackage(path)).served();
+  const { runtime } = snapshot;
+  const target = componentOf(snapshot, "Panel");
+  const source = componentOf(snapshot, "Badge");
+  const panel = target.variants[0];
+  const badge = source.variants[0];
+  const parent = runtime.componentNodes[target.id][panel.id][panel.rootId];
+  const id = "30000000-0000-4000-8000-000000000001";
+  const batch = compilePenpotChanges(snapshot, { commitId: "place", changes: [{
+    type: "add-obj", id, "page-id": runtime.componentsPage, "parent-id": parent,
+    obj: {
+      id, type: "frame", name: "Inner", x: 10, y: 14, width: 60, height: 30,
+      "component-id": runtime.variants[source.id][badge.id], "component-file": runtime.file,
+      "shape-ref": runtime.componentNodes[source.id][badge.id][badge.rootId],
+      "parent-id": parent, shapes: [], fills: [],
+    },
+  }] });
+  await applyOperationBatch(path, { ...batch, batchId: "place", baseRevision: snapshot.revision });
+  assert.match(await readFile(join(path, "components/Controls.html"), "utf8"), /<sp-use [^>]*component="Badge"/);
+  const reopened = await openPackage(path);
+  const saved = componentOf(reopened, "Panel").variants[0];
+  const child = saved.nodes[saved.nodes[saved.rootId].children[0]];
+  assert.equal(child.instance.component.assetId, componentOf(reopened, "Badge").id);
+  assert.deepEqual([child.x, child.y], [10, 14]);
 });

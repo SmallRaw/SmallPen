@@ -1,4 +1,4 @@
-import { canonicalJSON, hashCanonicalFiles, stableRuntimeUuid } from "../canonical.mjs";
+import { canonicalJSON, hashCanonicalFiles, nodeRuntimeUuid, runtimeUuidFromNodeId, runtimeUuidFromStableId, stableRuntimeUuid } from "../canonical.mjs";
 import { canvasLayout, validateCanvases } from "../canvases.mjs";
 import { parseComponentEntries } from "../components-domain.mjs";
 import { validateDesignReferences } from "../design-validation.mjs";
@@ -17,28 +17,6 @@ import {
   validateComponentReferences,
   validateScreen,
 } from "./validate-references.mjs";
-
-function runtimeUuidFromStableId(stableValue, prefix) {
-  const match = new RegExp(`^${prefix}([a-f0-9]{32})$`, "i").exec(stableValue);
-  if (!match) return null;
-  const hex = match[1].toLowerCase();
-  const uuid = [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20),
-  ].join("-");
-  return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
-    uuid,
-  )
-    ? uuid
-    : null;
-}
-
-function runtimeUuidFromNodeId(nodeId) {
-  return runtimeUuidFromStableId(nodeId, "node_");
-}
 
 function runtimeUuidFromPresentationId(presentationId) {
   return runtimeUuidFromNodeId(presentationId.replace(/^pres_/, "node_"));
@@ -272,13 +250,7 @@ async function createRuntime(manifest, entries, domain, locator) {
     for (const presentation of screen.presentations) {
       runtime.nodes[screen.id][presentation.id] = {};
       for (const nodeId of Object.keys(presentation.nodes)) {
-        const runtimeId =
-          runtimeUuidFromNodeId(nodeId) ??
-          (await stableRuntimeUuid(
-            manifest.packageId,
-            "node",
-            `${screen.id}\0${presentation.id}\0${nodeId}`,
-          ));
+        const runtimeId = await nodeRuntimeUuid(manifest.packageId, screen.id, presentation.id, nodeId);
         registerRuntimeId(runtimeId, `node:${nodeId}`);
         runtime.nodes[screen.id][presentation.id][nodeId] = runtimeId;
         runtime.reverseNodes[runtimeId] = {

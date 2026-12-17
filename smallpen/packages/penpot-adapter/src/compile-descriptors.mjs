@@ -71,12 +71,6 @@ export function runtimeComponentId(runtimeId) {
 
 export function pageDescriptorById(snapshot, pageId) {
   const descriptor = snapshot.runtime.reversePages?.[String(pageId)];
-  if (!descriptor && snapshot.addedPages?.has(String(pageId))) {
-    fail(
-      "duplicate_canvas_unsupported",
-      "Copying a whole canvas is not supported yet; ask the agent to copy the pages with the CLI (page draw)",
-    );
-  }
   if (!descriptor) {
     fail(
       "unknown_runtime_page",
@@ -155,13 +149,13 @@ export function pageDescriptor(snapshot, change) {
 }
 
 // The board each shape a commit adds belongs to, from its parent, in order.
-export function addedShapeBoards(snapshot, changes) {
-  const boards = new Map();
+export function addedShapeBoards(snapshot, changes, boards = new Map()) {
   for (const change of changes) {
     if (normalizeType(change?.type) !== "add-obj") continue;
     const id = String(change.id ?? change.obj?.id);
     const parent = String(change["parent-id"] ?? change.parentId ?? change.obj?.["parent-id"] ?? ZERO_UUID);
     let board = snapshot.runtime.reverseNodes?.[parent] ?? boards.get(parent);
+    if (boards.has(id)) continue;
     if (!board && parent === ZERO_UUID) {
       const page = snapshot.runtime.reversePages?.[String(change.pageId ?? change["page-id"])];
       board = page && page.screenId === undefined ? nearestBoard(snapshot, page, change.obj?.x ?? 0, change.obj?.y ?? 0) : undefined;

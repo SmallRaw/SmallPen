@@ -1,5 +1,6 @@
 import { fail } from "@smallpen/core";
 
+import { deletedBoards, prepareCanvases, removeBoards } from "./compile-canvases.mjs";
 import { compileAssetLibraryChanges } from "./compile-assets.mjs";
 import {
   isRecord,
@@ -14,6 +15,7 @@ import {
   validateRegisteredObjects,
 } from "./compile-components.mjs";
 import {
+  ZERO_UUID,
   addedShapeBoards,
   snapshotPresentation,
   deletedCanonicalNodeIds,
@@ -38,7 +40,6 @@ import {
 } from "./compile-node-update.mjs";
 import {
   boardMovesAsOrder,
-  compileAddedCanvas,
   compileDeletedCanvas,
   compileMovedCanvas,
   compilePrototypeFlow,
@@ -248,13 +249,12 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   snapshot = componentSetState.snapshot;
   const local = pageComponentChanges(snapshot, componentSetState.changes);
   const links = compileInstanceLinks(snapshot, local.changes);
-  const unshiftedChanges = links.changes;
+  const prepared = prepareCanvases(snapshot, links.changes);
+  snapshot = prepared.snapshot;
+  const unshiftedChanges = prepared.changes;
   const domainInstances = domainInstanceAdds(snapshot, unshiftedChanges);
   snapshot.addedNodeIds = domainInstances.nodeIds;
-  snapshot.addedBoards = addedShapeBoards(snapshot, unshiftedChanges);
-  snapshot.addedPages = new Set(
-    unshiftedChanges.filter((change) => normalizeType(change?.type) === "add-page").map((change) => String(change.id ?? change.page?.id)),
-  );
+  snapshot.addedBoards = addedShapeBoards(snapshot, unshiftedChanges, prepared.pending);
   const commitChanges = withoutProjectedCopyChanges(
     unshiftedChanges,
     domainInstances,
@@ -274,6 +274,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   }
 
   const operations = [
+    ...prepared.operations,
     ...switches.operations,
     ...componentSetState.operations,
     ...local.operations,
@@ -295,7 +296,21 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   let acceptedNoOp =
     switches.operations.length > 0 || links.accepted === true || componentSetState.accepted === true;
   const reverseComponentNodes = snapshot.runtime?.reverseComponentNodes ?? {};
-  const sourceChanges = commitChanges.filter((change) => !isEmptyMove(change));
+  const removed = deletedBoards(snapshot, commitChanges);
+  const removedIds = new Set(commitChanges
+    .filter((change) => normalizeType(change?.type) === "del-obj")
+    .map((change) => change.id));
+  // Penpot also sends a sibling move when undoing a draw. The sibling
+  // belongs to another HTML file and cannot be a child of this body.
+  const sourceChanges = commitChanges.filter((change) => {
+    if (isEmptyMove(change)) {
+      acceptedNoOp = true;
+      return false;
+    }
+    return !(normalizeType(change?.type) === "mov-objects" &&
+      (change["parent-id"] ?? change.parentId) === ZERO_UUID &&
+      Array.isArray(change.shapes) && change.shapes.every((id) => removedIds.has(id) || prepared.pending.has(id)));
+  });
   const geometry = penpotGeometryContext(sourceChanges);
   for (const change of sourceChanges) {
     const type = normalizeType(change?.type);
@@ -344,12 +359,8 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
     operations.push(compileAssetLibraryChanges(snapshot, assetChanges));
   }
   const deletedNodeIds = deletedCanonicalNodeIds(snapshot, commitChanges);
-  for (const originalChange of commitChanges) {
+  for (const originalChange of sourceChanges) {
     const originalType = normalizeType(originalChange?.type);
-    if (isEmptyMove(originalChange)) {
-      acceptedNoOp = true;
-      continue;
-    }
     if (
       originalType === "add-component" ||
       originalType === "mod-component" ||
@@ -379,10 +390,8 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
         { changeType: type },
       );
     }
-    if (type === "add-page") {
-      operations.push(compileAddedCanvas(snapshot, change));
-    } else if (type === "del-page") {
-      operations.push(...compileDeletedCanvas(snapshot, change));
+    if (type === "del-page") {
+      operations.push(...compileDeletedCanvas(snapshot, change, operations.findLast((op) => op.type === "put-canvases")?.canvases));
     } else if (type === "set-guide" || type === "set-default-grid") {
       compileCanvasSettings(snapshot, { ...change, type }, operations);
       acceptedNoOp = true;
@@ -410,7 +419,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
       }
       acceptedNoOp = true;
     } else if (type === "mov-page") {
-      operations.push(compileMovedCanvas(snapshot, change));
+      operations.push(compileMovedCanvas(snapshot, change, operations.findLast((op) => op.type === "put-canvases")?.canvases));
     } else if (type === "set-base-font-size") {
       operations.push({ type, baseFontSize: change["base-font-size"] });
     } else if (type === "set-flow") {
@@ -494,6 +503,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
           acceptedNoOp = true;
           continue;
         }
+        if (removed.has(change.id)) continue;
         requireCanonicalStructure(snapshot, change.id, descriptor);
         operations.push({
           nodeId: descriptor.nodeId,
@@ -515,7 +525,13 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
           change["parent-id"] ?? change.parentId,
           parent,
         );
-        const afterShape = change["after-shape"] ?? change.afterShape;
+        const anchor = change["after-shape"] ?? change.afterShape;
+        const sibling = snapshot.runtime.reverseNodes[anchor] ?? snapshot.addedBoards.get(anchor);
+        // The root list in Penpot spans every HTML file on this canvas.
+        // Only a sibling stored in this same presentation can anchor a move.
+        const afterShape = parent.nodeId === null && sibling &&
+          (sibling.screenId !== page.screenId || sibling.presentationId !== page.presentationId)
+          ? null : anchor;
         const move = {
           index: change.index,
           nodeIds: change.shapes.map((runtimeId) => {
@@ -600,6 +616,7 @@ export function compilePenpotChanges(snapshotValue, commit, options = {}) {
   }
   compileInstanceOverrides(snapshot, updateStatesByNode, operations);
   validateNodeUpdateStates(updateStatesByNode);
+  removeBoards(snapshot, removed, operations);
   const completed = completedOperations(operations).filter((operation) => {
     if (operation.type !== "update-component-node") return true;
     return (

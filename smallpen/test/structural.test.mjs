@@ -418,7 +418,7 @@ test("a Penpot page is a canvas: add, rename, move and delete reverse exactly", 
   assert.equal(restored.snapshot.revision, added.snapshot.revision);
 });
 
-test("copying a whole canvas in the App says to copy its pages with the CLI", async () => {
+test("copying a populated canvas preserves its board, children and undo", async () => {
   const snapshot = await loadPackageFromValues(
     "memory://duplicate-page.smallpen",
     await fixtureValues(),
@@ -436,9 +436,7 @@ test("copying a whole canvas in the App says to copy its pages with the CLI", as
     type: "frame",
   };
   const child = penpotRectangle(childRuntimeId, frameRuntimeId);
-  assert.throws(
-    () =>
-    compilePenpotChanges(snapshot, {
+  const batch = compilePenpotChanges(snapshot, {
     changes: [
       {
         id: newPageRuntimeId,
@@ -455,9 +453,16 @@ test("copying a whole canvas in the App says to copy its pages with the CLI", as
       },
     ],
     commitId: "duplicate-page",
-    }),
-    (error) => error?.code === "duplicate_canvas_unsupported",
-  );
+  });
+  const saved = await prepareOperationBatch(snapshot, batch);
+  const board = saved.snapshot.runtime.reversePages[newPageRuntimeId].boards[0];
+  const screen = Object.values(saved.snapshot.entries).find(({ id }) => id === board.screenId);
+  const page = screen.presentations[0];
+  assert.equal(page.rootId, frameNodeId);
+  assert.deepEqual(page.nodes[frameNodeId].children, [childNodeId]);
+  assert.equal(page.nodes[childNodeId].x, 0);
+  const undone = await prepareOperationBatch(saved.snapshot, saved.result.inverseBatch);
+  assert.equal(undone.snapshot.revision, snapshot.revision);
 });
 
 test("a duplicated Penpot subtree keeps every new runtime identity", async () => {

@@ -1,5 +1,5 @@
 import { validateCanvasSettings } from "../canvases.mjs";
-import { sha256Hex, stableRuntimeUuid } from "../canonical.mjs";
+import { sha256Hex, nodeRuntimeUuid } from "../canonical.mjs";
 import { attributeValue, createLineIndex, elementChildren, findElement, parseHtml } from "./html-parse.mjs";
 import { unquoteCss } from "./css-parse.mjs";
 import { createIdResolver, uuidFromKey } from "./ids.mjs";
@@ -75,6 +75,7 @@ export async function decodePackageFiles(files, options = {}) {
   const emptyCanvases = [];
   let baseFontSize;
   const canvasSettings = new Map();
+  const canvasOrder = new Map();
   const sharedStyles = { colors: [], typographies: [] };
   const styleIds = new Set();
   const defaults = new Map();
@@ -119,6 +120,20 @@ export async function decodePackageFiles(files, options = {}) {
         }
       }
       if (name === "smallpen:base-font-size") baseFontSize = attributeValue(meta, "content");
+      if (name === "smallpen:canvas-order") {
+        try {
+          const order = JSON.parse(attributeValue(meta, "content"));
+          if (!Array.isArray(order)) throw new Error();
+          for (const pair of order) {
+            if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" ||
+                !Array.isArray(pair[1]) || !pair[1].every((key) => typeof key === "string") ||
+                canvasOrder.has(pair[0])) throw new Error();
+            canvasOrder.set(pair[0], pair[1]);
+          }
+        } catch {
+          report("index.html", "invalid_canvas_order", "Expected unique canvas names and page path lists", meta.offset);
+        }
+      }
       if (name === "smallpen:canvas-settings") {
         try {
           const { name: canvas, settings } = JSON.parse(attributeValue(meta, "content"));
@@ -481,7 +496,7 @@ export async function decodePackageFiles(files, options = {}) {
           pendingInteractions.push({
             interaction,
             field: "position-relative-to",
-            runtimeKey: `${extra.screenId}\0${extra.presentationId}\0${ctx.nodeIdOf(nodePath)}`,
+            screenId: extra.screenId, presentationId: extra.presentationId, nodeId: ctx.nodeIdOf(nodePath),
           });
         }
         return interaction;
@@ -858,6 +873,13 @@ export async function decodePackageFiles(files, options = {}) {
         height: bodyState.height?.value ?? (bodyState.height?.token ? tokenValue(bodyState.height.token) : PLATFORM_SIZES[platform].height),
       };
       const ctx = makeContext(entry.file, "page", `${screen.key}\0${platform}`, { platform, rootSize, screenId: screen.id, presentationId: entry.id });
+      const wrapped = head && elementChildren(head).some((child) => child.tag === "meta" &&
+        attributeValue(child, "name") === "smallpen:canvas-roots" && attributeValue(child, "content") === "children");
+      if (wrapped) {
+        // Do not reserve the actual board's deterministic ID for a wrapper.
+        const allocate = ctx.nodeId;
+        ctx.nodeId = (path) => path.length ? allocate(path) : "__canvas_body";
+      }
       const rootName = attributeValue(body, "data-name") ?? `${screen.page} · ${platform}`;
       const rootId = decodeElement(body, ctx, undefined, [], rootName);
       seedGeometry(ctx.nodes, rootId, ctx.sizing, instanceSize);
@@ -903,6 +925,13 @@ export async function decodePackageFiles(files, options = {}) {
         } catch {
           report(entry.file, "invalid_flow", "data-flows requires named frame paths and cannot accompany data-flow", body.offset);
         }
+      }
+      if (wrapped) {
+        const roots = ctx.nodes[rootId].children ?? [];
+        presentation.rootId = roots[0] ?? null;
+        if (roots.length !== 1) presentation.rootIds = roots;
+        pageRoots.set(entry.id, roots.find((id) => ["FRAME", "COMPONENT"].includes(ctx.nodes[id].type)));
+        delete ctx.nodes[rootId];
       }
       const canvas = attributeValue(body, "data-canvas");
       if (canvas !== undefined && platform === PLATFORM_ORDER.find((candidate) => screen.presentations.has(candidate))) {
@@ -961,10 +990,10 @@ export async function decodePackageFiles(files, options = {}) {
     if (pending.field === "destination") {
       const rootId = pageRoots.get(pending.presentation.id);
       pending.interaction.destination = rootId
-        ? await stableRuntimeUuid(packageId, "node", `${pending.screen.id}\0${pending.presentation.id}\0${rootId}`)
+        ? await nodeRuntimeUuid(packageId, pending.screen.id, pending.presentation.id, rootId)
         : undefined;
     } else {
-      pending.interaction[pending.field] = await stableRuntimeUuid(packageId, "node", pending.runtimeKey);
+      pending.interaction[pending.field] = await nodeRuntimeUuid(packageId, pending.screenId, pending.presentationId, pending.nodeId);
     }
   }
 
@@ -1038,7 +1067,21 @@ export async function decodePackageFiles(files, options = {}) {
   if (defaultScreenId) manifest.defaultScreenId = defaultScreenId;
   for (const name of emptyCanvases) if (!canvases.has(name)) canvases.set(name, []);
   if (canvases.size) {
-    manifest.canvases = [...canvases].map(([name, screenIds]) => ({
+    // data-canvas owns membership. Ignore stale order entries and append
+    // pages or canvases added outside the editor in their discovery order.
+    const ordered = new Map();
+    for (const [name, keys] of canvasOrder) {
+      if (!canvases.has(name)) continue;
+      const remaining = new Set(canvases.get(name));
+      const ids = [];
+      for (const key of keys) {
+        const id = pageIndex.get(key)?.id;
+        if (remaining.delete(id)) ids.push(id);
+      }
+      ordered.set(name, [...ids, ...remaining]);
+    }
+    for (const [name, ids] of canvases) if (!ordered.has(name)) ordered.set(name, ids);
+    manifest.canvases = [...ordered].map(([name, screenIds]) => ({
       id: idFor("cnv", `cnv\0${name}`, name),
       name,
       screens: screenIds,

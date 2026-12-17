@@ -4,6 +4,7 @@ import {
   fail,
   INSTANCE_OVERRIDE_FIELDS,
   overrideTouchedGroups,
+  projectComponentVariant,
 } from "@smallpen/core";
 
 import { cornerRadii } from "./compile-attributes.mjs";
@@ -209,6 +210,11 @@ export function withoutProjectedCopyChanges(changes, domain) {
 // The presentation projected with `node` (a domain Instance without
 // overrides) added: what the Instance draws from its source alone.
 function domainInstanceProjection(snapshot, page, node) {
+  if (page.screenId === "__components") {
+    return projectComponentVariant(snapshot, { nodes: { [node.id]: node }, rootId: node.id }, {
+      libraries: snapshot.libraries,
+    });
+  }
   const entry = snapshot.manifest.entries.screens.find(
     (candidate) => snapshot.entries[candidate].id === page.screenId,
   );

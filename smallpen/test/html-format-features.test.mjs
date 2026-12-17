@@ -710,3 +710,175 @@ test("a multi-stroke width binding stays on the first layer", async () => {
   assert.deepEqual(byName("Card").strokes.map((stroke) => stroke.width), [1, 3]);
   assert.ok(byName("Card").tokenBindings.strokeWidth);
 });
+
+test("new canvas boards, links, default page and order survive reopen, undo and redo", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-board-links-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, "test.smallpen");
+  await writePackage(path, Object.fromEntries(files('<body class="w-[400px] h-[400px]"></body>')));
+  let snapshot = await openPackage(path);
+  const initial = snapshot.runtime.canvases[0].pageId;
+  const zero = "00000000-0000-0000-0000-000000000000";
+  const page = "10000000-0000-4000-8000-000000000001";
+  const first = "10000000-0000-4000-8000-000000000002";
+  const second = "10000000-0000-4000-8000-000000000003";
+  const save = async (batchId, changes) => {
+    const batch = compilePenpotChanges(snapshot, { commitId: batchId, changes });
+    await applyOperationBatch(path, { ...batch, baseRevision: snapshot.revision, batchId });
+    snapshot = await openPackage(path);
+    assert.doesNotThrow(() => encodePackage(snapshot));
+  };
+  const frame = (id, name, index, interactions) => ({
+    type: "add-obj", id, index, "page-id": page, "parent-id": zero,
+    obj: { id, name, type: "frame", "parent-id": zero, "frame-id": zero, shapes: [], fills: [],
+      width: 300, height: 200, x: index * 420, y: 0, interactions },
+  });
+  const add = [
+    { type: "add-page", id: page, name: "Draft" },
+    frame(first, "Zoo", 0, [{ "event-type": "click", "action-type": "navigate", destination: second }]),
+    frame(second, "Alpha", 1, []),
+    { type: "mod-page", id: page, name: "Flow", background: "#112233" },
+    { type: "mov-page", id: page, index: 0 },
+  ];
+  await save("draw", add);
+  const verify = () => {
+    assert.deepEqual(snapshot.runtime.canvases.map((item) => item.pageId), [page, initial]);
+    const canvas = snapshot.runtime.canvases[0];
+    assert.equal(canvas.name, "Flow");
+    assert.equal(canvas.settings.background, "#112233");
+    const screens = canvas.boards.map(({ screenId }) => Object.values(snapshot.entries).find((s) => s.id === screenId));
+    assert.deepEqual(screens.map((s) => s.name), ["Zoo", "Alpha"]);
+    const board = screens[0].presentations[0];
+    assert.equal(board.nodes[board.rootId].interactions[0].destination, second);
+  };
+  verify();
+  await save("remove", [{ type: "del-page", id: page }]);
+  assert.deepEqual(snapshot.runtime.canvases.map((item) => item.pageId), [initial]);
+  await save("repeat", add);
+  verify();
+});
+
+test("undoing a board drawn beside other pages keeps the canvas and its other files", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-board-undo-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, "test.smallpen");
+  await writePackage(path, Object.fromEntries(files('<body class="w-[400px] h-[400px]"></body>')));
+  let snapshot = await openPackage(path);
+  const page = snapshot.runtime.canvases[0].pageId;
+  const home = snapshot.entries["pages/Home"];
+  const other = snapshot.runtime.nodes[home.id][home.basePresentationId][home.presentations[0].rootId];
+  const zero = "00000000-0000-0000-0000-000000000000";
+  const id = "10000000-0000-4000-8000-000000000005";
+  const save = async (batchId, changes) => {
+    const batch = compilePenpotChanges(snapshot, { commitId: batchId, changes });
+    await applyOperationBatch(path, { ...batch, baseRevision: snapshot.revision, batchId });
+    snapshot = await openPackage(path);
+    assert.equal(snapshot.runtime.canvases[0].pageId, page);
+    assert.ok(snapshot.runtime.reverseNodes[other]);
+  };
+  const draw = { type: "add-obj", id, index: 2, "page-id": page, "parent-id": zero,
+    obj: { id, name: "Board", type: "frame", "parent-id": zero, "frame-id": zero,
+      shapes: [], fills: [], width: 300, height: 200, x: 950, y: 0 } };
+  const move = { type: "mov-objects", "page-id": page, "parent-id": zero, "after-shape": other, shapes: [id], index: 0 };
+  await save("draw", [draw]);
+  assert.ok(snapshot.entries["pages/Board"]);
+  await save("undo", [move, { type: "del-obj", "page-id": page, id }]);
+  assert.equal(snapshot.entries["pages/Board"], undefined);
+  await save("redo", [draw, move]);
+  assert.ok(snapshot.runtime.reverseNodes[id]);
+});
+
+test("loose layers remain separate roots after editing, deleting and reopening", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-loose-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, "test.smallpen");
+  await writePackage(path, Object.fromEntries(files('<body data-click="Menu" class="w-[400px] h-[400px]"></body>')));
+  let snapshot = await openPackage(path);
+  const page = snapshot.runtime.canvases[0].pageId;
+  const empty = "10000000-0000-4000-8000-000000000006";
+  const zero = "00000000-0000-0000-0000-000000000000";
+  const id = "10000000-0000-4000-8000-000000000007";
+  const save = async (batchId, changes) => {
+    const batch = compilePenpotChanges(snapshot, { commitId: batchId, changes });
+    await applyOperationBatch(path, { ...batch, baseRevision: snapshot.revision, batchId });
+    snapshot = await openPackage(path);
+  };
+  const draw = { type: "add-obj", id, "page-id": page, "parent-id": zero,
+    obj: { id, name: "Loose", type: "rect", "parent-id": zero, "frame-id": zero,
+      fills: [], width: 100, height: 80, x: -120, y: 50 } };
+  const home = () => snapshot.entries["pages/Home"].presentations[0];
+  const root = home().rootId;
+  const destination = home().nodes[root].interactions[0].destination;
+  await save("loose", [draw]);
+  const node = snapshot.runtime.reverseNodes[id].nodeId;
+  assert.deepEqual(home().rootIds, [root, node]);
+  assert.equal(home().nodes[node].x, -120);
+  assert.equal(home().nodes[root].interactions[0].destination, destination);
+  await save("edit", [{ type: "mod-obj", id, "page-id": page, operations: [{ type: "set", attr: "opacity", val: 0.6 }] }]);
+  assert.equal(home().nodes[node].opacity, 0.6);
+  await save("undo-loose", [{ type: "del-obj", id, "page-id": page }]);
+  assert.equal(home().rootId, root);
+  assert.equal(home().nodes[node], undefined);
+  await save("empty", [{ type: "add-page", id: empty, name: "Sketch" }, { ...draw, "page-id": empty }]);
+  assert.equal(snapshot.entries["pages/Loose"].presentations[0].nodes[node].type, "RECTANGLE");
+});
+
+test("a copied canvas and undo of its deletion keep desktop and mobile together", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-platforms-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, "test.smallpen");
+  await writePackage(path, Object.fromEntries(files('<body class="w-[800px] h-[600px]"></body>', {
+    "pages/Home.mobile.html": pageHtml('<body class="w-[360px] h-[600px]"></body>'),
+  })));
+  let snapshot = await openPackage(path);
+  const zero = "00000000-0000-0000-0000-000000000000";
+  const page = "10000000-0000-4000-8000-000000000010";
+  const save = async (batchId, changes) => {
+    const batch = compilePenpotChanges(snapshot, { commitId: batchId, changes });
+    await applyOperationBatch(path, { ...batch, baseRevision: snapshot.revision, batchId });
+    snapshot = await openPackage(path);
+  };
+  const copy = (source) => {
+    const roots = source.presentations.map((version, i) => ({
+      id: "10000000-0000-4000-8000-00000000001" + (i + 1),
+      name: "Board " + i, "parent-id": zero, "frame-id": zero,
+      type: "frame", x: 0, y: 800 * i, ...version.viewport, shapes: [], fills: [],
+      "plugin-data": { smallpen: { "screen-id": source.id, "presentation-id": version.id,
+        "screen-name": source.name, platform: version.platform } },
+    }));
+    // The loose layer follows both boards in the Penpot object list but
+    // belongs to the desktop version, not the most recently added board.
+    roots.push({ ...roots[0], id: "10000000-0000-4000-8000-000000000013",
+      type: "rect", name: "Outside", x: -50, y: 0, width: 40, height: 40 });
+    const objects = Object.fromEntries(roots.map((obj) => [obj.id, obj]));
+    objects[zero] = { id: zero, shapes: roots.map((obj) => obj.id) };
+    return { type: "add-page", id: page, page: { id: page, name: "Copy", objects } };
+  };
+  const versions = () => snapshot.entries["pages/Home 2"].presentations.map((p) => [p.platform, p.viewport.width]);
+  await save("copy", [copy(snapshot.entries["pages/Home"])]);
+  assert.deepEqual(versions(), [["desktop", 800], ["mobile", 360]]);
+  const [desktop, mobile] = snapshot.entries["pages/Home 2"].presentations;
+  assert.equal(desktop.nodes[desktop.rootIds[1]].name, "Outside");
+  assert.equal(mobile.rootIds, undefined);
+  const restore = copy(snapshot.entries["pages/Home 2"]);
+  await save("delete", [{ type: "del-page", id: page }]);
+  await save("restore", [restore]);
+  assert.deepEqual(versions(), [["desktop", 800], ["mobile", 360]]);
+});
+
+test("the first canvas edit preserves the displayed flow order instead of alphabetizing it", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "smallpen-flow-order-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, "test.smallpen");
+  await writePackage(path, Object.fromEntries(files('<body class="w-[400px] h-[400px]"></body>', {
+    "pages/Menu.html": pageHtml('<body data-flow="Start" data-click="Home" class="w-[300px] h-[200px]"></body>'),
+  })));
+  const snapshot = await openPackage(path);
+  const canvas = snapshot.runtime.canvases[0];
+  assert.equal(canvas.boards[0].screenId, snapshot.entries["pages/Menu"].id);
+  const batch = compilePenpotChanges(snapshot, { commitId: "settings", changes: [
+    { type: "mod-page", id: canvas.pageId, background: "#112233" },
+  ] });
+  await applyOperationBatch(path, { ...batch, baseRevision: snapshot.revision, batchId: "settings" });
+  assert.deepEqual((await openPackage(path)).runtime.canvases[0].boards, canvas.boards);
+});

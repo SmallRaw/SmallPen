@@ -576,6 +576,37 @@
                  label)))
         (finally (restore))))))
 
+(t/deftest ^:async validation-failure-keeps-the-independent-prefix
+  (let [restore (enter-smallpen! {:file-id "file-1" :revision "rev-local"})
+        requests (atom [])
+        results (atom [])
+        group (uuid/next)
+        ids (repeatedly 4 uuid/next)
+        params (#'dps/with-changes
+                {:commit-id (uuid/next) :revn 1}
+                {:commits (mapv (fn [id undo-group]
+                                  {:id id :undo-group undo-group
+                                   :redo-changes [{:type :mod-page :id id :name "Edit"}]})
+                                ids [(uuid/next) group (uuid/next) group])})]
+    (try
+      (await
+       (mock/with-mocks*
+         {js/fetch (fn [_ opts]
+                     (let [body (js->clj (js/JSON.parse (.-body opts)) :keywordize-keys true)]
+                       (swap! requests conj body)
+                       (js/Promise.resolve
+                        (if (= 1 (count (:changes body)))
+                          (json-response 200 {:revision "saved" :operationTypes ["update-presentation-node"]})
+                          (json-response 422 {:error {:code "unsupported_penpot_attribute"
+                                                      :message "Refused"}})))))}
+         (await (async/observe (sp-sync/commit-workspace params)
+                               :on-next #(swap! results conj %)))
+         (t/is (= [4 1] (mapv (comp count :changes) @requests)))
+         (t/is (= ["rev-local" "rev-local"] (mapv :baseRevision @requests)))
+         (t/is (= (vec (rest ids)) (get-in @results [0 :rejected :commit-ids])))
+         (t/is (= "saved" (:revision @@#'sp-runtime/workspace-state)))))
+      (finally (restore)))))
+
 ;; Scenario: the Background refuses one change (422). Penpot's persistence
 ;; would park in :error and never send a later edit, so the refusal is
 ;; acknowledged as a no-op save, the workspace drops the change and says so,
