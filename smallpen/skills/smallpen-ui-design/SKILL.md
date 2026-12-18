@@ -2,7 +2,7 @@
 name: smallpen-ui-design
 description: "Design complete application screens and prototype flows, or reusable UI components, variants and page parts in SmallPen. Compose business content with those definitions into native previews, inspect and maintain the design. Use for application UI design and preview, rather than production code or character/animation materials."
 metadata:
-  cli-version: "0.2.1"
+  cli-version: "0.2.2"
   cli-contract-revision: "f64fea91f9f70d6df9e37210c0427638f8996f5826f00cc9e85735f820926684"
 ---
 
@@ -27,7 +27,7 @@ Write Tailwind v4 classes, never `style`, `<style>` or `<script>`; they mean wha
 
 The `--components` catalog shows representative samples: read `preview.components` for displayed and omitted variants. A named component's PNG/wireframe includes every variant in both view and export; `--variant` or `--element` narrows the target. For view and export, `--element` also accepts the actual root name when no descendant has that name; omitting it selects the whole target.
 
-- CLI version: 0.2.1. Use the installed CLI's help/schema when its version differs.
+- CLI version: 0.2.2. Use the installed CLI's help/schema when its version differs.
 - Create a package with init (index.html and tokens.css), then edit its files: Tokens in tokens.css, components in components/<Name>.html, pages in pages/<Module>/<Page>[.mobile|.tablet].html. Define only what the task needs; a complete Token inventory or component library is not a prerequisite.
 - Replies are compact JSON with an 8 KiB budget. Large complete results use resultFile paths; --full expands data, while --stdout explicitly requests large stdout.
 - Temporary results have unique names in one system temporary directory. Each invocation cleans managed files older than 30 minutes. Read them promptly; --output keeps requested deliverables.

@@ -937,7 +937,7 @@
   (let [interactions  (get shape :interactions [])
         flows         (mf/deref refs/workspace-page-flows)
         framed-shape? (and shape (not (cfh/unframed-shape? shape)))
-        {:keys [id index slot event mode request destination]} (mf/deref outcomes/selected-branch)
+        {:keys [id index slot event mode request destination focus-label]} (mf/deref outcomes/selected-branch)
         active? (and id (= id (:id shape)))
         branch (when (and active? (some? index)) (get interactions index))
         selected-id (:id shape)]
@@ -959,6 +959,7 @@
                 (<= slot (count (:outcomes branch))))
          [:> outcomes/editor* {:key (str id "-" index "-" slot)
                                :interaction branch :slot slot
+                               :focus-label focus-label
                                :change #(st/emit! (dwi/update-interaction shape index %))}]
          [:> interactions* {:key (if active? request (:id shape))
                             :connect? (and active? (= mode :connect))

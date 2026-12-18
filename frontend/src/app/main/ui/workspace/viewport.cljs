@@ -523,17 +523,6 @@
            :zoom zoom
            :modifiers modifiers}])
 
-       (when (and (seq selected-shapes)
-                  (or (not transform) (contains? #{:resize :move} transform))
-                  (not text-editing?)
-                  (not edition)
-                  (not read-only?)
-                  (not mode-inspect?))
-         [:> msr/selection-size-badge*
-          {:shapes badge-shapes
-           :zoom zoom
-           :vbox vbox}])
-
        (when show-measures?
          [:> msr/measurement*
           {:bounds vbox
@@ -743,6 +732,18 @@
               :objects objects-modified
               :current-transform transform
               :is-hover-disabled hover-disabled?}])])
+
+       (when (and (seq selected-shapes)
+                  (or (not transform) (contains? #{:resize :move} transform))
+                  (not text-editing?)
+                  (not edition)
+                  (not read-only?)
+                  (not mode-inspect?))
+         [:g {:clipPath "url(#clip-handlers)"}
+          [:> msr/selection-size-badge*
+           {:shapes badge-shapes
+            :zoom zoom
+            :vbox vbox}]])
 
        (when show-gradient-handlers?
          [:> gradients/gradient-handlers*

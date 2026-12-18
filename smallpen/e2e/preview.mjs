@@ -238,9 +238,6 @@ try {
   }
   await drag(port("right"), hx, hy, true);
   assert.equal(await action("Save").count(), 0);
-  await drag(port("right"), hx, hy);
-  assert(await action("Save").isEnabled());
-  await action("Cancel").click();
   assert.equal(await readFile(path, "utf8"), original);
   const [v] = await Promise.all([
     page.context().waitForEvent("page"),
@@ -286,6 +283,7 @@ try {
   await v.getByText("Links followed 4").waitFor();
   await v.getByRole("button", { name: "Flow", exact: true }).click();
   assert.equal(await screen.isVisible(), false);
+  await v.locator('g[data-decision="true"]').first().waitFor();
 
   await v.locator("[id^=board-]").filter({ hasText: "Access" }).dblclick();
   await screen.waitFor();
@@ -302,8 +300,8 @@ try {
   await v.getByRole("button", { name: "Play", exact: true }).click();
   await screen.waitFor();
   await page.bringToFront();
+  // First drag from + immediately creates a single click navigation without a draft Save step.
   await drag(port("right"), hx, hy);
-  await action("Save").click();
   for (let i = 0; i < 100; i++) {
     try {
       saved = await readFile(path, "utf8");
@@ -315,15 +313,16 @@ try {
   }
   assert.match(saved, /<body[^>]*data-click="Home"/);
   assert.match(saved, /Locked=Error/);
-  // Dragging another link must not silently install a second trigger.
+  assert.equal(await page.locator('[data-branch-port="0"]').count(), 0);
+  // Dragging + a second time splits into branches (keeping slot 0 as Default) and focuses the new label.
   await drag(port("right"), hx, hy);
-  await panel.getByRole("button", { name: /On Click.*Add result/i }).click();
+  assert.equal(await singleName.inputValue(), "Home");
   assert.equal(
     await singleTarget.locator("option:checked").innerText(),
     "Pages / Home",
   );
-  await label.fill("Alternative");
-  await saveResult.click();
+  await singleName.fill("Alternative");
+  await singleName.press("Enter");
   const alternative = page.locator('g[data-result="Alternative"]');
   await alternative.waitFor();
   const waiting = await page
@@ -352,6 +351,21 @@ try {
     saved,
     /<body[^>]*data-click="Home; result: Alternative=Waiting"/,
   );
+  // Dragging from the decision diamond adds a branch immediately and focuses its label.
+  await drag(page.locator('[data-branch-port="0"]').first(), hx, hy);
+  assert.equal(await singleName.inputValue(), "Home");
+  await singleName.fill("Revisit");
+  await singleName.press("Enter");
+  for (let i = 0; i < 100; i++) {
+    try {
+      saved = await readFile(path, "utf8");
+      if (saved.includes("Revisit=Home")) break;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    await page.waitForTimeout(100);
+  }
+  assert.match(saved, /Alternative=Waiting; result: Revisit=Home/);
   assert.doesNotMatch(saved, /<body[^>]*data-after-delay/);
   // Imported images store their source in metadata, separate from fills.
   await page.getByRole("tab", { name: "Design", exact: true }).click();

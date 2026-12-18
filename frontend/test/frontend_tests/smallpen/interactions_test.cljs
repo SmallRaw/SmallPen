@@ -11,6 +11,7 @@
    [app.common.types.shape.interactions :as ctsi]
    [app.main.data.workspace.interactions :as dwi]
    [app.main.smallpen.preview :as preview]
+   [app.main.smallpen.ui.outcomes :as outcomes]
    [cljs.test :as t :include-macros true]
    [frontend-tests.helpers.state :as ths]))
 
@@ -77,3 +78,26 @@
     (t/is (= (count ids) (count (set (vals result)))))
     (t/is (= (first (:b result)) (first (:c result))))
     (t/is (< (first (:a result)) (first (:b result)) (first (:d result))))))
+
+(t/deftest branch-port-adds-unique-outcomes
+  (let [base      {:event-type :click :action-type :navigate :destination :home}
+        first-lbl (outcomes/next-label base "Error" "Default")
+        with-one  (outcomes/add-branch base :error first-lbl)
+        dup-lbl   (outcomes/next-label with-one "Error" "Default")
+        with-two  (outcomes/add-branch with-one :error-2 dup-lbl)
+        blank-lbl (outcomes/next-label with-two "   " "Default")]
+    (t/is (nil? (:result with-one))
+          "adding a second branch keeps slot 0 as the unnamed default")
+    (t/is (= "Error" first-lbl))
+    (t/is (= [{:label "Error" :destination :error}] (:outcomes with-one)))
+    (t/is (= "Error 2" dup-lbl))
+    (t/is (= [{:label "Error" :destination :error}
+              {:label "Error 2" :destination :error-2}]
+             (:outcomes with-two)))
+    (t/is (= "Default 2" blank-lbl)
+          "blank target names fall back to the default label without colliding with slot 0")
+    (t/is (= :retry (get-in (outcomes/retarget with-two 1 :retry) [:outcomes 0 :destination])))
+    (t/is (= [1 base]
+             (outcomes/find-click-navigate
+              [{:event-type :mouse-enter :action-type :open-overlay :destination :tip}
+               base])))))

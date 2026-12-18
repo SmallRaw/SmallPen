@@ -217,8 +217,16 @@
       color: var(--mint);
     }
 
+    line,
     path {
       stroke: currentcolor;
+    }
+
+    polygon {
+      fill: #16191f;
+      stroke: currentcolor;
+      stroke-width: 1.8px;
+      stroke-linejoin: round;
     }
 
     path:last-of-type {

@@ -50,9 +50,36 @@
       (empty? remaining) (dissoc :outcomes))))
 
 (defn- result-names
-  [interaction]
-  (into #{(or (:result interaction) (tr "smallpen.preview.default"))}
-        (map :label) (:outcomes interaction)))
+  ([interaction]
+   (result-names interaction (tr "smallpen.preview.default")))
+  ([interaction default-label]
+   (into #{(or (:result interaction) default-label)}
+         (map :label) (:outcomes interaction))))
+
+(defn next-label
+  "Return a unique outcome label derived from base-label."
+  [interaction base-label default-label]
+  (let [used   (result-names interaction default-label)
+        base   (str/trim (or base-label ""))
+        prefix (if (seq base) base default-label)]
+    (if-not (contains? used prefix)
+      prefix
+      (first (remove used (map #(str prefix " " %) (iterate inc 2)))))))
+
+(defn add-branch
+  "Append a new outcome branch pointing to destination with label."
+  [interaction destination label]
+  (update interaction :outcomes (fnil conj []) {:label label :destination destination}))
+
+(defn find-click-navigate
+  "Return [index interaction] for the first click navigation with a destination."
+  [interactions]
+  (first (keep-indexed (fn [idx item]
+                         (when (and (= :click (:event-type item))
+                                    (supported? item)
+                                    (:destination item))
+                           [idx item]))
+                       interactions)))
 
 (mf/defc link-options*
   [{:keys [children]}]
@@ -92,12 +119,18 @@
      [:button {:on-click cancel} (tr "labels.cancel")]]))
 
 (mf/defc editor*
-  [{:keys [interaction change slot editing?]}]
-  (let [data     (mf/deref refs/workspace-data)
-        targets  (mf/with-memo [data] (get-targets data))
-        outcomes (vec (:outcomes interaction))
-        labels   (result-names interaction)
-        adding? (mf/use-state false)]
+  [{:keys [interaction change slot editing? focus-label]}]
+  (let [data      (mf/deref refs/workspace-data)
+        targets   (mf/with-memo [data] (get-targets data))
+        outcomes  (vec (:outcomes interaction))
+        labels    (result-names interaction)
+        adding?   (mf/use-state false)
+        input-ref (mf/use-ref)]
+    (mf/with-effect [focus-label slot]
+      (when (and focus-label (some? slot))
+        (when-let [^js el (mf/ref-val input-ref)]
+          (.focus el #js {:preventScroll true})
+          (.select el))))
     (if @adding?
       [:> add-result* {:interaction interaction :change change :cancel #(reset! adding? false)}]
     [:div {:class (stl/css :results)}
@@ -108,7 +141,8 @@
            (map-indexed vector (cons {:label (:result interaction) :destination (:destination interaction)} outcomes))
            :when (or (nil? slot) (= slot i))]
        [:div {:key (str i "-" label)}
-        [:input {:aria-label (tr "smallpen.preview.label")
+        [:input {:ref (when (= slot i) input-ref)
+                 :aria-label (tr "smallpen.preview.label")
                  :placeholder (tr "smallpen.preview.default")
                  :default-value (or label "")
                  :on-key-down (fn [e]

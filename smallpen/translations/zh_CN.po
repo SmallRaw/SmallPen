@@ -421,7 +421,10 @@ msgid "smallpen.preview.classic"
 msgstr "更多预览工具"
 
 msgid "smallpen.preview.port"
-msgstr "点 ＋ 设置连线，或从 ＋ 拖到目标页面。点线编辑，拖线改目标。"
+msgstr "从 ＋ 拖到页面即可连线或加分支，点 ＋ 配其他触发器；拖线改目标。"
+
+msgid "smallpen.preview.branch-port"
+msgstr "拖到目标页面以新增分支，点击查看全部分支"
 
 msgid "smallpen.preview.choose-trigger"
 msgstr "这条线由什么触发？"

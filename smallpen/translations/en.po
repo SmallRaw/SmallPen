@@ -421,7 +421,10 @@ msgid "smallpen.preview.classic"
 msgstr "More viewer tools"
 
 msgid "smallpen.preview.port"
-msgstr "Click + to set up a link or drag it to a page. Click a line to edit, drag it to change its target."
+msgstr "Drag + to a page to link or add a branch. Click + for other triggers. Drag a line to change its target."
+
+msgid "smallpen.preview.branch-port"
+msgstr "Drag to a page to add a branch, or click to view all results"
 
 msgid "smallpen.preview.choose-trigger"
 msgstr "Choose a trigger for this link"

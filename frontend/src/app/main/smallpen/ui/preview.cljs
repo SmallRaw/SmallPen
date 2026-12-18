@@ -62,23 +62,22 @@
      (when current [:small (tr "smallpen.preview.current")])]))
 
 (mf/defc connector*
-  [{:keys [positions visited group index by-id]}]
+  [{:keys [positions visited group index by-id start]}]
   (let [{:keys [from to]} (first group)
-        label (str/join " / " (map :label group))
-        [x y] (get positions from)
-        [tx ty] (get positions to)
-        x1 (+ x 146)
-        y1 (+ y 90)
-        y2 (+ ty 90)
-        bend (+ x1 65)
-        active (boolean (some #(contains? visited (:edge %)) group))
-        forward (> tx x)
-        below (> y ty)
-        lane (if below (+ y 221) (- y 39))
-        end-y (if below (+ ty 184) ty)
-        path (if forward
-               (str "M" x1 "," y1 " C" bend "," y1 " " (- tx 65) "," y2 " " tx "," y2)
-               (str "M" x1 "," y1 " h20 V" lane " H" (+ tx 110) " V" end-y))]
+        label             (str/join " / " (map :label group))
+        [x y]             (get positions from)
+        [tx ty]           (get positions to)
+        [x1 y1]           (or start [(+ x 146) (+ y 90)])
+        y2                (+ ty 90)
+        bend              (+ x1 (min 65 (max 24 (/ (- tx x1) 2))))
+        active            (boolean (some #(contains? visited (:edge %)) group))
+        forward           (> tx x)
+        below             (> y ty)
+        lane              (if below (+ y 221) (- y 39))
+        end-y             (if below (+ ty 184) ty)
+        path              (if forward
+                            (str "M" x1 "," y1 " C" bend "," y1 " " (- tx 65) "," y2 " " tx "," y2)
+                            (str "M" x1 "," y1 " h20 V" lane " H" (+ tx 110) " V" end-y))]
     [:g {:key index :data-active active}
      [:path {:d path :stroke-dasharray (when-not forward "5 4") :fill "none" :stroke-width (if active 2.6 1.5)}]
      [:path {:d (if forward
@@ -88,6 +87,26 @@
       (when-not forward (str (get-in by-id [from :name]) " · "))
       (if (> (count label) 16) (str (subs label 0 15) "…") label)
       (when-not forward (str " → " (get-in by-id [to :name])))]]))
+
+(mf/defc decision-group*
+  {::mf/private true}
+  [{:keys [positions visited links offset by-id]}]
+  (let [first-link (first links)
+        from       (:from first-link)
+        [x y]      (get positions from)
+        dx         (+ x 182)
+        dy         (+ y 90 (* offset 34))
+        active     (boolean (some #(contains? visited (:edge %)) links))
+        points     (str dx "," (- dy 10) " " (+ dx 10) "," dy " " dx "," (+ dy 10) " " (- dx 10) "," dy)]
+    [:g {:data-decision "true" :data-active active}
+     [:line {:x1 (+ x 146) :y1 (+ y 90) :x2 (- dx 10) :y2 dy
+             :stroke-width (if active 2.4 1.5)}]
+     [:polygon {:points points}]
+     [:title (:source first-link)]
+     (for [[j group] (map-indexed vector (vals (group-by :to links)))
+           :when (contains? positions (:to (first group)))]
+       [:> connector* {:key j :positions positions :visited visited :group group
+                       :index j :by-id by-id :start [(+ dx 10) dy]}])]))
 
 (mf/defc graph*
   [{:keys [graph current state]}]
@@ -101,10 +120,17 @@
         selected (mf/use-state nil)
         query (mf/use-state "")
         drag (mf/use-var nil)
-        play (fn [id]
-               (when (= (:mode @session) :flow) (swap! session assoc :mode :play))
-               (preview/navigate id))
-        extent (fn [axis margin] (+ margin (reduce max 0 (map axis (vals positions)))))]
+        play       (fn [id]
+                     (when (= (:mode @session) :flow) (swap! session assoc :mode :play))
+                     (preview/navigate id))
+        extent     (fn [axis margin] (+ margin (reduce max 0 (map axis (vals positions)))))
+        plain      (remove #(seq (get-in % [:interaction :outcomes])) links)
+        branching  (filter #(seq (get-in % [:interaction :outcomes])) links)
+        decisions  (->> (group-by :from branching)
+                        (mapcat (fn [[_ board-links]]
+                                  (let [groups (vals (group-by :key board-links))
+                                        mid    (/ (dec (count groups)) 2)]
+                                    (map-indexed (fn [idx group] {:links group :offset (- idx mid)}) groups)))))]
     (mf/with-effect [positions]
       (let [el (mf/ref-val panel)
             fit (fn []
@@ -142,10 +168,15 @@
       [:div {:class (stl/css :map)
              :style {:width (extent first 210) :height (extent second 245) :zoom scale}}
        [:svg {:width "100%" :height "100%"}
-        (for [[i group] (map-indexed vector (vals (group-by (juxt :from :to) links)))
+        (for [[i group] (map-indexed vector (vals (group-by (juxt :from :to) plain)))
               :when (contains? positions (:to (first group)))]
-          [:> connector* {:key i :positions positions :visited visited :group group :index i
-                          :by-id by-id}])]
+          [:> connector* {:key (str "p-" i) :positions positions :visited visited :group group
+                          :index i :by-id by-id}])
+        (for [[i {:keys [links offset]}] (map-indexed vector decisions)
+              :when (and (contains? positions (:from (first links)))
+                         (some #(contains? positions (:to %)) links))]
+          [:> decision-group* {:key (str "d-" i) :positions positions :visited visited
+                               :links links :offset offset :by-id by-id}])]
        (for [board boards :let [id (:id board)]]
          [:> board* {:key (str id) :position (get positions id) :board board
                      :current (= current id) :selected (= id @selected)
