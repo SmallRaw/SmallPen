@@ -323,11 +323,25 @@ test("GitHub releases pin the tested commit and protect existing versions", asyn
     "utf8",
   );
   const job = workflow.split("\n  release:\n")[1].split("\n  cleanup:")[0];
-  assert.match(job, /needs: \[frontend, cli, render-parity, desktop\]/);
-  assert.match(workflow, /cleanup:[\s\S]*needs: \[release, publish\]/);
+  assert.match(job, /needs: \[frontend, cli, render-parity\]/);
+  assert.match(workflow, /cleanup:[\s\S]*needs: \[release, publish, desktop\]/);
+  assert.match(workflow, /uses: \.\/\.github\/workflows\/smallpen-desktop.yml/);
+  assert.match(workflow, /platform: \[macOS, Windows\]/);
+  assert.match(workflow, /publish: .*needs.release.result == 'success'/);
+  const desktop = await readFile(
+    new URL("../../.github/workflows/smallpen-desktop.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(desktop, /attach:\s+needs: build\s+if: inputs.publish/);
   const script = job.split("run: |\n").at(-1);
   function run(channel, existing = "", commit = "abc123") {
-    return spawnSync("bash", ["-eo", "pipefail", "-c", `
+    return spawnSync(
+      "bash",
+      [
+        "-eo",
+        "pipefail",
+        "-c",
+        `
       gh() {
         case "$1 $2" in
           "api repos/test/git/matching-refs/tags/"*) echo "$EXISTING" ;;
@@ -338,17 +352,20 @@ test("GitHub releases pin the tested commit and protect existing versions", asyn
         esac
       }
       ${script}
-    `], {
-      encoding: "utf8",
-      env: {
-        GH_REPO: "test",
-        GITHUB_SHA: "abc123",
-        COMMIT: commit,
-        CHANNEL: channel,
-        VERSION: channel === "latest" ? "1.0.0" : "1.0.0-beta.1",
-        EXISTING: existing,
+    `,
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          GH_REPO: "test",
+          GITHUB_SHA: "abc123",
+          COMMIT: commit,
+          CHANNEL: channel,
+          VERSION: channel === "latest" ? "1.0.0" : "1.0.0-beta.1",
+          EXISTING: existing,
+        },
       },
-    });
+    );
   }
   const stable = run("latest");
   assert.equal(stable.status, 0, stable.stderr);

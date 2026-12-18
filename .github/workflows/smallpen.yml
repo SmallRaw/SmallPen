@@ -175,92 +175,21 @@ jobs:
           overwrite: true
   desktop:
     name: Desktop (${{ matrix.platform }})
-    needs: [test, frontend]
+    needs: [frontend, test, release]
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            platform: macOS
-          - os: windows-2025
-            platform: Windows
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 24
-      - run: npm ci --ignore-scripts
-        working-directory: smallpen
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: smallpen-frontend-${{ github.sha }}-${{ github.run_id }}
-          path: frontend/resources/public
-      - name: Install locked desktop build tools (no lifecycle scripts)
-        run: npm ci --ignore-scripts --workspaces=false --prefix smallpen/apps/desktop/tools
-      - name: Build Electron Desktop
-        working-directory: smallpen
-        run: npm run --workspace @smallpen/desktop build
-      - name: Archive macOS build (smoke test follows)
-        if: runner.os == 'macOS'
-        working-directory: smallpen/apps/desktop/dist
-        run: |
-          ditto -c -k --sequesterRsrc --keepParent SmallPen.app SmallPen-macOS-arm64-unsigned.zip
-          shasum -a 256 SmallPen-macOS-arm64-unsigned.zip > SHA256SUMS
-          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: runner.os == 'macOS'
-        with:
-          name: SmallPen-macOS-arm64-${{ needs.frontend.outputs.version }}-${{ github.sha }}-${{ github.run_id }}
-          path: |
-            smallpen/apps/desktop/dist/SmallPen-macOS-arm64-unsigned.zip
-            smallpen/apps/desktop/dist/SHA256SUMS
-            smallpen/apps/desktop/dist/SOURCE_COMMIT
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-          overwrite: true
-      - name: Archive Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        working-directory: smallpen/apps/desktop/dist
-        run: |
-          Compress-Archive -Path SmallPen-Windows-x64 -DestinationPath SmallPen-Windows-x64.zip
-          $digest = (Get-FileHash SmallPen-Windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-          "$digest  SmallPen-Windows-x64.zip" | Set-Content SHA256SUMS
-          $env:GITHUB_SHA | Set-Content SOURCE_COMMIT
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: runner.os == 'Windows'
-        with:
-          name: SmallPen-Windows-x64-${{ needs.frontend.outputs.version }}-${{ github.sha }}-${{ github.run_id }}
-          path: |
-            smallpen/apps/desktop/dist/SmallPen-Windows-x64.zip
-            smallpen/apps/desktop/dist/SHA256SUMS
-            smallpen/apps/desktop/dist/SOURCE_COMMIT
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-          overwrite: true
-      - name: Test the packaged App
-        id: smoke
-        env:
-          SMALLPEN_SMOKE_EVIDENCE: ${{ runner.temp }}/smallpen-desktop-evidence
-        run: node smallpen/e2e/desktop-smoke.mjs
-      - name: Upload desktop test evidence
-        if: ${{ failure() && steps.smoke.outcome == 'failure' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: SmallPen-Desktop-test-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/smallpen-desktop-evidence/
-          if-no-files-found: warn
-          retention-days: 1
-          overwrite: true
+        platform: [macOS, Windows]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/smallpen-desktop.yml
+    with:
+      platform: ${{ matrix.platform }}
+      version: ${{ needs.frontend.outputs.version }}
+      publish: ${{ needs.release.result == 'success' }}
   publish:
     name: Publish npm
     # CLI and Web verify every npm tarball; platform checks report separately.
@@ -288,7 +217,7 @@ jobs:
         run: node smallpen/scripts/release.mjs publish smallpen/dist/npm "$GITHUB_SHA"
   release:
     name: Publish GitHub Release
-    needs: [frontend, cli, render-parity, desktop]
+    needs: [frontend, cli, render-parity]
     if: github.ref == 'refs/heads/develop' || github.ref == format('refs/tags/v{0}', needs.frontend.outputs.version)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -304,26 +233,15 @@ jobs:
           path: assets
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: SmallPen-macOS-arm64-${{ env.VERSION }}-${{ github.sha }}-${{ github.run_id }}
-          path: mac
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: SmallPen-Windows-x64-${{ env.VERSION }}-${{ github.sha }}-${{ github.run_id }}
-          path: windows
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
           name: smallpen-npm-${{ github.sha }}-${{ github.run_id }}
           path: npm
-      - name: Verify desktop archives and prepare release checksums
+      - name: Prepare CLI and Web checksums
         shell: bash
         run: |
-          for platform in mac windows; do
-            (cd "$platform" && test "$(tr -d '\r\n' < SOURCE_COMMIT)" = "$GITHUB_SHA" && tr -d '\r' < SHA256SUMS | shasum -a 256 -c -)
-          done
-          cp mac/SmallPen-macOS-arm64-unsigned.zip windows/SmallPen-Windows-x64.zip npm/"smallpen-web-$VERSION.tgz" assets/
+          cp npm/"smallpen-web-$VERSION.tgz" assets/
           cd assets
           printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
-          sha256sum SmallPen-CLI.tar.gz *.zip *.tgz > SHA256SUMS
+          sha256sum SmallPen-CLI.tar.gz *.tgz > SHA256SUMS
       - name: Publish verified downloads without replacing an existing version
         shell: bash
         env:
@@ -347,11 +265,11 @@ jobs:
           flags=()
           if [[ "$CHANNEL" != latest ]]; then flags+=(--prerelease); fi
           gh release create "$tag" --target "$GITHUB_SHA" --title "SmallPen $VERSION" \
-            --notes "Source: $GITHUB_SHA. The macOS build is ad-hoc signed and not notarized." \
-            "${flags[@]}" assets/SmallPen-CLI.tar.gz assets/*.zip assets/*.tgz assets/SHA256SUMS assets/SOURCE_COMMIT
+            --notes "Source: $GITHUB_SHA. Desktop downloads appear separately after startup tests pass. On Apple silicon, unzip SmallPen and drag it into Applications (ad-hoc signed, not notarized). On Windows x64, extract the entire folder and run SmallPen.exe. CLI and Web require Node.js 24 or newer." \
+            "${flags[@]}" assets/SmallPen-CLI.tar.gz assets/*.tgz assets/SHA256SUMS assets/SOURCE_COMMIT
   cleanup:
     name: Remove temporary build artifacts
-    needs: [release, publish]
+    needs: [release, publish, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

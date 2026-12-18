@@ -18,6 +18,13 @@ import {
   workspaceFileId,
 } from "./electron-policy.mjs";
 
+import { runMacUpdate } from "./mac-updates.mjs";
+
+async function checkUpdates(manual) {
+  const { shell } = await import("electron");
+  await runMacUpdate({ app, dialog, shell }, manual);
+}
+
 const started = performance.now();
 const args = process.argv.slice(app.isPackaged ? 1 : 2);
 const smoke = args.includes("--smoke") || args.includes("--smoke-home");
@@ -390,9 +397,31 @@ app
         defaultPath: basename(item.getFilename()).replaceAll("\\", "_"),
       });
     });
+    const mac = process.platform === "darwin" && process.arch === "arm64";
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
-        ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+        ...(mac
+          ? [
+              {
+                label: "SmallPen",
+                submenu: [
+                  { role: "about" },
+                  {
+                    label: "Check for Updates…",
+                    click: () => void checkUpdates(true),
+                  },
+                  { type: "separator" },
+                  { role: "services" },
+                  { type: "separator" },
+                  { role: "hide" },
+                  { role: "hideOthers" },
+                  { role: "unhide" },
+                  { type: "separator" },
+                  { role: "quit" },
+                ],
+              },
+            ]
+          : []),
         {
           label: "File",
           submenu: [
@@ -431,6 +460,7 @@ app
       }
     }
     if (!initial) initial = openWindow(ready.url);
+    if (mac && app.isPackaged && !smoke) void checkUpdates(false);
     if (smoke) {
       if (args.includes("--smoke") && !pendingPaths.length)
         throw new Error("--smoke requires a package path");

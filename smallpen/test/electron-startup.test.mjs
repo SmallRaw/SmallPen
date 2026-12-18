@@ -178,7 +178,7 @@ test("desktop test distinguishes timeouts, failed exits and successful exits", a
 
 test("desktop artifacts are uploaded before smoke tests and failures remain visible", async () => {
   const workflow = await readFile(
-    new URL("../../.github/workflows/smallpen.yml", import.meta.url),
+    new URL("../../.github/workflows/smallpen-desktop.yml", import.meta.url),
     "utf8",
   );
   const testStep = workflow.indexOf("- name: Test the packaged App");
@@ -190,13 +190,18 @@ test("desktop artifacts are uploaded before smoke tests and failures remain visi
 
 test("release artifacts expire after one day", async () => {
   const workflow = await readFile(
+    new URL("../../.github/workflows/smallpen-desktop.yml", import.meta.url),
+    "utf8",
+  );
+  const main = await readFile(
     new URL("../../.github/workflows/smallpen.yml", import.meta.url),
     "utf8",
   );
-  const uploads = [...workflow.matchAll(
-    /uses: actions\/upload-artifact@[^\n]+\n([\s\S]*?)(?=\n      - |\n  \S|$)/g,
-  )];
+  const uploads = [
+    ...(main + "\n" + workflow).matchAll(
+      /uses: actions\/upload-artifact@[^\n]+\n([\s\S]*?)(?=\n      - |\n  \S|$)/g,
+    ),
+  ];
   assert.ok(uploads.length > 0);
-  for (const [, step] of uploads)
-    assert.match(step, /retention-days: 1\b/);
+  for (const [, step] of uploads) assert.match(step, /retention-days: 1\b/);
 });

@@ -107,11 +107,10 @@ npm ci --ignore-scripts --workspaces=false --prefix apps/desktop/tools
 npm run --workspace @smallpen/desktop build
 ```
 
-**Migration status:** the shared shell, separate build-tool lockfile and CI
-pipeline are present. Local dependency preflight and npm advisory checks do
-not replace a complete dependency review. The Electron applications have not
-yet been runtime-verified here. Treat a release as a trial until both platform
-jobs pass: CI tests Home, editor startup and service shutdown before uploading.
+CI tests Home, editor startup and service shutdown before attaching each
+desktop archive to its GitHub Release. Check the platform job for the exact
+version you intend to distribute. Local dependency preflight and npm
+advisory checks do not replace a complete dependency review.
 
 The output is `apps/desktop/dist/SmallPen.app` on macOS or
 `apps/desktop/dist/SmallPen-Windows-x64/SmallPen.exe` on Windows. Distribute
@@ -212,19 +211,35 @@ Shared checks are not repeated for each operating system.
 
 ### GitHub Releases
 
-Run **CI** on `develop` or on a matching `v<version>` tag. After CLI, Web,
-render parity and both Desktop smoke tests pass, CI publishes the standalone
-CLI, Web npm tarball, macOS arm64 and Windows x64 archives, `SHA256SUMS` and
-`SOURCE_COMMIT` as a GitHub Release. It creates the version tag at the tested
-commit if needed. Alpha, beta and RC builds are prereleases. A rerun skips
-an already published release for the same commit. A conflicting tag fails
-the job. Bump the version for changed builds. GitHub and npm publish
-independently, so check both results.
+Run **CI** on `develop` or on a matching `v<version>` tag. After CLI, Web
+and render parity pass, CI creates a GitHub Release for the tested commit
+with the standalone CLI, Web npm tarball, `SHA256SUMS` for those two files
+and `SOURCE_COMMIT`. Alpha, beta and RC builds are prereleases. GitHub
+and npm publish independently. Check both results.
 
-CI removes temporary artifacts once both publications succeed. Other runs
-keep artifacts for one day. Desktop archives are available for diagnosis
-even if a smoke test fails. Render comparisons and startup logs are uploaded
-only on failure. The macOS app is ad-hoc signed and not notarized.
+Each desktop platform then builds and runs startup tests independently.
+Only a successful platform attaches its ZIP and matching `.sha256` file.
+A missing platform means its build is pending or failed. Rerun failed jobs
+while the frontend artifact is available, or run the whole workflow again
+on the same commit. Existing downloads stay intact. A tag pointing at a
+different commit fails publication. Bump the version for changed builds.
+Release assets must remain writable until both platforms finish.
+
+The Mac job attaches `macos-arm64.json` last. This per-release file records
+the version, source commit, archive name, size and SHA-256. No separate
+update workflow or mutable latest pointer is needed. On startup the packaged
+Apple silicon app checks GitHub at most daily after a successful check.
+**SmallPen → Check for Updates…** checks immediately. It searches the latest
+100 releases for the highest newer stable version with both Mac files.
+Only a user-confirmed download writes a ZIP. The app compares the manifest
+with the GitHub asset digest and verifies the download before showing it in
+Finder. Quit SmallPen, unzip and move the app into Applications. Builds are
+ad-hoc signed and not notarized. These checksum checks do not authenticate
+the publisher independently of GitHub.
+
+CI removes temporary artifacts after both desktop jobs and both publications
+succeed. Other runs keep artifacts for one day. Desktop archives remain
+available for diagnosis even if a smoke test fails.
 The smoke tests launch those applications, check Home and the editor, then
 verify that their local service has stopped. Startup stages, process output
 and test results are uploaded only on failure and retained for 1 day; test profiles and documents
