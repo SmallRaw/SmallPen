@@ -71,6 +71,9 @@ const SEQUENCE = [
   "update-component-node",
   "set-default-screen",
   "put-canvases",
+  "set-page-component",
+  "set-copy-source",
+  "set-base-font-size",
   "repair-reference",
   "add-presentation",
   "move-presentation",
@@ -118,3 +121,15 @@ test("every Token type documents a value shape whose example validates", () => {
   }
 });
 
+test("operation examples create a page component, detach a copy and set rem sizing", () => {
+  const main = OPERATION_SCHEMAS["set-page-component"].example;
+  const detach = OPERATION_SCHEMAS["set-copy-source"].example;
+  const sizing = OPERATION_SCHEMAS["set-base-font-size"].example;
+  assert.equal(main.component.mainNodeId, "node_card");
+  assert.equal(detach.screenId, main.component.screenId);
+  assert.equal(detach.presentationId, main.component.presentationId);
+  assert.notEqual(detach.nodeId, main.component.mainNodeId);
+  assert.equal(Object.hasOwn(detach, "sourceNodeId"), false);
+  assert.equal(Object.hasOwn(detach, "componentId"), false);
+  assert.equal(sizing.baseFontSize, "16px");
+});
