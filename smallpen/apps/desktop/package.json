@@ -14,8 +14,8 @@
   ],
   "scripts": {
     "build": "node scripts/build-electron.mjs",
-    "build:macos": "node scripts/build-electron.mjs",
-    "build:windows": "node scripts/build-electron.mjs"
+    "build:macos": "node scripts/build-electron.mjs --platform darwin --arch arm64",
+    "build:windows": "node scripts/build-electron.mjs --platform win32 --arch x64"
   },
   "dependencies": {
     "@smallpen/background": "0.2.1",

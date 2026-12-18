@@ -202,8 +202,10 @@ once. Test runs the data/rendering regressions and one CLI workflow. CLI and
 Web share one Linux job: pack and install the CLI once, build its standalone
 archive, then pack Web and check its offline install and service startup.
 All five npm tarballs travel together in one artifact to Publish npm. Render
-parity compares CLI, SVG and WebGL once on Linux. Desktop builds and checks
-the actual macOS arm64 and Windows x64 Apps on their own runners. npm
+parity compares CLI, SVG and WebGL once on Linux. Desktop cross-packages and
+verifies the macOS arm64 App on Linux (`rcodesign` ad-hoc signature, ASAR
+integrity digest, fuses, and ZIP symlinks) and builds and smoke-tests the
+Windows x64 App on Windows. npm
 publication depends on the CLI/Web job, which follows Frontend and Test.
 Desktop and Render parity report their results independently; CI finishes
 after all jobs end. Linux Desktop is not enabled yet.
@@ -217,7 +219,7 @@ with the standalone CLI, Web npm tarball, `SHA256SUMS` for those two files
 and `SOURCE_COMMIT`. Alpha, beta and RC builds are prereleases. GitHub
 and npm publish independently. Check both results.
 
-Each desktop platform then builds and runs startup tests independently.
+Each desktop platform then builds and runs its verification independently.
 Only a successful platform attaches its ZIP and matching `.sha256` file.
 A missing platform means its build is pending or failed. Rerun failed jobs
 while the frontend artifact is available, or run the whole workflow again
@@ -240,10 +242,13 @@ the publisher independently of GitHub.
 CI removes temporary artifacts after both desktop jobs and both publications
 succeed. Other runs keep artifacts for one day. Desktop archives remain
 available for diagnosis even if a smoke test fails.
-The smoke tests launch those applications, check Home and the editor, then
-verify that their local service has stopped. Startup stages, process output
-and test results are uploaded only on failure and retained for 1 day; test profiles and documents
-stay on the runner. A failed desktop test fails CI but does not block npm
+The Windows smoke test launches the packaged app, checks Home and the editor,
+then verifies that its local service has stopped; the Linux-built macOS job
+extracts its ZIP and checks the bundle layout, symlinks, `Info.plist`, embedded
+ASAR digest, fuses and Mach-O ad-hoc signatures (run `npm run test:desktop` on
+Apple silicon to smoke-test startup locally). Failure evidence is uploaded only
+on failure and retained for 1 day; test profiles and documents
+stay on the runner. A failed desktop check fails CI but does not block npm
 publication.
 
 ### Enable npm publication

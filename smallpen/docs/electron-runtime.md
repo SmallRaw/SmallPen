@@ -29,6 +29,8 @@ Electron 仍包含 Chromium 与 Node，并沿用 Chromium 的多进程结构。�
 
 发布时在签名前配置 fuses：禁用 `RunAsNode`、`EnableNodeOptionsEnvironmentVariable` 和 `EnableNodeCliInspectArguments`；启用 `OnlyLoadAppFromAsar`，并在构建链生成完整性数据后启用 `EnableEmbeddedAsarIntegrityValidation`。前者会令依赖 `ELECTRON_RUN_AS_NODE` 的 `child_process.fork` 失效，所以服务应使用 utility process。fuses 收紧功能边界，不代表删除对应二进制代码或降低内存。[Electron fuses](https://www.electronjs.org/docs/latest/tutorial/fuses)
 
+CI 中的 macOS `arm64` 包可在 `ubuntu-24.04` 交叉打包，以避开 GitHub 托管 Apple Silicon runner 的长期排队：由于桌面端无原生 C++/Swift 扩展，`build-electron.mjs --platform darwin --arch arm64` 在 Linux 上先补写 Electron 41+ 的二进制 ASAR integrity digest 槽位、再写入 fuses，最后使用固定版本并校验 SHA256 的 `rcodesign`（`apple-codesign`）完成递归 ad-hoc 签名，并以 `zip -qry` 保留框架符号链接归档；随后由 `verify-macos-bundle.mjs --zip` 对解包后的 `.app` 核验目录结构、符号链接、`Info.plist`、ASAR digest、fuses 和 Mach-O 签名。在 macOS 本机打包时仍默认使用系统 `codesign`，并且可在 Apple Silicon 真机上执行 `node smallpen/e2e/desktop-smoke.mjs` 做启动冒烟。
+
 ## 验证记录
 
 以下是项目测量方案，不是官方性能承诺。分别记录 Windows 与 macOS、CPU 架构、Electron 版本、发布构建及同一测试文件。比较同一机器上的基线与改动，至少重复五次，并分开冷启动与暖启动；不要拿不同系统的内存口径直接排序。Electron 提供 `app.getAppMetrics()` 获取进程 CPU 和内存信息，可与系统工具交叉核对。[app.getAppMetrics](https://www.electronjs.org/docs/latest/api/app#appgetappmetrics)

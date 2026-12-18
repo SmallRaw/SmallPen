@@ -13,6 +13,13 @@ import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import test from "node:test";
 import { parseHostArguments } from "../apps/desktop/src/arguments.mjs";
+import {
+  INTEGRITY_DIGEST_SENTINEL,
+  computeAsarIntegrityDigest,
+  readAsarIntegrityDigest,
+  resolveBuildTarget,
+  writeAsarIntegrityDigest,
+} from "../apps/desktop/scripts/macos-packaging.mjs";
 import { stagePayload } from "../apps/desktop/scripts/stage-payload.mjs";
 import { retryDownloads } from "../apps/desktop/scripts/retry-download.mjs";
 
@@ -150,3 +157,128 @@ test(
     await assert.rejects(fetch(new URL("/health", ready.web)));
   },
 );
+
+test("Desktop build target allows Linux cross-packaging for macOS arm64 with rcodesign", () => {
+  assert.deepEqual(
+    resolveBuildTarget(
+      ["--platform", "darwin", "--arch", "arm64"],
+      "linux",
+      "x64",
+      { RCODESIGN: "/opt/rcodesign" },
+    ),
+    {
+      platform: "darwin",
+      arch: "arm64",
+      signer: "rcodesign",
+      rcodesign: "/opt/rcodesign",
+    },
+  );
+  assert.deepEqual(
+    resolveBuildTarget([], "darwin", "arm64", {}),
+    {
+      platform: "darwin",
+      arch: "arm64",
+      signer: "codesign",
+      rcodesign: "rcodesign",
+    },
+  );
+  assert.deepEqual(
+    resolveBuildTarget(
+      ["--signer", "rcodesign", "--rcodesign", "/tmp/rcodesign"],
+      "darwin",
+      "arm64",
+      {},
+    ),
+    {
+      platform: "darwin",
+      arch: "arm64",
+      signer: "rcodesign",
+      rcodesign: "/tmp/rcodesign",
+    },
+  );
+  assert.deepEqual(resolveBuildTarget([], "win32", "x64", {}), {
+    platform: "win32",
+    arch: "x64",
+    signer: undefined,
+    rcodesign: "rcodesign",
+  });
+
+  assert.throws(
+    () =>
+      resolveBuildTarget(
+        ["--platform", "darwin", "--arch", "arm64", "--signer", "codesign"],
+        "linux",
+        "x64",
+        {},
+      ),
+    /only available on macOS/,
+  );
+  assert.throws(
+    () =>
+      resolveBuildTarget(
+        ["--platform", "darwin", "--arch", "arm64"],
+        "win32",
+        "x64",
+        {},
+      ),
+    /macOS or Linux/,
+  );
+  assert.throws(
+    () =>
+      resolveBuildTarget(
+        ["--platform", "win32", "--arch", "x64"],
+        "linux",
+        "x64",
+        {},
+      ),
+    /Windows x64/,
+  );
+  assert.throws(
+    () => resolveBuildTarget(["--platform"], "linux", "x64", {}),
+    /Missing value/,
+  );
+});
+
+test("ASAR integrity digest computation and binary slot patching match Electron v1 layout", async (t) => {
+  const digestA = computeAsarIntegrityDigest({
+    "Resources/b.asar": { algorithm: "SHA256", hash: "22".repeat(32) },
+    "Resources/a.asar": { algorithm: "SHA256", hash: "11".repeat(32) },
+  });
+  const digestB = computeAsarIntegrityDigest({
+    "Resources/a.asar": { algorithm: "SHA256", hash: "11".repeat(32) },
+    "Resources/b.asar": { algorithm: "SHA256", hash: "22".repeat(32) },
+  });
+  assert.deepEqual(digestA, digestB);
+  assert.equal(digestA.length, 32);
+
+  const dir = await mkdtemp(join(tmpdir(), "smallpen-integrity-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const binary = join(dir, "Electron Framework");
+  const sentinel = Buffer.from(INTEGRITY_DIGEST_SENTINEL);
+  const empty = Buffer.alloc(34, 0);
+  await writeFile(
+    binary,
+    Buffer.concat([Buffer.from("head"), sentinel, empty, Buffer.from("tail")]),
+  );
+
+  const written = await writeAsarIntegrityDigest(binary, digestA);
+  assert.equal(written.count, 1);
+  assert.equal(written.digestHex, digestA.toString("hex"));
+
+  const slots = await readAsarIntegrityDigest(binary);
+  assert.deepEqual(slots, [
+    {
+      offset: 4,
+      used: 1,
+      version: 1,
+      digestHex: digestA.toString("hex"),
+    },
+  ]);
+
+  const truncated = join(dir, "truncated");
+  await writeFile(truncated, Buffer.concat([sentinel, Buffer.alloc(10)]));
+  await assert.rejects(
+    writeAsarIntegrityDigest(truncated, digestA),
+    /Insufficient space/,
+  );
+});

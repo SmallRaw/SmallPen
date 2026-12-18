@@ -11,23 +11,34 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  computeAsarIntegrityDigest,
+  readInfoPlist,
+  readOption,
+  resolveBuildTarget,
+  writeAsarIntegrityDigest,
+} from "./macos-packaging.mjs";
 import { retryDownloads } from "./retry-download.mjs";
 import { stagePayload } from "./stage-payload.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const smallpen = resolve(root, "../..");
 const args = process.argv.slice(2);
-const option = (name) =>
-  args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
-const platform = process.platform;
-const arch = process.arch;
+
+function runCommand(command, commandArgs) {
+  return new Promise((resolveRun, reject) => {
+    const child = spawn(command, commandArgs, { stdio: "inherit" });
+    child.once("error", reject);
+    child.once("exit", (code) =>
+      code === 0
+        ? resolveRun()
+        : reject(new Error(`${command} exited ${code}`)),
+    );
+  });
+}
 
 async function main() {
-  if (!(
-    (platform === "darwin" && arch === "arm64") ||
-    (platform === "win32" && arch === "x64")
-  ))
-    throw new Error("Build Desktop on macOS arm64 or Windows x64");
+  const { platform, arch, signer, rcodesign } = resolveBuildTarget(args);
   const { packager } =
     await import("../tools/node_modules/@electron/packager/dist/index.js");
   const { flipFuses, FuseVersion, FuseV1Options } =
@@ -39,7 +50,7 @@ async function main() {
   );
   const metadata = JSON.parse(await readFile(join(root, "package.json")));
   const output = resolve(
-    option("--output") ??
+    readOption(args, "--output") ??
       join(
         root,
         "dist",
@@ -61,7 +72,7 @@ async function main() {
     smallpen,
     resources,
     resolve(
-      option("--frontend-root") ??
+      readOption(args, "--frontend-root") ??
         join(smallpen, "../frontend/resources/public"),
     ),
   );
@@ -120,9 +131,24 @@ async function main() {
         if (error.code !== "ENOENT") throw error;
       }
     }
+    if (process.platform !== "darwin") {
+      // @electron/packager skips embedding the Electron 41+ ASAR integrity
+      // digest on non-macOS hosts because Apple's codesign is absent. Embed
+      // the digest here and re-sign the full bundle below with rcodesign.
+      const info = await readInfoPlist(app);
+      const digest = computeAsarIntegrityDigest(info.ElectronAsarIntegrity);
+      await writeAsarIntegrityDigest(
+        join(
+          app,
+          "Contents/Frameworks/Electron Framework.framework/Electron Framework",
+        ),
+        digest,
+      );
+    }
   }
   await flipFuses(platform === "darwin" ? app : join(app, "SmallPen.exe"), {
     version: FuseVersion.V1,
+    resetAdHocDarwinSignature: false,
     [FuseV1Options.RunAsNode]: false,
     [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
     [FuseV1Options.EnableNodeCliInspectArguments]: false,
@@ -130,31 +156,31 @@ async function main() {
     [FuseV1Options.OnlyLoadAppFromAsar]: true,
   });
   if (platform === "darwin") {
-    await new Promise((resolveSign, reject) => {
-      const child = spawn(
-        "codesign",
-        [
-          "--force",
-          "--deep",
-          "--preserve-metadata=entitlements",
-          "--sign",
-          "-",
-          app,
-        ],
-        { stdio: "inherit" },
-      );
-      child.once("error", reject);
-      child.once("exit", (code) =>
-        code === 0
-          ? resolveSign()
-          : reject(new Error(`codesign exited ${code}`)),
-      );
-    });
+    if (signer === "codesign") {
+      await runCommand("codesign", [
+        "--force",
+        "--deep",
+        "--preserve-metadata=entitlements",
+        "--sign",
+        "-",
+        app,
+      ]);
+    } else {
+      await runCommand(rcodesign, ["sign", app]);
+    }
   }
   await rename(app, output);
   // Keep staging recoverable for inspection; never erase a prior build.
   console.log(
-    JSON.stringify({ status: "built", app: output, electronVersion, staging }),
+    JSON.stringify({
+      status: "built",
+      app: output,
+      platform,
+      arch,
+      signer,
+      electronVersion,
+      staging,
+    }),
   );
 }
 main().catch((error) => {
