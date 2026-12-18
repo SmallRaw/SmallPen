@@ -12,6 +12,7 @@
    [app.main.data.workspace.interactions :as dwi]
    [app.main.smallpen.preview :as preview]
    [app.main.smallpen.ui.outcomes :as outcomes]
+   [app.main.smallpen.ui.result-links :as result-links]
    [cljs.test :as t :include-macros true]
    [frontend-tests.helpers.state :as ths]))
 
@@ -100,4 +101,59 @@
     (t/is (= [1 base]
              (outcomes/find-click-navigate
               [{:event-type :mouse-enter :action-type :open-overlay :destination :tip}
-               base])))))
+               base])))
+    (let [after-mid  (outcomes/remove-branch with-two 1)
+          after-last (outcomes/remove-branch after-mid 1)]
+      (t/is (= [{:label "Error 2" :destination :error-2}] (:outcomes after-mid))
+            "removing one of three branches leaves the other two intact")
+      (t/is (nil? (:outcomes after-last))
+            "removing the second-to-last branch reverts to a single navigation")
+      (t/is (= :home (:destination after-last))))))
+
+(t/deftest multi-select-and-marquee-link-pruning
+  (let [interaction {:event-type  :after-delay
+                     :action-type :navigate
+                     :delay       1200
+                     :result      "Success"
+                     :destination :home
+                     :outcomes    [{:label "Wrong" :destination :wrong}
+                                   {:label "Offline" :destination :offline}]}
+        other       {:event-type :click :action-type :navigate :destination :home}]
+    (t/is (= #{:a :b} (outcomes/toggle-link #{:a} :b)))
+    (t/is (= #{:a} (outcomes/toggle-link #{:a :b} :b)))
+    (t/is (nil? (outcomes/remove-branches interaction #{0 1 2}))
+          "removing every branch drops the interaction")
+    (t/is (= {:event-type  :after-delay
+              :action-type :navigate
+              :delay       1200
+              :result      "Offline"
+              :destination :offline}
+             (outcomes/remove-branches interaction #{0 1}))
+          "removing default and middle promotes the last surviving branch")
+    (t/is (= [other]
+             (outcomes/prune-shape-interactions [interaction other] {0 #{0 1 2}}))
+          "pruning all slots of interaction 0 removes only interaction 0")
+    (let [src     {:id :src :type :frame :name "Submit"
+                   :selrect {:x 0 :y 0 :width 100 :height 100 :x1 0 :y1 0 :x2 100 :y2 100}}
+          home    {:id :home :type :frame :name "Home"
+                   :selrect {:x 200 :y 0 :width 100 :height 100 :x1 200 :y1 0 :x2 300 :y2 100}}
+          wrong   {:id :wrong :type :frame :name "Wrong"
+                   :selrect {:x 400 :y 0 :width 100 :height 100 :x1 400 :y1 0 :x2 500 :y2 100}}
+          offline {:id :offline :type :frame :name "Offline"
+                   :selrect {:x 600 :y 0 :width 100 :height 100 :x1 600 :y1 0 :x2 700 :y2 100}}
+          objects {:src src :home home :wrong wrong :offline offline}
+          entries [[src 0 interaction]]
+          geom    (result-links/link-geometries src interaction 0 objects 1 0 [])
+          lanes   (map :lane (:items geom))
+          min-y   (- (apply min lanes) 12)
+          max-y   (+ (apply max lanes) 12)]
+      (t/is (= #{{:id :src :index 0 :slot 0}
+                 {:id :src :index 0 :slot 1}
+                 {:id :src :index 0 :slot 2}}
+               (result-links/links-in-selrect
+                entries objects 1 [] {} {:x1 180 :y1 max-y :x2 120 :y2 min-y}))
+            "marquee box in any drag direction selects every intersected branch")
+      (t/is (empty?
+             (result-links/links-in-selrect
+              entries objects 1 [] {} {:x1 -50 :y1 -50 :x2 -10 :y2 -10}))
+            "marquee box away from links selects nothing"))))

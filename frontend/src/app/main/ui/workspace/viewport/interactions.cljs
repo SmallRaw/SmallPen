@@ -17,7 +17,8 @@
    [app.main.refs :as refs]
    [app.main.render :as render]
    [app.main.smallpen :as smallpen]
-   [app.main.smallpen.ui.result-links :refer [link-ports* result-links* return-lanes]]
+   [app.main.smallpen.ui.outcomes :as outcomes]
+   [app.main.smallpen.ui.result-links :refer [link-ports* link-selection-controller* links-in-selrect result-links* return-lanes]]
    [app.main.smallpen.ui.route-rows :as rr]
    [app.main.store :as st]
    [app.main.ui.context :as muc]
@@ -33,7 +34,8 @@
                                  :draw-interaction-to
                                  :draw-interaction-to-frame
                                  :move-overlay-to
-                                 :move-overlay-index])
+                                 :move-overlay-index
+                                 :selrect])
              refs/workspace-local =))
 
 (def ^:private outgoing-link-color "var(--color-accent-tertiary)")
@@ -300,15 +302,40 @@
                 draw-interaction-to
                 draw-interaction-to-frame
                 move-overlay-to
-                move-overlay-index]} (mf/deref interactions-ref)
+                move-overlay-index
+                selrect]} (mf/deref interactions-ref)
 
-        first-selected (first selected-shapes)
-        local?         (smallpen/enabled?)
-        bands          (mf/with-memo [local? objects] (when local? (rr/rows objects)))
-        lanes          (when local? (return-lanes objects active-shapes))
-        focus-links?   (and local? (some #(and (= :navigate (:action-type %))
-                                               (get objects (:destination %)))
-                                         (:interactions first-selected)))
+        first-selected       (first selected-shapes)
+        local?               (smallpen/enabled?)
+        selected-links       (when local? (mf/deref outcomes/selected-links))
+        selected-link-shapes (into #{} (map :id) selected-links)
+        bands                (mf/with-memo [local? objects] (when local? (rr/rows objects)))
+        lanes                (when local? (return-lanes objects active-shapes))
+        focus-links?         (and local? (some #(and (= :navigate (:action-type %))
+                                                     (get objects (:destination %)))
+                                               (:interactions first-selected)))
+        result-link?         (fn [interaction]
+                               (or (seq (:outcomes interaction))
+                                   (and (= :navigate (:action-type interaction))
+                                        (ctsi/destination? interaction)
+                                        (get objects (:destination interaction)))))
+        visible-link-entries (when (and local? selrect)
+                               (into []
+                                     (concat
+                                      (for [shape active-shapes
+                                            :when (and (not (contains? selected (:id shape)))
+                                                       (or (not focus-links?)
+                                                           (contains? selected-link-shapes (:id shape))))
+                                            [index interaction] (d/enumerate (:interactions shape))
+                                            :when (result-link? interaction)]
+                                        [shape index interaction])
+                                      (for [shape selected-shapes
+                                            [index interaction] (d/enumerate (:interactions shape))
+                                            :when (and (not= index editing-interaction-index)
+                                                       (result-link? interaction))]
+                                        [shape index interaction]))))
+        preview-links        (when (and local? selrect)
+                               (links-in-selrect visible-link-entries objects zoom bands lanes selrect))
 
         calc-level (fn [index interactions]
                      (->> (subvec interactions 0 index)
@@ -316,8 +343,13 @@
                           (count)))]
 
     [:g.interactions
+     (when local?
+       [:> link-selection-controller* {:selrect selrect
+                                       :selected selected
+                                       :preview-links preview-links}])
      [:g.non-selected
-      (for [shape active-shapes :when (not focus-links?)]
+      (for [shape active-shapes :when (or (not focus-links?)
+                                          (contains? selected-link-shapes (:id shape)))]
         (for [[index interaction] (d/enumerate (:interactions shape))]
           (let [dest-shape (when (ctsi/destination? interaction)
                              (get objects (:destination interaction)))
@@ -328,7 +360,8 @@
                 [:> result-links* {:key (dm/str "results-" (:id shape) "-" index)
                                    :shape shape :interaction interaction :objects objects
                                    :zoom zoom :selected selected :index index
-                                   :bands bands :level (get lanes [(:id shape) index])}]
+                                   :bands bands :level (get lanes [(:id shape) index])
+                                   :preview-links preview-links}]
                 [:> interaction-path* {:key (dm/str "non-selected-" (:id shape) "-" index)
                                        :index index
                                        :level level
@@ -360,7 +393,8 @@
                  (if (and local? (or (seq (:outcomes interaction)) (and dest-shape (= :navigate (:action-type interaction)))))
                    [:> result-links* {:shape shape :interaction interaction :objects objects
                                       :zoom zoom :selected selected :index index
-                                      :bands bands :level (get lanes [(:id shape) index])}]
+                                      :bands bands :level (get lanes [(:id shape) index])
+                                      :preview-links preview-links}]
                    [:> interaction-path* {:index index
                                           :level level
                                           :orig-shape shape

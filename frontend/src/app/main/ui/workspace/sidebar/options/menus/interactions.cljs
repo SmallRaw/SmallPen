@@ -485,6 +485,10 @@
                             :right-button-tooltip (tr "labels.remove")
                             :on-right-button-click #(remove-interaction index)}])
 
+     (when (and local? (not open-extended?) (:destination interaction) (seq (:outcomes interaction)))
+       [:> outcomes/editor* {:interaction interaction :editing? false
+                             :change #(update-interaction index %)}])
+
      (when open-extended?
        [:*
         (when local?

@@ -314,6 +314,8 @@ try {
   assert.match(saved, /<body[^>]*data-click="Home"/);
   assert.match(saved, /Locked=Error/);
   assert.equal(await page.locator('[data-branch-port="0"]').count(), 0);
+  // Single direct lines keep their center pill visible.
+  assert.ok((await page.locator('g[data-route="direct"] rect').count()) >= 1);
   // Dragging + a second time splits into branches (keeping slot 0 as Default) and focuses the new label.
   await drag(port("right"), hx, hy);
   assert.equal(await singleName.inputValue(), "Home");
@@ -367,6 +369,72 @@ try {
   }
   assert.match(saved, /Alternative=Waiting; result: Revisit=Home/);
   assert.doesNotMatch(saved, /<body[^>]*data-after-delay/);
+  // Multi-selecting branches with Meta+Click and pressing Backspace deletes all selected branches, never the board.
+  await drag(page.locator('[data-branch-port="0"]').first(), hx, hy);
+  await singleName.fill("Extra");
+  await singleName.press("Enter");
+  await page.locator('g[data-result="Extra"] rect').waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(
+    await page.locator('g[data-result="Extra"]').getAttribute("data-selected"),
+    null,
+  );
+  await page.locator('g[data-result="Revisit"] rect').click({ modifiers: ["Meta"] });
+  await page.locator('g[data-result="Extra"] rect').click({ modifiers: ["Meta"] });
+  assert.equal(
+    await page.locator('g[data-result="Revisit"]').getAttribute("data-selected"),
+    "true",
+  );
+  assert.equal(
+    await page.locator('g[data-result="Extra"]').getAttribute("data-selected"),
+    "true",
+  );
+  await page.keyboard.press("Backspace");
+  await page.locator('g[data-result="Revisit"]').waitFor({ state: "detached" });
+  await page.locator('g[data-result="Extra"]').waitFor({ state: "detached" });
+  await alternative.waitFor();
+  assert.equal(
+    await page.locator("g.frame-title").filter({ hasText: "Access" }).count(),
+    1,
+  );
+  // Marquee box-selecting across all branches selects them and Backspace deletes the interaction without deleting the board.
+  await drag(page.locator('[data-branch-port="0"]').first(), hx, hy);
+  await singleName.fill("Sweep");
+  await singleName.press("Enter");
+  const sweepPill = page.locator('g[data-result="Sweep"] rect');
+  await sweepPill.waitFor();
+  await page.keyboard.press("Escape");
+  const obstacleTitle = await page
+    .locator("g.frame-title")
+    .filter({ hasText: "Obstacle" })
+    .boundingBox();
+  const sweepBox = await sweepPill.boundingBox();
+  // Start in empty canvas left of Obstacle and sweep across all three branch lanes without touching boards.
+  const startX = obstacleTitle.x - 40;
+  const startY = obstacleTitle.y - 12;
+  const endX = sweepBox.x + sweepBox.width / 2;
+  const endY = obstacleTitle.y - 42;
+  await page.mouse.move(startX, startY, { steps: 5 });
+  await page.waitForTimeout(150);
+  await page.mouse.down();
+  await page.mouse.move(endX, endY, { steps: 8 });
+  await page.mouse.up();
+  await page.locator('g[data-result="Sweep"][data-selected="true"]').waitFor();
+  await page.locator('g[data-result="Alternative"][data-selected="true"]').waitFor();
+  await page.keyboard.press("Backspace");
+  await page.locator('g[data-result="Sweep"]').waitFor({ state: "detached" });
+  await alternative.waitFor({ state: "detached" });
+  assert.equal(
+    await page.locator("g.frame-title").filter({ hasText: "Access" }).count(),
+    1,
+  );
+  // Reconnect Access -> Home + Alternative=Waiting to confirm re-linking works cleanly after deleting all branches.
+  await access.click();
+  await drag(port("right"), hx, hy);
+  await drag(port("right"), waiting.x + waiting.width / 2, waiting.y + waiting.height + waiting.width / 3);
+  await singleName.fill("Alternative");
+  await singleName.press("Enter");
+  await alternative.waitFor();
   // Imported images store their source in metadata, separate from fills.
   await page.getByRole("tab", { name: "Design", exact: true }).click();
   if ((await toggle.getAttribute("aria-expanded")) !== "true")

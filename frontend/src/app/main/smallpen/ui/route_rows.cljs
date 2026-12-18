@@ -87,4 +87,5 @@
         {:x (* zoom x) :y (* zoom y) :tx (* zoom tx) :ty (* zoom ty)
          :cx (* zoom 0.5 (+ ax bx)) :lane (* zoom gy)
          :angle (if down? 180 0) :kind (if down? "cross-row" "return")
+         :points (mapv (fn [[px py]] [(* zoom px) (* zoom py)]) points)
          :path (rounded points zoom)}))))

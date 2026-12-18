@@ -33,21 +33,60 @@
 ;; Zero is the default destination, the other slots are in :outcomes.
 (defonce selected-branch (atom nil))
 
+;; Set of selected canvas link items: {:id shape-id :index idx :slot slot}.
+(defonce selected-links (atom #{}))
+
+(defn toggle-link
+  "Add `link` to `links` when absent, or remove it when present."
+  [links link]
+  (let [links (or links #{})]
+    (if (contains? links link)
+      (disj links link)
+      (conj links link))))
+
 (defn retarget
   [interaction slot destination]
   (if (zero? slot)
     (assoc interaction :destination destination)
     (assoc-in interaction [:outcomes (dec slot) :destination] destination)))
 
-(defn- remove-branch
+(defn remove-branches
+  "Remove all branch slots in `slots` (0 = default, 1+ = index in :outcomes).
+  Returns nil when every branch of the interaction is removed."
+  [interaction slots]
+  (let [slot-set  (set slots)
+        branches  (into [{:label       (:result interaction)
+                          :destination (:destination interaction)}]
+                        (:outcomes interaction))
+        remaining (into []
+                        (keep-indexed (fn [idx branch]
+                                        (when-not (contains? slot-set idx)
+                                          branch)))
+                        branches)]
+    (when-let [{:keys [label destination]} (first remaining)]
+      (let [tail (subvec remaining 1)]
+        (cond-> (assoc interaction :destination destination)
+          (some? label) (assoc :result label)
+          (nil? label)  (dissoc :result)
+          (seq tail)    (assoc :outcomes tail)
+          (empty? tail) (dissoc :outcomes))))))
+
+(defn remove-branch
+  "Remove the branch at slot (0 = default, 1+ = index in :outcomes)."
   [interaction slot]
-  (let [items (:outcomes interaction)
-        i (max 0 (dec slot))
-        remaining (into (subvec items 0 i) (subvec items (inc i)))]
-    (cond-> interaction
-      (zero? slot) (assoc :result (:label (first items)) :destination (:destination (first items)))
-      (seq remaining) (assoc :outcomes remaining)
-      (empty? remaining) (dissoc :outcomes))))
+  (remove-branches interaction #{slot}))
+
+(defn prune-shape-interactions
+  "Apply branch removals in `slots-by-index` ({index #{slot ...}}) to
+  `interactions`, dropping interactions whose branches are all removed."
+  [interactions slots-by-index]
+  (into []
+        (keep-indexed
+         (fn [idx interaction]
+           (if-let [slots (get slots-by-index idx)]
+             (remove-branches interaction slots)
+             interaction)))
+        interactions))
 
 (defn- result-names
   ([interaction]
@@ -164,6 +203,7 @@
           [:button {:title (tr "labels.remove")
                     :on-click (fn []
                                 (when (some? slot) (reset! selected-branch nil))
+                                (reset! selected-links #{})
                                 (change #(remove-branch % i)))} "×"])
         (when (or (seq outcomes) (some? slot))
           [:select {:value (str destination)
@@ -174,5 +214,7 @@
            (for [{:keys [value label]} targets]
              [:option {:key value :value value} label])])])
      (if (some? slot)
-       [:button {:on-click #(reset! selected-branch nil)} (tr "labels.close")]
+       [:button {:on-click (fn []
+                             (reset! selected-branch nil)
+                             (reset! selected-links #{}))} (tr "labels.close")]
        (when-not editing? [:button {:on-click #(reset! adding? true)} "+ " (tr "smallpen.preview.add")]))])))
