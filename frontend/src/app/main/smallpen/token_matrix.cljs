@@ -79,7 +79,7 @@
 
 (defn create-token-matrix-domain
   "Creates a top-level Set Group with a real Default Set and paired active Theme."
-  [domain-name]
+  [domain-name & {:keys [initial-token undo-group]}]
   (assert (string? domain-name) "expected a string for `domain-name`")
   (ptk/reify ::create-token-matrix-domain
     ptk/WatchEvent
@@ -89,8 +89,14 @@
                            (ctob/make-tokens-lib))
             path [domain-name]]
         (when (not (ctob/set-group-path-exists? tokens-lib path))
-          (let [set-name (ctob/join-set-path [domain-name "Default"])
-                token-set (ctob/make-token-set :name set-name)
+          (let [set-name    (ctob/join-set-path [domain-name "Default"])
+                empty-set   (ctob/make-token-set :name set-name)
+                set-id      (ctob/get-id empty-set)
+                token-set   (if initial-token
+                              (let [lib   (ctob/add-set tokens-lib empty-set)
+                                    token (:token (first (spta/create-row lib [set-id] initial-token)))]
+                                (ctob/get-set (ctob/add-token lib set-id token) set-id))
+                              empty-set)
                 token-theme (ctob/make-token-theme
                              :name "Default"
                              :group domain-name
@@ -99,15 +105,14 @@
                                 (ctob/add-set token-set)
                                 (ctob/add-theme token-theme)
                                 (spts/activate-theme (ctob/get-id token-theme)))
-                undo-group (uuid/next)
-                changes (-> (pcb/empty-changes it)
-                            (pcb/with-library-data data)
-                            (pcb/set-token-set (ctob/get-id token-set) token-set)
-                            (pcb/set-token-theme (ctob/get-id token-theme) token-theme)
-                            (spts/set-active-token-themes
-                             tokens-lib'
-                             (spts/get-active-theme-paths tokens-lib'))
-                            (pcb/set-undo-group undo-group))]
+                changes     (-> (pcb/empty-changes it)
+                                (pcb/with-library-data data)
+                                (pcb/set-token-set set-id token-set)
+                                (pcb/set-token-theme (ctob/get-id token-theme) token-theme)
+                                (spts/set-active-token-themes
+                                 tokens-lib'
+                                 (spts/get-active-theme-paths tokens-lib'))
+                                (pcb/set-undo-group (or undo-group (uuid/next))))]
             (rx/of (dwtl/set-selected-token-set-id (ctob/get-id token-set))
                    (dwtp/with-propagation changes nil))))))))
 
@@ -563,3 +568,63 @@
                               :prev-before-path (some-> (get groups (inc i)) vector)
                               :prev-before-group? true}))]
             (rx/of (dwtp/with-propagation changes nil))))))))
+
+(defn shared-plan
+  "Filling a later group can shadow earlier overrides."
+  [axes definitions {:keys [group option new? keep?]}]
+  (let [earlier (into #{} (map :id) (take-while #(not= group (:id %)) axes))
+        variants (:variants (some #(when (= group (:id %)) %) axes))
+        existing (set (map :set-id definitions))
+        missing (remove #(contains? existing (:set-id %)) variants)
+        collision (some #(when (earlier (:axis-id %)) (:set-name %)) definitions)
+        targets (if option (filter #(= option (:set-id %)) missing) missing)]
+    (cond
+      keep? {:keep? true}
+      (and collision (not option) (or new? (seq targets))) {:blocked collision}
+      new? {:new? true}
+      (empty? targets) {:occupied? true}
+      :else {:targets (mapv :set-id targets)
+             :priority (when option collision)
+             :loses (when option (mapv :name (remove #(= option (:set-id %)) missing)))})))
+
+(defn- append-default-group
+  [changes lib group token-set]
+  (let [theme (ctob/make-token-theme :name "Default" :group group
+                                     :sets #{(ctob/get-name token-set)})
+        updated (-> lib (ctob/add-set token-set) (ctob/add-theme theme)
+                    (spts/activate-theme (ctob/get-id theme)))]
+    (-> changes
+        (pcb/set-token-set (ctob/get-id token-set) token-set)
+        (pcb/set-token-theme (ctob/get-id theme) theme)
+        (spts/set-active-token-themes updated (spts/get-active-theme-paths updated)))))
+
+(defn organize-shared
+  [expected base-id plans group]
+  (ptk/reify ::organize-shared
+    ptk/WatchEvent
+    (watch [it state _]
+      (let [data (dsh/lookup-file-data state)
+            lib (spts/file-library data)
+            base (ctob/get-tokens lib base-id)
+            fresh (when (some :new? (vals plans))
+                    (ctob/make-token-set :name (ctob/join-set-path [group "Default"])))
+            valid? (fn [[key {:keys [new? targets]}]]
+                     (and (get base key)
+                          (or new? (seq targets))
+                          (every? #(and (ctob/get-set lib %)
+                                        (not (get (ctob/get-tokens lib %) key))) targets)))]
+        (when (and (seq plans) (= (ctob/get-sets expected) (ctob/get-sets lib))
+                   (or (nil? fresh) (not (ctob/set-group-path-exists? lib [group])))
+                   (every? valid? plans))
+          (let [changes (cond-> (-> (pcb/empty-changes it)
+                                    (pcb/with-library-data data)
+                                    (pcb/set-undo-group (uuid/next)))
+                          fresh (append-default-group lib group fresh))
+                move (fn [changes key {:keys [new? targets]}]
+                       (let [token (get base key)
+                             copy (fn [changes id]
+                                    (let [value (ctob/make-token (dissoc (into {} token) :id :modified-at))]
+                                      (pcb/set-token changes id (:id value) value)))]
+                         (-> (reduce copy changes (if new? [(ctob/get-id fresh)] targets))
+                             (pcb/set-token base-id (:id token) nil))))]
+            (rx/of (dwtp/with-propagation (reduce-kv move changes plans) nil))))))))

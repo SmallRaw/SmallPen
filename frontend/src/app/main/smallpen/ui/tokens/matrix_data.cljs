@@ -300,7 +300,7 @@
   (if (or (nil? tokens-lib) (nil? axis) (nil? variant))
     {}
     (let [axis-set-names    (into #{} (map :set-name) (:variants axis))
-          active-set-names  (spts/get-active-themes-set-names tokens-lib)
+          active-set-names  (if (:base? variant) #{} (spts/get-active-themes-set-names tokens-lib))
           variant-set-names (or (some-> variant :theme :sets) #{})
           selected-set-names
           (-> active-set-names
@@ -337,7 +337,7 @@
 (defn- contextual-cell
   [definitions axis variant active]
   (let [own       (some #(when (= (:set-id %) (:set-id variant)) %) definitions)
-        enabled   (-> active
+        enabled   (-> (if (:base? variant) #{} active)
                       (set/union (or (-> variant :theme :sets) #{}))
                       (conj "base" (:set-name variant)))
         sources   (filterv #(contains? enabled (:set-name %)) definitions)
@@ -352,7 +352,7 @@
      :inherited inherited
      :sources sources
      :shadowed? (and (some? own) (not= (:set-id winner) (:set-id own)))
-     :reset? (and own (not (:root? axis)) (> (count definitions) 1))}))
+     :reset? (and own (or (:base? variant) (not (:root? axis))) (> (count definitions) 1))}))
 
 (defn indexed-rows
   [lib index axis]
@@ -367,3 +367,22 @@
                :external? (empty? local)
                :cells (mapv #(contextual-cell definitions axis % active) variants)}))
           (sort (keys index)))))
+
+(defn shared-axis
+  "Edit the fallback separately, without turning it into a theme option."
+  [base-id label]
+  (when base-id
+    {:id base-id :root? true :name label
+     :variants [{:id base-id :name label :base? true
+                 :set-id base-id :set-name "base" :set-names #{"base"}
+                 :write-set-id base-id :write-set-name "base"}]}))
+
+(defn get-create-set-ids
+  "Default to the active option. Only an explicit bulk action writes several sets."
+  [options target]
+  (if (= target "all")
+    (mapv :write-set-id options)
+    (let [option (or (some #(when (= target (str (:id %))) %) options)
+                     (some #(when (:active? %) %) options)
+                     (first options))]
+      (if option [(:write-set-id option)] []))))

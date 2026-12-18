@@ -164,14 +164,14 @@
                         :on-click on-close}]]]))
 
 (mf/defc variant-header*
-  [{:keys [variants active-axis variant-menu can-edit expanded
+  [{:keys [variants options compact active-axis variant-menu can-edit expanded
            on-variant-menu-change on-open-contracts on-rename]}]
   (let [editable-variant? (and can-edit (not (:root? active-axis)))
         add-variant
         (mf/use-fn
-         (mf/deps active-axis variants)
+         (mf/deps active-axis options)
          (fn [event]
-           (when-let [{:keys [write-set-id]} (first variants)]
+           (when-let [{:keys [write-set-id]} (first options)]
              (dom/stop-propagation event)
              (st/emit! (sptm/duplicate-token-matrix-variant
                         (:name active-axis)
@@ -202,29 +202,43 @@
                 :on-click (when can-edit on-open-contracts)
                 :disabled (not can-edit)}
        [:> icon* {:icon-id i/lock :size "s"}]]]
-     (for [{:keys [id name active?] :as variant} variants]
+     (for [{:keys [id name active? base?] :as variant} variants
+           :let [editable? (and editable-variant? (not base?))]]
        [:div {:key (str id)
               :class (stl/css-case :variant-heading true
                                    :variant-heading-active active?)
-              :on-context-menu (when editable-variant?
+              :on-context-menu (when editable?
                                  (fn [event]
                                    (dom/prevent-default event)
                                    (on-variant-menu-change id)))}
-        (when-not (:root? active-axis)
+        (when-not (or base? (:root? active-axis) compact)
           [:button {:type "button"
                     :class (stl/css-case :variant-active-button true
                                          :variant-active-button-selected active?)
                     :aria-label (tr "workspace.tokens.matrix.activate-variant" name)
                     :aria-pressed active?
-                    :disabled (not editable-variant?)
-                    :on-click #(when editable-variant?
+                    :disabled (not editable?)
+                    :on-click #(when editable?
                                  (st/emit!
                                   (sptm/activate-token-matrix-variant
                                    (:name active-axis)
                                    (:set-id variant))))}
            [:span]])
-        [:span {:class (stl/css :variant-name)} name]
-        (when editable-variant?
+        (if compact
+          [:select {:class (stl/css :current-option)
+                    :aria-label (:name active-axis)
+                    :disabled (not can-edit)
+                    :value (str id)
+                    :on-change (fn [event]
+                                 (let [value (dom/get-target-val event)]
+                                   (when-let [next-option (some #(when (= value (str (:id %))) %) options)]
+                                     (st/emit! (sptm/activate-token-matrix-variant
+                                                (:name active-axis) (:set-id next-option))))))}
+           (for [option options]
+             [:option {:key (str (:id option)) :value (str (:id option))} (:name option)])]
+          [:span {:class (stl/css :variant-name)
+                  :title (when base? (tr "smallpen.tokens.shared"))} name])
+        (when editable?
           [:button {:type "button"
                     :class (stl/css :variant-menu-button)
                     :aria-label (tr "workspace.tokens.matrix.variant-menu" name)
@@ -232,7 +246,7 @@
                                 (dom/stop-propagation event)
                                 (on-variant-menu-change (when-not (= variant-menu id) id)))}
            [:> icon* {:icon-id i/arrow-down :size "s"}]])
-        (when editable-variant?
+        (when editable?
           [:> dropdown-menu* {:show (= variant-menu id)
                               :id (str "token-variant-menu-" id)
                               :class (stl/css :matrix-menu :variant-menu)

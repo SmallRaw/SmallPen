@@ -969,6 +969,37 @@ test("the local HTTP bridge reloads official local editing attributes", async (c
   );
 });
 
+test("the editor keeps its selected option without changing the package default", async (t) => {
+  const packagePath = await copyFixture();
+  const css = ':root {}\n:root[data-theme="default"] {}\n:root[data-theme="dark"] {}\n';
+  await writeFile(join(packagePath, "tokens.css"), css);
+  const service = await serveLocalPackage({ packagePath, port: 0 });
+  t.after(() => service.close());
+  const read = () => fetch(service.url + "/v1/workspace").then((r) => r.json());
+  const initial = await read();
+  const dark = initial.tokenThemes.find((theme) => theme.name === "dark");
+  assert.equal(dark.active, false);
+  const response = await fetch(service.url + "/v1/penpot/commit", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      commitId: "select-dark",
+      baseRevision: initial.revision,
+      changes: [{
+        type: "set-tokens-status",
+        "theme-ids": [initial.runtime.tokenThemes[dark.id]],
+        "set-ids": dark.setIds.map((id) => initial.runtime.tokenSets[id]),
+      }],
+    }),
+  });
+  assert.equal(response.status, 200, await response.text());
+  const refreshed = await read();
+  assert.deepEqual(refreshed.tokenThemes.filter((theme) => theme.active).map((theme) => theme.name), ["dark"]);
+  assert.equal(await readFile(join(packagePath, "tokens.css"), "utf8"), css);
+  const disk = (await openPackage(packagePath)).entries["tokens.css"];
+  assert.deepEqual(disk.activeThemeIds, [disk.themes.find((theme) => theme.name === "default").id]);
+});
+
 test("the local HTTP bridge preserves a newly added node identity across commits", async (context) => {
   const packagePath = await copyFixture();
   const service = await serveLocalPackage({ packagePath, port: 0 });

@@ -3,7 +3,7 @@ name: smallpen-ui-design
 description: "Design complete application screens and prototype flows, or reusable UI components, variants and page parts in SmallPen. Compose business content with those definitions into native previews, inspect and maintain the design. Use for application UI design and preview, rather than production code or character/animation materials."
 metadata:
   cli-version: "0.2.1"
-  cli-contract-revision: "633d366ace7359c0c598d6aa750935ebae7423f30b218b71fedc0750efc7c7a6"
+  cli-contract-revision: "f64fea91f9f70d6df9e37210c0427638f8996f5826f00cc9e85735f820926684"
 ---
 
 ## Start with the task
@@ -34,7 +34,7 @@ The `--components` catalog shows representative samples: read `preview.component
 - When the project uses Tokens: No --theme: use each project's group defaults (data-GROUP="option" on index.html's <html>), never the App's active selection. A group without a default uses its option named default, else its first option.
 - Project defaults < explicit --theme. Override only named groups; unspecified groups keep defaults. A page version chooses structure and does not choose a theme.
 - Groups and options are project-defined (lowercase): :root[data-GROUP="option"] blocks in tokens.css. Platform, language, light/dark, brand and density are examples, never required dimensions or fixed flags. --locale changes CLI labels only.
-- Put shared defaults in `:root`. Give each option only its intentional differences. Remove an override to inherit again. Keep aliases intact unless the user asks for a fixed value. Prefer one group per key. For deliberate overlaps, keep each group's blocks together in priority order, lowest first. Later groups win. SmallPen uses each group's first appearance to order interleaved blocks. Preserve that order when editing.
+- Write new tokens to the relevant existing group and option. If the project has no groups, start with `:root[data-theme="default"]`. Preserve existing `:root` fallbacks. Add one only when the user explicitly requests a value shared across groups. Never hoist equal option values or invent a Base group. Remove an override to inherit again. Keep aliases intact unless the user asks for a fixed value. Prefer one group per key. For deliberate overlaps, keep each group's blocks together in priority order, lowest first. Later groups win. SmallPen uses each group's first appearance to order interleaved blocks. Preserve that order when editing.
 - Check each affected combination, including an option without an override. A missing key never borrows from an inactive option. Fix missing values with a suitable default or explicit option values. Report unresolved keys and unintended overlaps.
 - Change a project default by editing the data-GROUP attribute on index.html's <html>; the App's own active selection changes only in the App. check, view and export never save a selection.
 - Checks: Check the package's HTML, tokens.css and rules: one line per problem with file:line:column; --render also checks text fit, bounds, overlaps and contrast.
@@ -57,7 +57,7 @@ Inspect an existing package and the project's design conventions before adding d
 
 ## Tokens, components, then pages
 
-Work in files, by name. Tokens and theme options live in `tokens.css` (`:root` for base values, `:root[data-viewport="tablet"]` for an option), shared components in `components/<Name>.html`, business pages in `pages/<Module>/<Page>.html` with `.mobile`/`.tablet` versions, and links as `data-click` on the trigger element. Bind a Token with its class (`bg-surface`, `gap-section`, `rounded-control`, `type-label`), named for its role rather than its size. UI text can use `string` Tokens through `data-text`; `boolean` Tokens through `data-visible` control visibility. Edit the smallest part that needs to change, then run `check`.
+Work in files, by name. Tokens and theme options live in `tokens.css` (`:root` for explicit shared fallbacks, `:root[data-viewport="tablet"]` for an option), shared components in `components/<Name>.html`, business pages in `pages/<Module>/<Page>.html` with `.mobile`/`.tablet` versions, and links as `data-click` on the trigger element. Bind a Token with its class (`bg-surface`, `gap-section`, `rounded-control`, `type-label`), named for its role rather than its size. UI text can use `string` Tokens through `data-text`; `boolean` Tokens through `data-visible` control visibility. Edit the smallest part that needs to change, then run `check`.
 
 To try a layout before it becomes a page, choose a fresh page name. Only stdin accepts `--draft-name NAME`. For a file draft, the filename supplies the name. Write a complete page file in a `drafts/` folder beside the package (or text piped with `--draft -`). `smallpen check PACKAGE --draft FILE --render`, `view PACKAGE --draft FILE --as png` and `export PACKAGE --draft FILE --format html --output DIR` draw it with the package's Tokens and components for review; the package never holds a draft. Draw several when the direction is open; move the chosen file into `pages/` and run `check` to make it a page.
 

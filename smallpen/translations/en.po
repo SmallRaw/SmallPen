@@ -634,16 +634,8 @@ msgid "workspace.tokens.matrix.variant-menu"
 msgstr "Open %s variant menu"
 
 #: src/app/main/smallpen/ui/tokens/matrix.cljs
-msgid "smallpen.tokens.base"
-msgstr "Global"
-
-#: src/app/main/smallpen/ui/tokens/matrix.cljs
 msgid "smallpen.tokens.default-value"
-msgstr "Default value"
-
-#: src/app/main/smallpen/ui/tokens/matrix.cljs
-msgid "smallpen.tokens.available"
-msgstr "Available variables"
+msgstr "Shared value"
 
 #: src/app/main/smallpen/ui/tokens/matrix.cljs
 msgid "smallpen.tokens.priority"
@@ -680,3 +672,91 @@ msgstr "Create variable in"
 #: src/app/main/smallpen/ui/tokens/matrix.cljs
 msgid "smallpen.tokens.every-option"
 msgstr "All options"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.value"
+msgstr "Value"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.only-local"
+msgstr "Only set in this group"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.hint"
+msgstr "↳ Inherited. Click to override. ↶ Clear override."
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.shared"
+msgstr "Changes affect every mode using this shared value"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.delete-all"
+msgstr "Delete %s and all its values across groups (%s)?"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.remove-default"
+msgstr "Remove shared value"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.remove-warning"
+msgstr "Modes using the shared value for %s will lose that value. Explicit overrides will be kept."
+
+msgid "smallpen.organize.keep"
+msgstr "Keep shared · dismiss reminder"
+
+msgid "smallpen.organize.new"
+msgstr "New group / Default"
+
+msgid "smallpen.organize.fill"
+msgstr "%s · fill missing options"
+
+msgid "smallpen.organize.only"
+msgstr "Only %s"
+
+msgid "smallpen.organize.where"
+msgstr "Choose destination"
+
+msgid "smallpen.organize.bulk"
+msgstr "Set destination for selection"
+
+msgid "smallpen.organize.back"
+msgstr "Back to groups"
+
+msgid "smallpen.organize.count"
+msgstr "Shared variables (%s)"
+
+msgid "smallpen.organize.action"
+msgstr "Organize"
+
+msgid "smallpen.organize.title"
+msgstr "Organize shared variables"
+
+msgid "smallpen.organize.help"
+msgstr "Shared values apply when no option overrides them. Moving removes the shared value. Filling gaps preserves existing overrides. Future options will not inherit the moved value."
+
+msgid "smallpen.organize.all"
+msgstr "Select all"
+
+msgid "smallpen.organize.selected"
+msgstr "%s selected"
+
+msgid "smallpen.organize.group"
+msgstr "New group name"
+
+msgid "smallpen.organize.invalid"
+msgstr "Use a unique name starting with a lowercase letter, with lowercase letters, digits or hyphens."
+
+msgid "smallpen.organize.blocked"
+msgstr "This would override %s. Choose an earlier group or keep shared."
+
+msgid "smallpen.organize.occupied"
+msgstr "Already set. Choose a different destination."
+
+msgid "smallpen.organize.loses"
+msgstr "These options will lose the shared value: %s"
+
+msgid "smallpen.organize.priority"
+msgstr "May override %s."
+
+msgid "smallpen.organize.apply"
+msgstr "Apply"

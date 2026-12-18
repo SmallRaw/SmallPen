@@ -6,7 +6,7 @@ import {
 } from "@smallpen/core";
 import { packageFiles } from "../package-files.mjs";
 import { workbenchCatalog, workbenchPreview } from "../design-system-workbench.mjs";
-import { createWebWorkspaceSnapshot } from "../web-projection.mjs";
+import { createWebWorkspaceSnapshot, editorSnapshot } from "../web-projection.mjs";
 import { readJson, writeJson } from "../http-io.mjs";
 
 export async function handleWorkspaceRoute(ctx, request, response, url, route, description) {
@@ -84,7 +84,7 @@ export async function handleWorkspaceRoute(ctx, request, response, url, route, d
   }
   if (request.method === "GET" && route === "/v1/workspace") {
     // Boards sit where the canvas layout puts them (core canvases.mjs).
-    const effective = withCanvasPositions(projectEffectiveSnapshot(backend.snapshot));
+    const effective = withCanvasPositions(projectEffectiveSnapshot(editorSnapshot(ctx, backend)));
     const projected = await createWebWorkspaceSnapshot(effective, {
       sessionRuntimeIds: projectedRuntimeIds.get(locator),
     });

@@ -23,6 +23,7 @@
     :refer [add-variable-menu* axis-bar* variant-header*]]
    [app.main.smallpen.ui.tokens.matrix-popover :refer [popover-viewport-gap]]
    [app.main.smallpen.ui.tokens.matrix-rename :as matrix-rename :refer [rename-popover*]]
+   [app.main.smallpen.ui.tokens.organizer :refer [shared-tools*]]
    [app.main.store :as st]
    [app.main.ui.context :as ctx]
    [app.main.ui.ds.buttons.button :refer [button*]]
@@ -64,40 +65,41 @@
         selected-token-set-id (mf/deref refs/selected-token-set-id)
         themes (mf/with-memo [tokens-lib]
                  (matrix-data/project-axes tokens-lib))
-        base-title (tr "smallpen.tokens.base")
         base-id (some-> tokens-lib (ctob/get-set-by-name "base") ctob/get-id)
-        roots (mf/with-memo [tokens-lib base-title]
-                (mapv (fn [axis]
-                      (if (= ":root" (:name axis))
-                        (-> axis
-                            (assoc :name base-title)
-                            (assoc-in [:variants 0 :name] (tr "smallpen.tokens.default-value")))
-                        axis))
-                    (matrix-data/root-axes tokens-lib)))
+        roots (mf/with-memo [tokens-lib base-id]
+                (filterv #(not= base-id (:id %)) (matrix-data/root-axes tokens-lib)))
         axes (into roots themes)
         fallback (or (first themes) (first roots))
         active-axis-id* (mf/use-state (:id fallback))
         active-axis-id (deref active-axis-id*)
-        active-axis (or (some #(when (= (:id %) active-axis-id) %) axes) fallback)
+        selected-axis (or (some #(when (= (:id %) active-axis-id) %) axes) fallback)
+        has-values? (and base-id (not (empty? (ctob/get-tokens tokens-lib base-id))))
+        base-title (if selected-axis (tr "smallpen.tokens.default-value") (tr "smallpen.tokens.value"))
+        shared-view* (mf/use-state false)
+        shared? (and has-values? selected-axis @shared-view*)
+        active-axis (mf/with-memo [selected-axis base-id shared? base-title]
+                      (if (and selected-axis (not shared?))
+                        selected-axis
+                        (matrix-data/shared-axis base-id base-title)))
         variants (:variants active-axis)
+        options (when-not shared? (:variants selected-axis))
+        current (or (some #(when (:active? %) %) options) (first options) (first variants))
+        expanded* (mf/use-state initial-expanded)
+        expanded? (deref expanded*)
+        compact? (and (not expanded?) (seq options) (not (:root? active-axis)))
+        open-row* (mf/use-state nil)
         query* (mf/use-state "")
         query (str/lower-case (str/trim @query*))
-        show-external* (mf/use-state false)
+        only-local* (mf/use-state false)
         search-ref (mf/use-ref nil)
-        target* (mf/use-state "")
-        offer-global? (and base-id (not= base-id (:id active-axis)))
-        target (cond
-                 (and offer-global? (or (nil? active-axis) (= @target* (str base-id)))) (str base-id)
-                 (some #(= @target* (str (:id %))) variants) @target*
-                 :else "")
+        target* (mf/use-state nil)
+        target (when (= (:id current) (:current @target*)) (:target @target*))
+        write-ids (matrix-data/get-create-set-ids options target)
         index (mf/with-memo [tokens-lib] (matrix-data/variable-index tokens-lib))
         indexed (mf/with-memo [tokens-lib index active-axis]
                   (when tokens-lib (matrix-data/indexed-rows tokens-lib index active-axis)))
-        matches (if (empty? query) indexed (filterv #(str/includes? (str/lower-case (:name %)) query) indexed))
-        external (filterv :external? matches)
-        local (filterv (complement :external?) matches)
-        reveal? (or (seq query) @show-external*)
-        rows (if reveal? (into local external) local)
+        rows (filterv #(and (or (not shared?) (not (:external? %))) (or (empty? query) (str/includes? (str/lower-case (:name %)) query))
+                            (or (not @only-local*) (empty? options) (not (:external? %)))) indexed)
         tokens-by-variant
         (mf/with-memo [tokens-lib active-axis]
           (into {}
@@ -111,8 +113,6 @@
         resolved-tokens-by-variant
         (matrix-cell/use-resolved-variant-tokens tokens-by-variant)
 
-        expanded* (mf/use-state initial-expanded)
-        expanded? (deref expanded*)
         panel-ref (mf/use-ref nil)
         axis-menu* (mf/use-state nil)
         variant-menu* (mf/use-state nil)
@@ -126,9 +126,11 @@
         addable-token-types   (first (management/get-sorted-token-groups {}))
 
         select-axis      (mf/use-fn (fn [id]
-                                      (reset! target* "")
+                                      (reset! shared-view* false)
+                                      (reset! target* nil)
                                       (reset! query* "")
-                                      (reset! show-external* false)
+                                      (reset! only-local* false)
+                                      (reset! open-row* nil)
                                       (reset! active-axis-id* id)))
         set-axis-menu    (mf/use-fn #(reset! axis-menu* %))
         set-variant-menu (mf/use-fn #(reset! variant-menu* %))
@@ -206,7 +208,7 @@
          (fn [event row]
            (dom/prevent-default event)
            (dom/stop-propagation event)
-           (when-let [{:keys [token set-id]} (some #(when (:token %) %) (:cells row))]
+           (when-let [{:keys [token set-id]} (first (:definitions row))]
              (reset! add-menu* nil)
              (let [target (dom/get-current-target event)
                    rect (.getBoundingClientRect target)
@@ -238,26 +240,23 @@
         delete-context-token
         (mf/use-fn
          (fn [_token]
-           (st/emit! (sptm/delete-token-matrix-row
-                      (:definitions (mf/ref-val context-row*))))))
+           (let [{:keys [definitions name]} (mf/ref-val context-row*)
+                 remove-row #(st/emit! (sptm/delete-token-matrix-row definitions))]
+             (if (> (count definitions) 1)
+               (st/emit! (modal/show {:type :confirm
+                                      :title (tr "workspace.tokens.delete")
+                                      :message (tr "smallpen.tokens.delete-all" name (count definitions))
+                                      :accept-label (tr "labels.delete")
+                                      :on-accept remove-row}))
+               (remove-row)))))
 
         add-token
         (mf/use-fn
-         (mf/deps selected-token-set-id tokens-lib variants target base-id select-axis)
+         (mf/deps write-ids axes base-id selected-token-set-id)
          (fn [_event type]
-           (let [global? (and base-id (= target (str base-id)))
-                 variant-set-ids (if global?
-                                   [base-id]
-                                   (->> variants
-                                        (filter #(or (empty? target) (= target (str (:id %)))))
-                                        (keep :write-set-id)
-                                        distinct
-                                        vec))
-                 set-id (or (first variant-set-ids)
-                            selected-token-set-id
-                            (some-> tokens-lib ctob/get-sets first ctob/get-id))
+           (let [set-id                (or (first write-ids) base-id selected-token-set-id)
                  {:keys [title modal]} (get dwta/token-properties type)
-                 {:keys [key fields]} modal]
+                 {:keys [key fields]}  modal]
              (reset! add-menu* nil)
              (st/emit!
               (modal/show key {:position :center
@@ -271,16 +270,23 @@
                                :action "create"
                                :token-type type
                                :on-create-token
-                               (when (seq variant-set-ids)
-                                 (fn [token undo-group]
-                                   (when global? (select-axis base-id))
-                                   (sptm/create-token-in-sets
-                                    variant-set-ids
-                                    token
-                                    :undo-group undo-group)))})))))]
+                               (fn [token undo-group]
+                                 (reset! target* nil)
+                                 (reset! query* "")
+                                 (reset! only-local* false)
+                                 (reset! open-row* (:name token))
+                                 (if (seq write-ids)
+                                   (sptm/create-token-in-sets write-ids token :undo-group undo-group)
+                                   (sptm/create-token-matrix-domain
+                                    (matrix-data/next-theme-name axes)
+                                    :initial-token token :undo-group undo-group)))})))))]
 
     ;; A domain without an active variant stays inactive: opening the panel
     ;; never writes; only the variant buttons activate one.
+    (mf/with-effect [has-values?]
+      (when-not has-values? (reset! shared-view* false))
+      js/undefined)
+
     (mf/with-effect [can-edit?]
       (let [previous-can-edit? (mf/ref-val previous-can-edit-ref)]
         (mf/set-ref-val! previous-can-edit-ref can-edit?)
@@ -315,101 +321,138 @@
                     :on-toggle-expanded toggle-expanded
                     :on-close close-panel}]
 
+     (when has-values?
+       [:> shared-tools* {:lib tokens-lib :base-id base-id :axes themes :index index
+                          :can-edit can-edit? :shared shared? :toggle (when selected-axis
+                                                                        (fn []
+                                                                          (reset! query* "")
+                                                                          (reset! only-local* false)
+                                                                          (swap! shared-view* not)))}])
      [:div {:class (stl/css :tools)}
       [:input {:ref search-ref :type "search" :class (stl/css :search)
                :aria-label (tr "smallpen.tokens.search")
                :placeholder (tr "smallpen.tokens.search")
                :value @query* :on-change #(reset! query* (dom/get-target-val %))}]
-      (when (and (empty? query) (seq external))
-        [:button {:type "button" :class (stl/css :reveal)
-                  :aria-expanded (boolean reveal?)
-                  :on-click #(do (reset! query* "") (reset! show-external* (not reveal?)))}
-         (str (if reveal? "▾ " "▸ ") (tr "smallpen.tokens.available") " (" (count external) ")")])]
+      (when (seq options)
+        [:label {:class (stl/css :filter)}
+         [:input {:type "checkbox" :checked @only-local*
+                  :on-change #(swap! only-local* not)}]
+         (tr "smallpen.tokens.only-local")])]
 
      [:div {:class (stl/css :matrix-scroll)}
       [:div {:class (stl/css :matrix-content)}
        (when active-axis
-         [:> variant-header* {:variants variants
-                            :active-axis active-axis
-                            :variant-menu @variant-menu*
-                            :can-edit can-edit?
-                            :expanded expanded?
-                            :on-variant-menu-change set-variant-menu
-                            :on-open-contracts open-contracts
-                            :on-rename open-rename}])
+         [:> variant-header* {:variants (if compact? [current] variants)
+                              :options options
+                              :compact compact?
+                              :active-axis active-axis
+                              :variant-menu @variant-menu*
+                              :can-edit can-edit?
+                              :expanded expanded?
+                              :on-variant-menu-change set-variant-menu
+                              :on-open-contracts open-contracts
+                              :on-rename open-rename}])
 
        (if (seq rows)
          [:div {:class (stl/css :token-rows)}
-          (for [{:keys [name type cells] :as row} rows]
+          (for [{:keys [name type cells locations] :as record} rows
+                :let [row (assoc record :definitions locations)
+                      open? (and compact? (= name @open-row*))]]
             [:div {:key name
-                   :class (stl/css :token-row)
-                   :style (matrix-header/grid-style (count variants))
+                   :class (stl/css-case :token-row true :open-row open?)
+                   :data-variable name
+                   :style (matrix-header/grid-style (if compact? 1 (count variants)))
                    :on-context-menu (when (and can-edit? (seq (:definitions row)))
                                       #(open-token-menu % row))}
              [:div {:class (stl/css :token-name-cell)}
-              [:span {:class (stl/css :type-icon)
-                      :title (get-in dwta/token-properties [type :title])}
-               [:> icon* {:icon-id (group/token-section-icon type) :size "s"}]]
+              (when-not compact?
+                [:span {:class (stl/css :type-icon)
+                        :title (get-in dwta/token-properties [type :title])}
+                 [:> icon* {:icon-id (group/token-section-icon type) :size "s"}]])
               [:div {:class (stl/css :name-stack)}
-               [:span {:class (stl/css :token-name)} name]
+               (if compact?
+                 [:button {:type "button" :class (stl/css :row-toggle :token-name)
+                           :title name :aria-expanded (boolean open?)
+                           :on-click #(reset! open-row* (when-not open? name))}
+                  (if open? "⌄ " "› ") name]
+                 [:span {:class (stl/css :token-name) :title name} name])
                (when (seq query)
                  (for [{:keys [set-name axis-id set-id]} (:locations row)
-                       :when (not= axis-id (:id active-axis))]
+                       :when (and (not= set-id base-id) (not= axis-id (:id active-axis)))]
                    [:button {:key (str set-id) :type "button" :class (stl/css :location)
                              :on-click #(do (select-axis axis-id) (reset! query* name))}
-                    (if (= "base" set-name) base-title set-name)]))]
-              (when (and can-edit? (seq (:definitions row)))
+                    set-name]))]
+              (when (and can-edit? (or (not compact?) open?) (seq (:definitions row)))
                 [:button {:type "button"
                           :class (stl/css :token-rename-button)
                           :aria-label (tr "workspace.tokens.matrix.rename-token-menu" name)
                           :title (tr "workspace.tokens.matrix.rename-token-menu" name)
                           :on-click #(open-token-rename % row)}
                  [:> pencil-icon*]])]
-             (for [[index cell] (map-indexed vector cells)]
-               [:div {:key (str name "-" index)
-                      :data-source (some-> cell :sources peek :set-name)
-                      :data-state (cond (:shadowed? cell) "shadowed"
-                                        (:inherited cell) "inherited"
-                                        (:token cell) "defined"
-                                        :else "missing")
-                      :class (stl/css-case :token-value-wrapper true
-                                           :token-value-wrapper-active
-                                           (:active? (nth variants index)))}
-                (when (or (:inherited cell) (:shadowed? cell) (> (count (:sources cell)) 1))
-                  [:span {:class (stl/css :source)
-                          :title (str (if (:shadowed? cell) (tr "smallpen.tokens.shadowed") (tr "smallpen.tokens.source"))
-                                      "\n" (str/join "\n" (map (fn [{:keys [set-name token]}]
-                                                                    (str (if (= "base" set-name) (tr "smallpen.tokens.base") set-name)
-                                                                         "  " (:value token)))
-                                                                  (:sources cell))))}
-                   (cond (:shadowed? cell) "↑" (:inherited cell) "↳" :else "●")])
-                [:> token-value-cell* {:cell (assoc cell
-                                                    :matrix-cell-id
-                                                    [(:id active-axis) index name])
-                                       :can-edit? can-edit?
-                                       :edit @inline-edit*
-                                       :expanded expanded?
-                                       :options-fn
-                                       #(matrix-data/reference-options tokens-lib
-                                                                       (matrix-cell/cell-token cell)
-                                                                       (:variant cell))
-                                       :resolved-tokens
-                                       (get resolved-tokens-by-variant
-                                            (-> cell :variant :id))
-                                       :on-start-edit on-start-edit
-                                       :on-change-value on-change-value
-                                       :on-save-value on-save-value
-                                       :on-save-choice on-save-choice
-                                       :on-open-color on-open-color
-                                       :on-cancel on-cancel}]
-                (when (and can-edit? (:reset? cell))
-                  [:button {:type "button" :class (stl/css :clear-cell)
-                            :aria-label (str (tr "smallpen.tokens.clear") " " name " " (-> cell :variant :name))
-                            :title (tr "smallpen.tokens.clear")
-                            :on-click #(st/emit! (sptm/delete-token-matrix-row [cell]))}
-                   "↶"])])
+             (for [[index cell] (map-indexed vector cells)
+                   :when (or (not compact?) open? (= (:id current) (-> cell :variant :id)))]
+               [:* {:key (str (:set-id cell))}
+                (when open?
+                  [:span {:class (stl/css :detail-label)} (-> cell :variant :name)])
+                [:div {:key (str name "-" index)
+                       :data-column (:set-name cell)
+                       :data-source (some-> cell :sources peek :set-name)
+                       :data-state (cond (:shadowed? cell) "shadowed"
+                                         (:inherited cell) "inherited"
+                                         (:token cell) "defined"
+                                         :else "missing")
+                       :class (stl/css-case :token-value-wrapper true
+                                            :default-cell (and (seq options) (-> cell :variant :base?))
+                                            :token-value-wrapper-active
+                                            (:active? (nth variants index)))}
+                 (when (or (:inherited cell) (:shadowed? cell) (> (count (:sources cell)) 1))
+                   [:span {:class (stl/css :source)
+                           :title (str (if (:shadowed? cell) (tr "smallpen.tokens.shadowed") (tr "smallpen.tokens.source"))
+                                       "\n" (str/join "\n" (map (fn [{:keys [set-name token]}]
+                                                                  (str (if (= "base" set-name) base-title set-name)
+                                                                       "  " (:value token)))
+                                                                (:sources cell))))}
+                    (cond (:shadowed? cell) "↑" (:inherited cell) "↳" :else "●")])
+                 [:> token-value-cell* {:cell (assoc cell
+                                                     :matrix-cell-id
+                                                     [(:id active-axis) index name])
+                                        :can-edit? can-edit?
+                                        :edit @inline-edit*
+                                        :expanded expanded?
+                                        :options-fn
+                                        #(matrix-data/reference-options tokens-lib
+                                                                        (matrix-cell/cell-token cell)
+                                                                        (:variant cell))
+                                        :resolved-tokens
+                                        (get resolved-tokens-by-variant
+                                             (-> cell :variant :id))
+                                        :on-start-edit on-start-edit
+                                        :on-change-value on-change-value
+                                        :on-save-value on-save-value
+                                        :on-save-choice on-save-choice
+                                        :on-open-color on-open-color
+                                        :on-cancel on-cancel}]
+                 (when (and can-edit? (:reset? cell))
+                   [:button {:type "button" :class (stl/css :clear-cell)
+                             :aria-label (str (if (-> cell :variant :base?)
+                                                (tr "smallpen.tokens.remove-default")
+                                                (tr "smallpen.tokens.clear"))
+                                              " " name " " (-> cell :variant :name))
+                             :title (if (-> cell :variant :base?)
+                                      (tr "smallpen.tokens.remove-default")
+                                      (tr "smallpen.tokens.clear"))
+                             :on-click (fn []
+                                         (let [clear #(st/emit! (sptm/delete-token-matrix-row [cell]))]
+                                           (if (-> cell :variant :base?)
+                                             (st/emit! (modal/show {:type :confirm
+                                                                    :title (tr "smallpen.tokens.remove-default")
+                                                                    :message (tr "smallpen.tokens.remove-warning" name)
+                                                                    :accept-label (tr "labels.delete")
+                                                                    :on-accept clear}))
+                                             (clear))))}
+                    (if (-> cell :variant :base?) "×" "↶")])]])
              [:div {:class (stl/css :row-actions)}
-              (when (and can-edit? (some :token cells))
+              (when (and can-edit? (seq locations))
                 [:> icon-button* {:icon i/menu
                                   :variant "ghost"
                                   :aria-label (tr "workspace.tokens.matrix.token-menu" name)
@@ -417,7 +460,12 @@
          [:div {:class (stl/css :empty-matrix)}
           [:span (tr "workspace.tokens.matrix.empty")]])]]
 
-     (when (and can-edit? (or active-axis base-id))
+     (when (or shared? (seq options))
+       [:div {:class (stl/css :hint)}
+        (if shared?
+          (tr "smallpen.tokens.shared")
+          (tr "smallpen.tokens.hint"))])
+     (when (and can-edit? (not shared?) (or active-axis base-id))
        [:div {:class (stl/css :add-variable-wrapper)}
         [:> button* {:variant "secondary"
                      :icon i/add
@@ -425,27 +473,22 @@
                      :aria-haspopup "menu"
                      :on-click toggle-add-menu}
          (tr "workspace.tokens.matrix.add-variable")]
-        (when (or offer-global? (> (count variants) 1))
+        (when (> (count options) 1)
           [:select {:class (stl/css :scope)
                     :aria-label (tr "smallpen.tokens.scope")
-                    :value target
-                    :on-change #(reset! target* (dom/get-target-val %))}
-           (when active-axis
-             [:option {:value ""} (if (= 1 (count variants))
-                                    (:name active-axis)
-                                    (tr "smallpen.tokens.every-option"))])
-           (when (> (count variants) 1)
-             (for [{:keys [id name]} variants]
-               [:option {:key (str id) :value (str id)} name]))
-           (when offer-global?
-             [:option {:value (str base-id)} base-title])])])
+                    :value (if (= target "all") "all" (str (first write-ids)))
+                    :on-change #(reset! target* {:current (:id current)
+                                                 :target (dom/get-target-val %)})}
+           [:option {:value "all"} (tr "smallpen.tokens.every-option")]
+           (for [{:keys [id name]} options]
+             [:option {:key (str id) :value (str id)} name])])])
 
      (when (and can-edit? @add-menu*)
        [:> add-variable-menu* {:position @add-menu*
                                :types addable-token-types
                                :on-add add-token
-                               :on-override (when (seq external)
-                                              #(do (reset! show-external* true)
+                               :on-override (when (and (seq options) (seq indexed))
+                                              #(do (reset! only-local* false)
                                                    (close-add-menu)
                                                    (.focus (mf/ref-val search-ref))))
                                :on-close close-add-menu}])

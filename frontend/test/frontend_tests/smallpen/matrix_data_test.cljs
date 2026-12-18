@@ -243,3 +243,33 @@
     (t/is (nil? (get-in by-key ["ink" :cells 0 :inherited])))
     (t/is (nil? (get-in by-key ["accent" :cells 0 :inherited])))
     (t/is (= 1 (count (get index "gap"))))))
+
+(t/deftest defaults-remain-independent-from-mode-values
+  (let [base (token-set "base" [(token "gap" :spacing 12)])
+        lib (-> (ctob/make-tokens-lib)
+                (ctob/add-set base)
+                (ctob/add-set (token-set "Mode/Light" []))
+                (ctob/add-set (token-set "Mode/Dark" [(token "gap" :spacing 8)
+                                                      (token "ink" :color "#121212")])))
+        axis (first (matrix-data/project-axes lib))
+        shared (matrix-data/shared-axis (ctob/get-id base) "Shared")
+        index (matrix-data/variable-index lib)
+        [gap] (matrix-data/indexed-rows lib index axis)
+        [fallback ink] (matrix-data/indexed-rows lib index shared)]
+    (t/is (= ["Mode/Light" "Mode/Dark"] (mapv :set-name (:cells gap))))
+    (t/is (= [nil 8] (mapv #(get-in % [:token :value]) (:cells gap))))
+    (t/is (= 12 (get-in gap [:cells 0 :inherited :value])))
+    (t/is (= 12 (get-in fallback [:cells 0 :token :value])))
+    (t/is (get-in fallback [:cells 0 :reset?]))
+    (t/is (:external? ink))
+    (t/is (nil? (get-in ink [:cells 0 :inherited])))
+    (t/is (nil? (get-in ink [:cells 0 :token])))
+    (t/is (= (ctob/get-id base) (get-in ink [:cells 0 :set-id])))
+    (t/is (= 1 (count (:variants shared))))))
+
+(t/deftest new-variables-follow-the-selected-option-even-after-renaming
+  (let [options [{:name "Light" :write-set-id :light}
+                 {:name "Dark" :write-set-id :dark :active? true}]]
+    (t/is (= [:dark] (matrix-data/get-create-set-ids options nil)))
+    (t/is (= [:light :dark] (matrix-data/get-create-set-ids options "all")))
+    (t/is (= [:dark] (matrix-data/get-create-set-ids options "deleted")))))

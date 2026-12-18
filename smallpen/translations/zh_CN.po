@@ -634,16 +634,8 @@ msgid "workspace.tokens.matrix.contract-draft-note"
 msgstr "本次评审草稿只保存在面板本地，暂不改变 Package 格式。"
 
 #: src/app/main/smallpen/ui/tokens/matrix.cljs
-msgid "smallpen.tokens.base"
-msgstr "全局"
-
-#: src/app/main/smallpen/ui/tokens/matrix.cljs
 msgid "smallpen.tokens.default-value"
-msgstr "默认值"
-
-#: src/app/main/smallpen/ui/tokens/matrix.cljs
-msgid "smallpen.tokens.available"
-msgstr "可继承变量"
+msgstr "共享值"
 
 #: src/app/main/smallpen/ui/tokens/matrix.cljs
 msgid "smallpen.tokens.priority"
@@ -680,3 +672,91 @@ msgstr "新增变量范围"
 #: src/app/main/smallpen/ui/tokens/matrix.cljs
 msgid "smallpen.tokens.every-option"
 msgstr "所有细分项"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.value"
+msgstr "值"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.only-local"
+msgstr "仅看本组设置"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.hint"
+msgstr "↳ 继承值，点击可修改。↶ 恢复继承。"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.shared"
+msgstr "修改共享值会影响所有沿用它的模式"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.delete-all"
+msgstr "删除 %s 在所有分组中的 %s 个值？"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.remove-default"
+msgstr "移除共享值"
+
+#: src/app/main/smallpen/ui/tokens/matrix.cljs
+msgid "smallpen.tokens.remove-warning"
+msgstr "移除 %s 的共享值后，沿用它的模式将失去这个值。单独设置的值会保留。"
+
+msgid "smallpen.organize.keep"
+msgstr "保留共享，不再提示"
+
+msgid "smallpen.organize.new"
+msgstr "新建分组 / Default"
+
+msgid "smallpen.organize.fill"
+msgstr "%s · 补齐所有缺值"
+
+msgid "smallpen.organize.only"
+msgstr "仅移到 %s"
+
+msgid "smallpen.organize.where"
+msgstr "选择归属"
+
+msgid "smallpen.organize.bulk"
+msgstr "批量设置归属"
+
+msgid "smallpen.organize.back"
+msgstr "返回分组"
+
+msgid "smallpen.organize.count"
+msgstr "共享变量 (%s)"
+
+msgid "smallpen.organize.action"
+msgstr "整理"
+
+msgid "smallpen.organize.title"
+msgstr "整理共享变量"
+
+msgid "smallpen.organize.help"
+msgstr "没有单独设置时，各分组沿用共享值。移入分组会移除共享值，只补齐空缺，保留已有设置。以后新增的选项不会自动继承这个值。"
+
+msgid "smallpen.organize.all"
+msgstr "全选"
+
+msgid "smallpen.organize.selected"
+msgstr "已选 %s 项"
+
+msgid "smallpen.organize.group"
+msgstr "新分组名称"
+
+msgid "smallpen.organize.invalid"
+msgstr "名称不可重复，以小写字母开头，只用小写字母、数字和连字符。"
+
+msgid "smallpen.organize.blocked"
+msgstr "会覆盖 %s，请选择更靠前的分组或保留共享。"
+
+msgid "smallpen.organize.occupied"
+msgstr "目标已有值，请选择其他位置。"
+
+msgid "smallpen.organize.loses"
+msgstr "这些选项将失去共享值：%s"
+
+msgid "smallpen.organize.priority"
+msgstr "可能覆盖 %s 的设置。"
+
+msgid "smallpen.organize.apply"
+msgstr "应用"

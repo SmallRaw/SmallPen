@@ -716,3 +716,39 @@
                               [:data :tokens-status])]
            (t/is (= #{(cthi/id :other-set)} (ctos/get-active-set-ids status)))
            (t/is (empty? (ctos/get-active-theme-ids status)))))))))
+
+(t/deftest first-variable-creates-the-default-option-with-its-value
+  (t/async
+    done
+    (let [file  (setup-file-with-matrix-token-lib)
+          store (ths/setup-store file)
+          token (ctob/make-token :name "radius-test" :type :border-radius :value "12")]
+      (tohs/run-store-async
+       store done [(sptm/create-token-matrix-domain "Theme" :initial-token token)]
+       (fn [state]
+         (let [lib (current-tokens-library (ths/get-file-from-state state))]
+           (t/is (= 12 (:value (ctob/get-token-by-name lib "Theme/Default" "radius-test"))))))))))
+
+(t/deftest organize-shared-protects-overrides
+  (let [axes [{:id "A"} {:id "B" :variants [{:set-id 1 :name "day"} {:set-id 2 :name "night"}]}]
+        earlier [{:axis-id "A" :set-name "A/a"}]]
+    (t/is (= "A/a" (:blocked (sptm/shared-plan axes earlier {:group "B"}))))
+    (t/is (= "A/a" (:blocked (sptm/shared-plan axes earlier {:new? true}))))
+    (t/is (= [2] (:targets (sptm/shared-plan axes [{:set-id 1}] {:group "B"}))))
+    (t/is (:occupied? (sptm/shared-plan axes [{:set-id 1}] {:group "B" :option 1})))
+    (t/is (= ["day"] (:loses (sptm/shared-plan axes [] {:group "B" :option 2}))))))
+
+(t/deftest organize-shared-in-one-commit
+  (t/async done
+    (let [token (ctob/make-token :name "radius.card" :type :border-radius :value 12)
+          base (ctob/make-token-set :name "base" :tokens {"radius.card" token})
+          file (update-in (setup-file-with-matrix-token-lib) [:data :tokens-lib] ctob/add-set base)
+          event (sptm/organize-shared (current-tokens-library file) (ctob/get-id base)
+                                      {"radius.card" {:new? true}} "brand")]
+      (tohs/run-store-async
+       (ths/setup-store file) done [event]
+       (fn [state]
+         (let [lib (current-tokens-library (ths/get-file-from-state state))
+               id (some-> (ctob/get-set-by-name lib "brand/Default") ctob/get-id)]
+           (t/is (empty? (ctob/get-tokens lib (ctob/get-id base))))
+           (t/is (= 12 (get-in (ctob/get-tokens lib id) ["radius.card" :value])))))))))

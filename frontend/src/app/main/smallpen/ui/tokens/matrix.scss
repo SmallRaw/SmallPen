@@ -170,7 +170,6 @@
 }
 
 .search,
-.reveal,
 .scope {
   @include use-typography("body-medium");
 
@@ -198,13 +197,81 @@
   margin-inline-start: var(--sp-s);
 }
 
-.reveal {
-  white-space: nowrap;
-  cursor: pointer;
+.filter,
+.hint,
+.detail-label {
+  @include use-typography("body-small");
 
-  &:hover,
-  &[aria-expanded="true"] {
-    color: var(--color-accent-primary);
+  color: var(--color-foreground-secondary);
+}
+
+.filter {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-xs);
+  cursor: pointer;
+  white-space: nowrap;
+
+  input[type="checkbox"] {
+    display: block;
+    position: static;
+    appearance: none;
+    inline-size: $sz-16;
+    block-size: $sz-16;
+    margin: 0;
+    padding: 0;
+    opacity: 1;
+    border: $b-1 solid var(--color-foreground-secondary);
+    border-radius: $br-4;
+    cursor: pointer;
+
+    &:checked {
+      border-color: var(--color-accent-primary);
+      background: var(--color-accent-primary);
+      box-shadow: inset 0 0 0 3px var(--color-background-primary);
+    }
+  }
+}
+
+.hint {
+  padding: var(--sp-s);
+  border-block-start: $b-1 solid var(--color-background-quaternary);
+}
+
+.default-cell {
+  background: var(--color-background-secondary);
+}
+
+.row-toggle {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: var(--sp-s) 0;
+  text-align: start;
+}
+
+.open-row {
+  background: var(--color-background-secondary);
+  grid-auto-rows: minmax($sz-40, auto);
+
+  .row-actions {
+    grid-area: 1 / 3;
+  }
+
+  .token-name-cell {
+    grid-area: 1 / 1 / 2 / 3;
+  }
+
+  .detail-label {
+    grid-column: 1;
+    padding-inline-start: var(--sp-m);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .token-value-wrapper {
+    grid-column: 2 / 4;
   }
 }
 
@@ -239,7 +306,16 @@
 }
 
 .token-value-wrapper[data-state="inherited"] {
-  color: var(--color-foreground-secondary);
+  > button,
+  > div {
+    color: var(--color-foreground-secondary);
+    background-color: transparent;
+    border-color: transparent;
+
+    &:hover {
+      border-color: var(--color-accent-primary);
+    }
+  }
 }
 
 .token-value-wrapper[data-state="shadowed"] .source {

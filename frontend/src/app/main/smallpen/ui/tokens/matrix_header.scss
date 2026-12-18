@@ -237,3 +237,17 @@
 .type-menu-item {
   @include use-typography("body-small");
 }
+
+.current-option {
+  appearance: auto;
+  min-inline-size: 0;
+  margin: 0;
+  block-size: $sz-32;
+  flex: 1;
+  color: var(--color-foreground-primary);
+  background: var(--color-background-secondary);
+  border: none;
+  border-radius: $br-6;
+  padding: var(--sp-xs);
+  cursor: pointer;
+}

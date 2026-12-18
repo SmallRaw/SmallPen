@@ -165,6 +165,7 @@ export async function serveLocalPackage({
     packageSessionId,
     packageSummary,
     projectedRuntimeIds,
+    editorThemes: new WeakMap(),
     revisionNumber: 0,
     uploadSessions,
     workspace,

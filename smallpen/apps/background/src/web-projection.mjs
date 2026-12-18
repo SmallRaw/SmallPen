@@ -1,4 +1,5 @@
 import {
+  activeTokenSetIds,
   annotatePenpotAppliedTokens,
   listTokenThemes,
   ownTokenNames,
@@ -193,6 +194,26 @@ export function applySessionRuntimeIds(runtime, sessionIds) {
     }
   }
   return runtime;
+}
+
+// HTML stores project defaults. Keep the user's selection on the open
+// backend and resolve stable theme ids against the latest CSS on each read.
+export function editorSnapshot(ctx, backend) {
+  const snapshot = backend.snapshot;
+  const library = snapshot.entries["tokens.css"];
+  const ids = ctx.editorThemes.get(backend);
+  if (!library || !ids?.length) return snapshot;
+  const selected = new Set(ids);
+  const defaults = new Set(library.activeThemeIds);
+  const groups = new Map();
+  for (const theme of library.themes) {
+    if (selected.has(theme.id) || (!groups.has(theme.group) && defaults.has(theme.id))) {
+      groups.set(theme.group, theme.id);
+    }
+  }
+  const view = { ...library, activeThemeIds: [...groups.values()] };
+  view.activeSetIds = [...activeTokenSetIds(view)];
+  return { ...snapshot, entries: { ...snapshot.entries, "tokens.css": view } };
 }
 
 export async function createWebWorkspaceSnapshot(product, options = {}) {

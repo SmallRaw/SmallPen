@@ -4,7 +4,7 @@ import {
   SmallPenError,
 } from "@smallpen/core";
 import { compilePenpotChanges } from "@smallpen/penpot-adapter";
-import { createWebWorkspaceSnapshot } from "../web-projection.mjs";
+import { createWebWorkspaceSnapshot, editorSnapshot } from "../web-projection.mjs";
 import { readJson, writeJson } from "../http-io.mjs";
 
 export async function handleCommitRoute(ctx, request, response, url, route, description) {
@@ -66,7 +66,7 @@ export async function handleCommitRoute(ctx, request, response, url, route, desc
       );
     }
     // Edits read against the same canvas layout the App drew.
-    const effective = withCanvasPositions(projectEffectiveSnapshot(backend.snapshot));
+    const effective = withCanvasPositions(projectEffectiveSnapshot(editorSnapshot(ctx, backend)));
     const sessionIds = projectedRuntimeIds.get(locator) ?? new Map();
     const projected = await createWebWorkspaceSnapshot(effective, {
       sessionRuntimeIds: sessionIds,
@@ -80,6 +80,13 @@ export async function handleCommitRoute(ctx, request, response, url, route, desc
     // A copy or rename in the App that repeats a name is numbered
     // ("Card 2"), as a file manager names a copied folder.
     const result = await workspace.commit(locator, { ...batch, repeatedNames: "number" });
+    if (effective.entries["tokens.css"]) {
+      for (const operation of batch.operations) {
+        if (operation.type === "replace-token-library") {
+          ctx.editorThemes.set(backend, operation.library?.activeThemeIds ?? []);
+        }
+      }
+    }
     for (const [runtimeId, descriptor] of added) {
       // The latest meaning of an id wins when the projection applies them.
       sessionIds.delete(runtimeId);

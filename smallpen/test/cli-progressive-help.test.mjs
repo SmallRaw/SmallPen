@@ -61,6 +61,8 @@ test("technical rules expand only the requested topic; workflow is a compatibili
   assert.deepEqual(alias.value, index.value);
   const manual = await run(["help", "rules", "--full", "--json"]);
   assert.equal(manual.value.selection.appStateIndependent, true);
+  assert.match(manual.value.modelling.tokenWrites, /data-theme="default"/);
+  assert.match(manual.value.modelling.tokenWrites, /only for explicit shared defaults/);
   assert.equal(manual.value.stages, undefined);
 });
 

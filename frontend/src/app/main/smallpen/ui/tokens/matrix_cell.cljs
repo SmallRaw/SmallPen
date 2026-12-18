@@ -409,7 +409,7 @@
           ;; Build the library-wide list only when this cell needs it.
           resolved-reference-options
           #(matrix-data/with-resolved-values (if options-fn (options-fn) reference-options)
-                                             resolved-tokens)
+             resolved-tokens)
           color-data (when (and defined? (= :color (:type token)))
                        (color-picker-data displayed-value))
           value-title (if resolved-value
@@ -575,7 +575,7 @@
                      (or (first (wte/humanize-errors [validation-error]))
                          (tr "errors.generic"))))]
              (cond
-               (and defined-token (:reset? cell) (str/blank? value-text))
+               (and defined-token (:reset? cell) (not (-> cell :variant :base?)) (str/blank? value-text))
                (do
                  (reset! inline-edit* nil)
                  (st/emit! (sptm/delete-token-matrix-row [cell])))
